@@ -1164,16 +1164,46 @@ end
 print("[TEST 7] KinAMP integration")
 local KinAMP = require("gds_kinamp")
 
--- 7a. Install discovery & status parsing
+-- 7a. Install discovery (v3 script, v2 script, direct binary, GUI-only diag) & status parsing
 local k_root = test_root .. "/kinamp_install"
 os.execute("mkdir -p '" .. k_root .. "'")
 local lf = assert(io.open(k_root .. "/startkinamp_koreader.sh", "w"))
-lf:write("#!/bin/sh\n")
+lf:write("#!/bin/sh\n./KinAMP-minimal --daemon \"$@\"\n")
 lf:close()
-local found_launcher, found_dir = KinAMP.findInstall({ dirs = { test_root .. "/nope", k_root } })
-assert_eq(found_launcher, k_root .. "/startkinamp_koreader.sh", "found KinAMP launcher")
-assert_eq(found_dir, k_root, "found KinAMP dir")
+local found_info = KinAMP.findInstall({ dirs = { test_root .. "/nope", k_root } })
+assert_eq(found_info.launcher, k_root .. "/startkinamp_koreader.sh", "found KinAMP v3 launcher")
+assert_eq(found_info.dir, k_root, "found KinAMP dir")
+assert_eq(found_info.mode, "daemon", "detected v3 daemon mode")
 assert_true(KinAMP.isAvailable({ dirs = { k_root }, is_running_fn = function() return false end }), "isAvailable via install dir")
+
+-- Direct KinAMP-minimal binary without startkinamp_koreader.sh
+local k_bin_dir = test_root .. "/kinamp_direct"
+os.execute("mkdir -p '" .. k_bin_dir .. "'")
+local bf = assert(io.open(k_bin_dir .. "/KinAMP-minimal", "w"))
+bf:write("ELF")
+bf:close()
+local found_direct = KinAMP.findInstall({ dirs = { k_bin_dir } })
+assert_eq(found_direct.binary, "KinAMP-minimal", "detects KinAMP-minimal without launcher script")
+assert_eq(found_direct.mode, "daemon", "direct binary launches in daemon mode")
+
+-- KinAMP v2.x script (without --daemon)
+local k_v2_dir = test_root .. "/kinamp_v2"
+os.execute("mkdir -p '" .. k_v2_dir .. "'")
+local v2f = assert(io.open(k_v2_dir .. "/startkinamp_koreader.sh", "w"))
+v2f:write("#!/bin/sh\n./KinAMP-minimal $1 $2\n")
+v2f:close()
+local found_v2 = KinAMP.findInstall({ dirs = { k_v2_dir } })
+assert_eq(found_v2.mode, "oneshot", "detects v2 oneshot mode when --daemon absent")
+
+-- GUI-only directory gives diagnostic instead of false positive
+local k_gui_dir = test_root .. "/kinamp_gui_only"
+os.execute("mkdir -p '" .. k_gui_dir .. "'")
+local gf = assert(io.open(k_gui_dir .. "/KinAMP", "w"))
+gf:write("ELF")
+gf:close()
+local found_gui, gui_diag = KinAMP.findInstall({ dirs = { k_gui_dir } })
+assert_eq(found_gui, nil, "GUI-only dir not treated as minimal daemon")
+assert_eq(gui_diag.gui_only_dir, k_gui_dir, "reports GUI-only dir in diagnostics")
 
 local k_rdir = test_root .. "/kinamp_rt"
 os.execute("mkdir -p '" .. k_rdir .. "'")
@@ -1186,11 +1216,14 @@ assert_eq(parsed_st.state, "playing", "status state")
 assert_eq(parsed_st.pos, 17, "status pos")
 assert_eq(parsed_st.vol, 85, "status vol")
 
--- 7b. Player selection prioritizes KinAMP on Kindle (except .opus)
+-- 7b. Player selection prioritizes KinAMP on Kindle (except .opus) and accepts folder path override
 local fake_kopts = { is_running_fn = function() return true end }
 local sp_k1 = Audio.selectPlayer("", "mp3", which_only("mpg123", "mplayer"), fake_kopts)
 assert_eq(sp_k1.name, "kinamp", "KinAMP preferred over mpg123 when installed/running")
 assert_true(sp_k1.vol_ok, "KinAMP supports volume")
+local sp_kdir = Audio.selectPlayer(k_root, "mp3", which_only(), false)
+assert_eq(sp_kdir.name, "kinamp", "direct KinAMP folder path accepted in player setting")
+assert_eq(sp_kdir.kinamp_dirs[1], k_root, "preserves custom KinAMP folder path")
 local sp_k2 = Audio.selectPlayer("", "opus", which_only("mplayer"), fake_kopts)
 assert_eq(sp_k2.name, "mplayer", "falls back to mplayer for .opus")
 local sp_k3, sp_k3_err = Audio.selectPlayer("kinamp", "opus", which_only(), fake_kopts)

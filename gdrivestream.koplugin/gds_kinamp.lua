@@ -114,42 +114,150 @@ function KinAMP.getStatusFile(runtime_dir)
     return KinAMP.getRuntimeDir(runtime_dir) .. "/kinamp_status"
 end
 
---- Search the standard Kindle/Kobo locations for KinAMP's KOReader launcher script.
--- Returns launcher_path, install_dir (or nil).
+local function readSmallFile(path)
+    local f = io.open(path, "r")
+    if not f then
+        return nil
+    end
+    local s = f:read(8192)
+    f:close()
+    return s
+end
+
+local function addUnique(list, seen, path)
+    if type(path) ~= "string" or path == "" then
+        return
+    end
+    local clean = path:gsub("/+$", "")
+    if clean == "" then
+        clean = "/"
+    end
+    if not seen[clean] then
+        seen[clean] = true
+        table.insert(list, clean)
+    end
+end
+
+local function scanMatchingDirs(parent, list, seen)
+    if not (ok_lfs and lfs and lfs.dir and dirExists(parent)) then
+        return
+    end
+    local ok, iter, dobj = pcall(lfs.dir, parent)
+    if not ok then
+        return
+    end
+    for entry in iter, dobj do
+        if entry ~= "." and entry ~= ".." and entry:lower():find("kinamp", 1, true) then
+            local full = parent:gsub("/+$", "") .. "/" .. entry
+            if dirExists(full) and not entry:lower():match("%.koplugin$") then
+                addUnique(list, seen, full)
+                addUnique(list, seen, full .. "/KinAMP")
+                addUnique(list, seen, full .. "/kinamp")
+            end
+        end
+    end
+end
+
+--- Search standard, KUAL, KOReader, and nested locations for KinAMP.
+-- Supports both KinAMP 3.x (startkinamp_koreader.sh with --daemon) and direct
+-- KinAMP-minimal binaries when the KOReader launcher script is absent.
+-- Returns descriptor { launcher, dir, binary, mode ("daemon"|"oneshot"), cmd_fn } or nil, diag.
 function KinAMP.findInstall(opts)
     opts = opts or {}
     local exists_file = opts.file_exists_fn or fileExists
     local exists_dir = opts.dir_exists_fn or dirExists
-    local candidates = opts.dirs
-    if not candidates then
-        candidates = {}
+    local candidates = {}
+    local seen = {}
+
+    if opts.dirs then
+        for _, d in ipairs(opts.dirs) do
+            addUnique(candidates, seen, d)
+        end
+    else
         local env_dir = trim(os.getenv("KINAMP_DIR") or "")
         if env_dir ~= "" then
-            table.insert(candidates, env_dir)
+            addUnique(candidates, seen, env_dir)
         end
+        local data_dir = nil
         if ok_ds and DataStorage and DataStorage.getDataDir then
             local ok, dd = pcall(function() return DataStorage:getDataDir() end)
             if ok and dd and dd ~= "" then
-                table.insert(candidates, dd .. "/kinamp")
+                data_dir = dd:gsub("/+$", "")
+                addUnique(candidates, seen, data_dir .. "/kinamp")
+                addUnique(candidates, seen, data_dir .. "/KinAMP")
             end
         end
-        table.insert(candidates, "/mnt/us/KinAMP")
-        table.insert(candidates, "/mnt/onboard/.adds/kinamp")
-        table.insert(candidates, "/mnt/onboard/KinAMP")
+        for _, fixed in ipairs({
+            "/mnt/us/KinAMP",
+            "/mnt/us/kinamp",
+            "/mnt/us/koreader/kinamp",
+            "/mnt/us/koreader/KinAMP",
+            "/mnt/us/extensions/KinAMP",
+            "/mnt/us/extensions/kinamp",
+            "/mnt/us/apps/KinAMP",
+            "/mnt/onboard/.adds/kinamp",
+            "/mnt/onboard/KinAMP",
+        }) do
+            addUnique(candidates, seen, fixed)
+        end
+        scanMatchingDirs("/mnt/us", candidates, seen)
+        scanMatchingDirs("/mnt/us/extensions", candidates, seen)
+        if data_dir and data_dir ~= "." then
+            scanMatchingDirs(data_dir, candidates, seen)
+        end
     end
 
-    for _, raw_dir in ipairs(candidates) do
-        local dir = raw_dir:gsub("/+$", "")
+    local diag = { checked = candidates, gui_only_dir = nil }
+
+    for _, dir in ipairs(candidates) do
         if exists_dir(dir) then
             for _, script in ipairs({ "startkinamp_koreader.sh", "startkinamp_kobo.sh" }) do
                 local full = dir .. "/" .. script
                 if exists_file(full) then
-                    return full, dir
+                    local body = readSmallFile(full) or ""
+                    local is_v2 = (script == "startkinamp_koreader.sh") and not body:find("--daemon", 1, true)
+                    return {
+                        launcher = full,
+                        dir = dir,
+                        mode = is_v2 and "oneshot" or "daemon",
+                    }, diag
                 end
+            end
+
+            -- Fallback: no startkinamp_koreader.sh, check for KinAMP-minimal* binary directly
+            local bins = {
+                { bin = "KinAMP-minimal-gst", lib = "libs_hf" },
+                { bin = "KinAMP-minimal",     lib = "libs_hf" },
+                { bin = "KinAMP-minimal-pw2", lib = "libs_pw2" },
+                { bin = "KinAMP-minimal-armel", lib = "libs_pw2" },
+            }
+            for _, b in ipairs(bins) do
+                local bpath = dir .. "/" .. b.bin
+                if exists_file(bpath) then
+                    -- Prefer matching armhf vs soft-float when both binaries sit side by side
+                    local is_hf = exists_file("/lib/ld-linux-armhf.so.3")
+                    local pick = b
+                    if not is_hf and exists_file(dir .. "/KinAMP-minimal-pw2") then
+                        pick = { bin = "KinAMP-minimal-pw2", lib = "libs_pw2" }
+                    elseif not is_hf and exists_file(dir .. "/KinAMP-minimal-armel") then
+                        pick = { bin = "KinAMP-minimal-armel", lib = "libs_pw2" }
+                    end
+                    return {
+                        launcher = dir .. "/" .. pick.bin,
+                        dir = dir,
+                        binary = pick.bin,
+                        libdir = pick.lib,
+                        mode = "daemon",
+                    }, diag
+                end
+            end
+
+            if exists_file(dir .. "/startkinamp.sh") or exists_file(dir .. "/KinAMP") or exists_file(dir .. "/KinAMP-pw2") then
+                diag.gui_only_dir = diag.gui_only_dir or dir
             end
         end
     end
-    return nil
+    return nil, diag
 end
 
 --- Write one or more newline-terminated commands atomically to `/tmp/kinamp_cmd`.
@@ -193,11 +301,11 @@ function KinAMP.isAvailable(opts)
     if running_fn(opts.runtime_dir) then
         return true, "running"
     end
-    local launcher, dir = KinAMP.findInstall(opts)
-    if launcher then
-        return true, launcher, dir
+    local info, diag = KinAMP.findInstall(opts)
+    if info then
+        return true, info.launcher, info.dir, info
     end
-    return false
+    return false, nil, nil, diag
 end
 
 function KinAMP.supportsExt(ext)
@@ -239,12 +347,28 @@ function KinAMP.readStatus(runtime_dir)
     return st
 end
 
-function KinAMP.defaultLaunch(launcher)
-    if not launcher or launcher == "" then
+function KinAMP.defaultLaunch(install, extra_args)
+    if not install then
         return false
     end
-    local cmd = string.format("nohup %s --idle >/dev/null 2>&1 &", shellQuote(launcher))
-    logger.info("GDriveStream: Starting KinAMP daemon:", cmd)
+    local args = extra_args or "--idle"
+    local cmd
+    if type(install) == "string" then
+        if install == "" then
+            return false
+        end
+        cmd = string.format("nohup sh %s %s >/dev/null 2>&1 &", shellQuote(install), args)
+    elseif install.binary and install.dir then
+        local lib = install.libdir and ("LD_LIBRARY_PATH=" .. shellQuote(install.libdir .. "/") .. " ") or ""
+        local dargs = (extra_args and extra_args ~= "") and ("--daemon " .. extra_args) or "--daemon --idle"
+        cmd = string.format("cd %s && %snohup ./%s %s >/dev/null 2>&1 &",
+            shellQuote(install.dir), lib, install.binary, dargs)
+    elseif install.launcher then
+        cmd = string.format("nohup sh %s %s >/dev/null 2>&1 &", shellQuote(install.launcher), args)
+    else
+        return false
+    end
+    logger.info("GDriveStream: Starting KinAMP:", cmd)
     return os.execute(cmd) == 0
 end
 
@@ -319,13 +443,19 @@ function KinAMP.createHttpSession(opts)
     local url_path = string.format("/s/%s.%s", token, ext)
     local url = string.format("http://127.0.0.1:%d%s", tonumber(port), url_path)
 
+    local oneshot = false
     if not H.is_running() then
-        local launcher = opts.launcher or KinAMP.findInstall(opts)
-        if not launcher then
+        local install = opts.install or opts.launcher or KinAMP.findInstall(opts)
+        if not install then
             server:close()
-            return nil, "KinAMP daemon is not running and no startkinamp script was found"
+            return nil, "KinAMP is not running and no KinAMP install was found (checked /mnt/us/KinAMP, koreader/kinamp, /mnt/us/extensions/KinAMP)"
         end
-        H.launch(launcher)
+        if type(install) == "table" and install.mode == "oneshot" then
+            oneshot = true
+            H.launch(install, "--radio " .. shellQuote(url))
+        else
+            H.launch(install)
+        end
     end
 
     local safe_title = tostring(opts.title or "Audiobook"):gsub("[\r\n]", " ")
@@ -336,6 +466,7 @@ function KinAMP.createHttpSession(opts)
 
     local h = {
         mode = "http",
+        oneshot = oneshot,
         url = url,
         url_path = url_path,
         pipe_size = 32768,
@@ -346,7 +477,7 @@ function KinAMP.createHttpSession(opts)
         req_done = false,
         hdr_pos = 1,
         ready = false,
-        radio_sent = false,
+        radio_sent = oneshot,
         saw_active = false,
         eof_at = nil,
         finished_eos = false,
@@ -473,6 +604,13 @@ function KinAMP.createHttpSession(opts)
         if self.killed then
             return false
         end
+        if self.oneshot then
+            local running = (os.execute("pgrep -f KinAMP-minimal >/dev/null 2>&1") == 0)
+            if not running and self.eof_at then
+                self.finished_eos = true
+            end
+            return running
+        end
         local st = H.read_status()
         if st then
             if st.path == self.url then
@@ -521,6 +659,10 @@ function KinAMP.createHttpSession(opts)
     end
 
     function h:pause()
+        if self.oneshot then
+            os.execute("pkill -STOP -f KinAMP-minimal 2>/dev/null")
+            return
+        end
         local st = H.read_status()
         if not st or st.state ~= "paused" then
             H.send("pause")
@@ -528,6 +670,10 @@ function KinAMP.createHttpSession(opts)
     end
 
     function h:resume()
+        if self.oneshot then
+            os.execute("pkill -CONT -f KinAMP-minimal 2>/dev/null")
+            return
+        end
         H.send("play")
     end
 
@@ -537,6 +683,9 @@ function KinAMP.createHttpSession(opts)
     end
 
     function h:set_volume(pct)
+        if self.oneshot then
+            return nil, "Volume control requires KinAMP 3.0+"
+        end
         pct = math.max(0, math.min(100, math.floor((tonumber(pct) or 100) + 0.5)))
         return H.send("vol " .. tostring(pct))
     end
@@ -547,7 +696,9 @@ function KinAMP.createHttpSession(opts)
         end
         self.killed = true
         closeSockets()
-        if self.radio_sent and not self.taken_over then
+        if self.oneshot then
+            os.execute("pkill -CONT -f KinAMP-minimal 2>/dev/null; pkill -f KinAMP-minimal 2>/dev/null")
+        elseif self.radio_sent and not self.taken_over then
             H.send("stop")
         end
     end
@@ -574,13 +725,18 @@ function KinAMP.createRamFileSession(opts)
     f:close()
 
     if not H.is_running() then
-        local launcher = opts.launcher or KinAMP.findInstall(opts)
-        if not launcher then
+        local install = opts.install or opts.launcher or KinAMP.findInstall(opts)
+        if not install then
             os.remove(m3u_path)
             RamBuffer.purgePath(ram_path)
-            return nil, "KinAMP daemon is not running and no startkinamp script was found"
+            return nil, "KinAMP is not running and no KinAMP install was found"
         end
-        H.launch(launcher)
+        if type(install) == "table" and install.mode == "oneshot" then
+            os.remove(m3u_path)
+            RamBuffer.purgePath(ram_path)
+            return nil, "Playing M4B/M4A via KinAMP requires KinAMP 3.0+ (with daemon/FIFO support)."
+        end
+        H.launch(install)
     end
 
     local h = {

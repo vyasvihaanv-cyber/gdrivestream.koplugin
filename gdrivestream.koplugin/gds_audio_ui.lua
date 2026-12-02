@@ -563,16 +563,24 @@ function AudioUI:showAudioCheck()
     local base, is_ram, fs = RamBuffer.getBaseDir(self.config:get("strict_ram_only") ~= false)
     table.insert(lines, base and string.format(_("RAM dir: %s (%s%s)"), base, fs or "?", is_ram and ", RAM-backed" or "")
         or _("RAM dir: none (strict RAM-only blocks audio)"))
-    local k_ok, k_where = KinAMP.isAvailable()
+    local k_ok, k_where, k_dir, k_extra = KinAMP.isAvailable()
     local k_running = KinAMP.isRunning()
     local k_desc
     if k_ok then
         k_desc = (k_where == "running" and _("running")) or k_where
+        if type(k_extra) == "table" and k_extra.mode == "oneshot" then
+            k_desc = k_desc .. _(" (v2)")
+        end
         if k_running and k_where ~= "running" then
             k_desc = k_desc .. _(" (running)")
         end
     else
-        k_desc = _("not found")
+        local diag = type(k_extra) == "table" and k_extra or nil
+        if diag and diag.gui_only_dir then
+            k_desc = string.format(_("GUI only at %s (no KinAMP-minimal; install KinAMP 3.0+)"), diag.gui_only_dir)
+        else
+            k_desc = _("not found (checked /mnt/us/KinAMP, koreader/kinamp, /mnt/us/extensions/KinAMP)")
+        end
     end
     table.insert(lines, "KinAMP: " .. k_desc)
 
@@ -588,9 +596,9 @@ function AudioUI:showAudioCheck()
     if custom ~= "" then
         table.insert(lines, _("Player setting: ") .. custom)
     elseif not any then
-        table.insert(lines, _("\nNo player found. Install KinAMP (recommended for Kindle) or mpg123/mplayer/sox, or set a custom command."))
+        table.insert(lines, _("\nIf KinAMP is in another folder, tap Player in Audiobook Settings and enter its folder path (e.g. /mnt/us/MyFolder/KinAMP)."))
     end
-    table.insert(lines, _("\nKindle audio is Bluetooth-only. KinAMP streams MP3/OGG/FLAC/WAV/AAC via loopback HTTP with zero disk writes (LARK is a standalone app with no daemon, so KOReader uses KinAMP)."))
+    table.insert(lines, _("\nKindle audio is Bluetooth-only. KinAMP streams MP3/OGG/FLAC/WAV/AAC via loopback HTTP with zero disk writes (LARK has no daemon, so KOReader uses KinAMP)."))
     UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n") })
 end
 
@@ -598,7 +606,7 @@ function AudioUI:promptPlayerCmd()
     local dlg
     dlg = InputDialog:new{
         title = _("Audio player override"),
-        description = _("Leave empty to auto-detect (KinAMP first).\nType 'kinamp' to require KinAMP, or a custom stdin command (placeholders: {ext} {speed} {ss})."),
+        description = _("Leave empty to auto-detect (KinAMP first).\nType 'kinamp', a KinAMP folder path (e.g. /mnt/us/KinAMP), or a custom stdin command ({ext} {speed} {ss})."),
         input = self.config:get("audio_player_cmd") or "",
         buttons = {
             {

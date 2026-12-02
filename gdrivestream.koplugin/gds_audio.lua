@@ -290,21 +290,30 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
     ext = tostring(ext or ""):lower()
     custom_cmd = trim(custom_cmd)
 
-    local function makeKinampSpec()
+    local function makeKinampSpec(custom_dir)
         return {
             name = "kinamp",
             kinamp = true,
+            kinamp_dirs = custom_dir and { custom_dir } or nil,
             speed_ok = false,
             vol_ok = true,
             ss_ok = KinAMP.FILE_EXTS[ext] == true,
         }
     end
 
-    if custom_cmd:lower() == "kinamp" then
+    local kinamp_dir_override = custom_cmd:match("^[Kk][Ii][Nn][Aa][Mm][Pp]:(.+)$")
+    if not kinamp_dir_override and custom_cmd:sub(1, 1) == "/" and not custom_cmd:find("%s") then
+        local found = KinAMP.findInstall({ dirs = { custom_cmd } })
+        if found then
+            kinamp_dir_override = found.dir
+        end
+    end
+
+    if custom_cmd:lower() == "kinamp" or kinamp_dir_override then
         if not KinAMP.supportsExt(ext) then
             return nil, "KinAMP does not support ." .. ext .. " streams (use MP3, OGG, FLAC, WAV, AAC, or M4B/M4A)."
         end
-        return makeKinampSpec()
+        return makeKinampSpec(kinamp_dir_override and trim(kinamp_dir_override) or nil)
     end
 
     if custom_cmd ~= "" then
@@ -926,6 +935,7 @@ function Audio:_startStream(index, opts)
         if type(self.kinamp_opts) == "table" then
             for k, v in pairs(self.kinamp_opts) do kopts[k] = v end
         end
+        kopts.dirs = kopts.dirs or spec.kinamp_dirs
         kopts.dir = dir
         kopts.ram_path = ram_path
         kopts.ss = ss
@@ -981,6 +991,7 @@ function Audio:_startStream(index, opts)
         if type(self.kinamp_opts) == "table" then
             for k, v in pairs(self.kinamp_opts) do kopts[k] = v end
         end
+        kopts.dirs = kopts.dirs or spec.kinamp_dirs
         kopts.ext = track.ext
         kopts.title = self.title or track.name
         handle, serr = KinAMP.createHttpSession(kopts)
