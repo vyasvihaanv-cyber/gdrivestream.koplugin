@@ -1967,6 +1967,15 @@ assert_true(AudioSleepScreen.parseInputEvents(arm32_press, 4), "detects 32-bit A
 local x64_press = string.rep("\0", 16) .. pack_u16(1) .. pack_u16(116) .. pack_i32(1)
 assert_true(AudioSleepScreen.parseInputEvents(x64_press, 8), "detects 64-bit KEY_POWER press")
 
+local arm32_sleep = string.rep("\0", 8) .. pack_u16(1) .. pack_u16(142) .. pack_i32(1)
+assert_true(AudioSleepScreen.parseInputEvents(arm32_sleep, 4), "detects 32-bit ARM KEY_SLEEP (142) press")
+local x64_suspend = string.rep("\0", 16) .. pack_u16(1) .. pack_u16(205) .. pack_i32(1)
+assert_true(AudioSleepScreen.parseInputEvents(x64_suspend, 8), "detects 64-bit KEY_SUSPEND (205) press")
+
+local orig_pluginshare = package.loaded["pluginshare"]
+local mock_pluginshare = { keepalive = false }
+package.loaded["pluginshare"] = mock_pluginshare
+
 local lipc_state = { preventScreenSaver = 0, abortSuspend = 0, wakeUp = 0 }
 local mock_kdev = {
     isKindle = function() return true end,
@@ -1993,6 +2002,7 @@ local ss_pwr = AudioSleepScreen:new{
 }
 ss_pwr:onShow()
 assert_eq(lipc_state.preventScreenSaver, 1, "sets preventScreenSaver=1 on Kindle sleep screen")
+assert_eq(mock_pluginshare.keepalive, true, "sets PluginShare.keepalive=true while sleep screen active")
 assert_true(MockLFS.attributes(lock_flag) ~= nil, "writes volatile RAM lock flag")
 
 -- Append a host-arch input_event representing KEY_POWER press and poll it cleanly
@@ -2004,7 +2014,40 @@ ef2:close()
 ss_pwr:_pollPowerKeyTick()
 assert_true(ss_pwr.unlocked, "evdev KEY_POWER press unlocks sleep screen")
 assert_eq(lipc_state.preventScreenSaver, 0, "restores preventScreenSaver=0 on unlock")
+assert_eq(mock_pluginshare.keepalive, false, "restores PluginShare.keepalive=false on unlock")
 assert_eq(MockLFS.attributes(lock_flag), nil, "removes lock flag on unlock")
+
+-- Verify powerd.lipc_handle path directly (without _lipc_set/_lipc_get mock hooks)
+local pd_state = {}
+local lipc_handle_calls = 0
+local mock_kdev_pd = {
+    isKindle = function() return true end,
+    powerd = {
+        lipc_handle = {
+            set_int_property = function(_, _, prop, val)
+                lipc_handle_calls = lipc_handle_calls + 1
+                pd_state[prop] = val
+                return true
+            end,
+            get_int_property = function(_, _, prop)
+                return pd_state[prop]
+            end,
+        },
+    },
+    input = { fake_event_args = { IntoSS = { 2 } } },
+}
+local ss_pd = AudioSleepScreen:new{
+    device = mock_kdev_pd,
+    lock_flag_path = lock_flag,
+    input_paths = {},
+}
+ss_pd:onShow()
+assert_eq(pd_state.preventScreenSaver, 1, "powerd.lipc_handle sets preventScreenSaver=1")
+assert_true(lipc_handle_calls >= 1, "used powerd.lipc_handle.set_int_property")
+assert_eq(mock_pluginshare.keepalive, true, "sets PluginShare.keepalive=true with powerd.lipc_handle")
+ss_pd:unlock()
+assert_eq(pd_state.preventScreenSaver, 0, "powerd.lipc_handle restores preventScreenSaver=0 on unlock")
+assert_eq(mock_pluginshare.keepalive, false, "restores PluginShare.keepalive=false on powerd unlock")
 
 -- Verify IntoSS(2) (BUTTON_SUSPEND fallback) aborts suspend and unlocks without sleeping
 local ss_intoss = AudioSleepScreen:new{
@@ -2013,10 +2056,12 @@ local ss_intoss = AudioSleepScreen:new{
     input_paths = {},
 }
 ss_intoss:onShow()
+assert_eq(mock_pluginshare.keepalive, true, "sets PluginShare.keepalive=true on IntoSS test")
 uimgr.event_handlers.IntoSS("IntoSS")
 assert_true(ss_intoss.unlocked, "IntoSS(2) unlocks sleep screen instead of suspending")
 assert_eq(orig_into_called, 0, "did not enter native Kindle screensaver on Power button")
 assert_eq(lipc_state.abortSuspend, 1, "sent abortSuspend=1 to powerd")
+assert_eq(mock_pluginshare.keepalive, false, "restores PluginShare.keepalive=false after IntoSS unlock")
 
 -- Verify recoverStaleLock resets preventScreenSaver=0 after simulated crash
 local sf_crash = assert(io.open(lock_flag, "w"))
@@ -2025,6 +2070,7 @@ sf_crash:close()
 lipc_state.preventScreenSaver = 1
 assert_true(AudioSleepScreen.recoverStaleLock(lock_flag, mock_kdev), "recovered stale sleep lock")
 assert_eq(lipc_state.preventScreenSaver, 0, "recoverStaleLock reset preventScreenSaver=0")
+package.loaded["pluginshare"] = orig_pluginshare
 uimgr.event_handlers = nil
 end)()
 

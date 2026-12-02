@@ -304,51 +304,69 @@ end
 
 local SLEEP_LOCK_FLAG = "/tmp/gdrivestream_sleep_lock"
 local EV_KEY = 1
-local KEY_POWER = 116
+local POWER_KEY_CODES = {
+    [116] = true, -- KEY_POWER
+    [142] = true, -- KEY_SLEEP
+    [205] = true, -- KEY_SUSPEND
+}
 local O_RDONLY = 0
 local O_NONBLOCK = 2048
+
+local function isKindleDevice(dev)
+    if not dev or not dev.isKindle then
+        return false
+    end
+    local ok, v = pcall(function() return dev:isKindle() end)
+    return ok and v == true
+end
 
 local function setLipcIntProp(service, prop, val, dev)
     if type(dev) == "table" and dev._lipc_set then
         return dev._lipc_set(service, prop, val)
     end
-    local is_k = (dev and dev.isKindle and pcall(function() return dev:isKindle() end) and dev:isKindle())
-    if not is_k then
+    if not isKindleDevice(dev) then
         return false
+    end
+    local pd = dev.powerd
+    if pd and pd.lipc_handle and pd.lipc_handle.set_int_property then
+        local ok, r = pcall(function()
+            return pd.lipc_handle:set_int_property(service, prop, val)
+        end)
+        if ok and r ~= false then
+            return true
+        end
+    end
+    local cmd = string.format("lipc-set-prop -i %s %s %d >/dev/null 2>&1", service, prop, tonumber(val) or 0)
+    if os.execute(cmd) == 0 then
+        return true
     end
     local has_lipc, lipc = pcall(require, "liblipclua")
     if has_lipc and lipc then
         local ok, res = pcall(function()
             local h = lipc.init("com.github.koreader.gdrivestream")
             if not h then return false end
-            h:set_int_property(service, prop, val)
+            local r = h:set_int_property(service, prop, val)
             h:close()
-            return true
+            return r ~= false
         end)
         if ok and res then
             return true
         end
     end
-    local cmd = string.format("lipc-set-prop -i %s %s %d >/dev/null 2>&1", service, prop, tonumber(val) or 0)
-    return os.execute(cmd) == 0
+    return false
 end
 
 local function getLipcIntProp(service, prop, dev)
     if type(dev) == "table" and dev._lipc_get then
         return dev._lipc_get(service, prop)
     end
-    local is_k = (dev and dev.isKindle and pcall(function() return dev:isKindle() end) and dev:isKindle())
-    if not is_k then
+    if not isKindleDevice(dev) then
         return nil
     end
-    local has_lipc, lipc = pcall(require, "liblipclua")
-    if has_lipc and lipc then
+    local pd = dev.powerd
+    if pd and pd.lipc_handle and pd.lipc_handle.get_int_property then
         local ok, val = pcall(function()
-            local h = lipc.init("com.github.koreader.gdrivestream")
-            if not h then return nil end
-            local v = h:get_int_property(service, prop)
-            h:close()
-            return v
+            return pd.lipc_handle:get_int_property(service, prop)
         end)
         if ok and val ~= nil then
             return tonumber(val)
@@ -358,7 +376,10 @@ local function getLipcIntProp(service, prop, dev)
     if p then
         local out = p:read("*a")
         p:close()
-        return tonumber(out and out:match("%-?%d+"))
+        local num = tonumber(out and out:match("%-?%d+"))
+        if num ~= nil then
+            return num
+        end
     end
     return nil
 end
@@ -377,9 +398,19 @@ end
 
 function AudioSleepScreen:_enablePreventSuspend()
     local dev = self.device or Device
+    local ok_ps, PluginShare = pcall(require, "pluginshare")
+    if ok_ps and type(PluginShare) == "table" then
+        self._prev_plugin_keepalive = PluginShare.keepalive
+        PluginShare.keepalive = true
+    end
     local prev = getLipcIntProp("com.lab126.powerd", "preventScreenSaver", dev)
     self._prev_prevent_ss = prev
     if setLipcIntProp("com.lab126.powerd", "preventScreenSaver", 1, dev) then
+        -- Double-check with lipc-set-prop if property did not flip to 1
+        local now_val = getLipcIntProp("com.lab126.powerd", "preventScreenSaver", dev)
+        if now_val ~= nil and now_val ~= 1 and isKindleDevice(dev) and not dev._lipc_set then
+            os.execute("lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1")
+        end
         self._prevent_ss_set = true
         local f = io.open(self.lock_flag_path or SLEEP_LOCK_FLAG, "w")
         if f then
@@ -391,6 +422,11 @@ end
 
 function AudioSleepScreen:_restorePreventSuspend()
     os.remove(self.lock_flag_path or SLEEP_LOCK_FLAG)
+    local ok_ps, PluginShare = pcall(require, "pluginshare")
+    if ok_ps and type(PluginShare) == "table" and self._prev_plugin_keepalive ~= nil or (ok_ps and type(PluginShare) == "table" and self._prevent_ss_set) then
+        PluginShare.keepalive = self._prev_plugin_keepalive
+        self._prev_plugin_keepalive = nil
+    end
     if not self._prevent_ss_set then
         return
     end
@@ -467,7 +503,7 @@ local function i32le(s, i)
     return v
 end
 
---- Inspect raw Linux `struct input_event` bytes and return true if KEY_POWER (116) was pressed.
+--- Inspect raw Linux `struct input_event` bytes and return true if KEY_POWER/SLEEP/SUSPEND was pressed.
 function AudioSleepScreen.parseInputEvents(raw, ptr_bytes)
     if type(raw) ~= "string" or #raw < 16 then
         return false
@@ -483,7 +519,7 @@ function AudioSleepScreen.parseInputEvents(raw, ptr_bytes)
         local ev_type = u16le(raw, pos + type_off - 1)
         local ev_code = u16le(raw, pos + type_off + 1)
         local ev_val  = i32le(raw, pos + type_off + 3)
-        if ev_type == EV_KEY and ev_code == KEY_POWER and ev_val == 1 then
+        if ev_type == EV_KEY and POWER_KEY_CODES[ev_code] and ev_val == 1 then
             return true
         end
         pos = pos + ev_size
@@ -500,13 +536,29 @@ function AudioSleepScreen:_openPowerKeyWatcher()
     local paths = self.input_paths
     if not paths then
         local dev = self.device or Device
-        local is_k = dev and dev.isKindle and pcall(function() return dev:isKindle() end) and dev:isKindle()
-        if not is_k then
+        if not isKindleDevice(dev) then
             return
         end
         paths = {}
-        for i = 0, 7 do
-            table.insert(paths, "/dev/input/event" .. tostring(i))
+        local seen = {}
+        local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
+        if ok_lfs and lfs and lfs.dir then
+            local ok_dir, iter, dobj = pcall(lfs.dir, "/dev/input")
+            if ok_dir then
+                for entry in iter, dobj do
+                    if entry:match("^event%d+$") then
+                        local full = "/dev/input/" .. entry
+                        seen[full] = true
+                        table.insert(paths, full)
+                    end
+                end
+            end
+        end
+        for i = 0, 15 do
+            local full = "/dev/input/event" .. tostring(i)
+            if not seen[full] then
+                table.insert(paths, full)
+            end
         end
     end
     local buf = ffi.new("char[512]")
