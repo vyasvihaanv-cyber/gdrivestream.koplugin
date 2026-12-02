@@ -37,6 +37,16 @@ Config.DEFAULTS = {
     show_all_files = false,         -- False = show folders + KOReader-supported books + Google Docs
     sort_by = "name",               -- "name" or "modified"
     recent_books = {},              -- Tiny list of recently streamed books (metadata only, never book bytes)
+
+    -- Audiobook streaming (audio bytes only ever live in RAM / a pipe, never on disk)
+    audio_player_cmd = "",          -- "" = auto-detect (ffplay, mpg123, mplayer, sox/play); or custom command reading stdin
+    audio_buffer_kb = 2048,         -- Max RAM read-ahead buffer (KB)
+    audio_chunk_kb = 256,           -- Size of each HTTP Range request (KB)
+    audio_skip_seconds = 30,        -- Skip forward/back step
+    audio_rewind_seconds = 10,      -- Auto-rewind when resuming a saved position
+    audio_speed = 1.0,              -- Playback speed (needs a player that supports it)
+    audio_bitrate_kbps = 64,        -- Fallback bitrate for time estimates when it cannot be detected
+    audio_progress = {},            -- Tiny listening positions keyed by Drive file/folder ID (numbers only, never audio)
 }
 
 local SETTINGS_FILENAME = "gdrivestream.lua"
@@ -324,6 +334,62 @@ function Config:recordRecentBook(file_meta, percent_finished)
     end
 
     self:set("recent_books", filtered)
+end
+
+--- Saved listening position for an audiobook (Drive file ID or folder ID). Metadata only.
+function Config:getAudioProgress(key)
+    local all = self:get("audio_progress")
+    if type(all) ~= "table" or not key then
+        return nil
+    end
+    return all[key]
+end
+
+function Config:saveAudioProgress(key, rec)
+    if not key or type(rec) ~= "table" then
+        return
+    end
+    local all = self:get("audio_progress")
+    if type(all) ~= "table" then
+        all = {}
+    end
+    rec.updated = os.time()
+    all[key] = rec
+    -- Keep at most 40 entries (drop least recently updated)
+    local keys = {}
+    for k, v in pairs(all) do
+        table.insert(keys, { k = k, t = type(v) == "table" and v.updated or 0 })
+    end
+    if #keys > 40 then
+        table.sort(keys, function(a, b) return a.t > b.t end)
+        for i = 41, #keys do
+            all[keys[i].k] = nil
+        end
+    end
+    self:set("audio_progress", all)
+end
+
+function Config:clearAudioProgress(key)
+    local all = self:get("audio_progress")
+    if type(all) == "table" and key and all[key] ~= nil then
+        all[key] = nil
+        self:set("audio_progress", all)
+    end
+end
+
+--- Recently listened audiobooks, newest first: list of { key, rec }.
+function Config:listRecentAudio()
+    local all = self:get("audio_progress")
+    local out = {}
+    if type(all) == "table" then
+        for k, v in pairs(all) do
+            if type(v) == "table" then
+                table.insert(out, { key = k, rec = v })
+            end
+        end
+    end
+    table.sort(out, function(a, b) return (a.rec.updated or 0) > (b.rec.updated or 0) end)
+    return out
 end
 
 function Config:updateRecentProgress(file_id, percent_finished)

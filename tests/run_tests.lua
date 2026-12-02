@@ -1,5 +1,5 @@
 -- Automated LuaJIT 2.1 test suite for gdrivestream.koplugin
--- Exercises Config, RamBuffer, DriveAPI, ProgressStore, WebSetup, Browser, and main.lua
+-- Exercises Config, RamBuffer, DriveAPI, ProgressStore, WebSetup, Browser, Audio engine, and main.lua
 -- using lightweight KOReader mocks + real filesystem operations in a temporary test sandbox.
 
 local plugin_dir = arg[1] or "gdrivestream.koplugin"
@@ -687,6 +687,419 @@ assert_eq(cfg:get("auth_mode"), "api_key", "switched to api_key mode")
 assert_eq(cfg:get("api_key"), "AIzaSyTestKey12345", "saved api_key")
 assert_eq(cfg:get("root_folder_id"), "1SharedFolderABCDE", "saved shared folder ID")
 assert_eq(cfg:get("max_ram_mb"), 32, "saved max_ram_mb")
+
+--------------------------------------------------------------------------------
+-- TEST 6: Audiobook streaming (format sniffing, Range fetch, engine, real FIFO)
+--------------------------------------------------------------------------------
+print("[TEST 6] Audiobook streaming engine")
+local Audio = require("gds_audio")
+
+-- 6a. Audio file recognition
+assert_true(DriveAPI.isAudioItem({ name = "Chapter 01.MP3" }), "mp3 recognised")
+assert_true(DriveAPI.isAudioItem({ name = "book.m4b" }), "m4b recognised")
+assert_true(DriveAPI.isAudioItem({ name = "noext", mimeType = "audio/mpeg" }), "audio/* mime recognised")
+assert_false(DriveAPI.isAudioItem({ name = "book.epub" }), "epub is not audio")
+assert_false(DriveAPI.isAudioItem({ name = "x.mp3", is_folder = true }), "folder is not audio")
+assert_true(DriveAPI.isSupportedFile({ name = "a.mp3" }), "mp3 shown in browser")
+local norm_audio = DriveAPI.normalizeItem({ id = "A1", name = "ch1.mp3", mimeType = "audio/mpeg", size = "123" })
+assert_true(norm_audio.is_audio, "normalizeItem flags audio")
+assert_false(DriveAPI.normalizeItem({ id = "B1", name = "b.epub" }).is_audio, "epub not audio")
+
+-- 6b. Bitrate / duration sniffing
+local function mp3_frame(len, body)
+    return string.char(0xFF, 0xFB, 0x90, 0x00) .. (body or "") .. string.rep("\0", len - 4 - #(body or ""))
+end
+local id3 = "ID3\3\0\0" .. string.char(0, 0, 0, 5) .. "JUNK!"
+assert_eq(Audio.detectBitrate(id3 .. mp3_frame(417) .. mp3_frame(417), "mp3", 1000), 128, "CBR 128k mp3 (after ID3)")
+local xing = "Xing" .. string.char(0, 0, 0, 1) .. string.char(0, 0, 0x07, 0xD0) -- flags=1, frames=2000
+local vbr_kbps = Audio.detectBitrate(mp3_frame(417, string.rep("\0", 32) .. xing) .. mp3_frame(417), "mp3", 1000000)
+assert_true(vbr_kbps >= 152 and vbr_kbps <= 154, "Xing average bitrate ~153, got " .. tostring(vbr_kbps))
+local mvhd = "xxxxmvhd" .. string.char(0, 0, 0, 0) .. string.rep("\0", 8)
+    .. string.char(0, 0, 0x03, 0xE8) .. string.char(0, 0x36, 0xEE, 0x80) .. string.rep("\0", 40) -- ts=1000, dur=3,600,000
+assert_eq(Audio.detectBitrate(mvhd, "m4b", 36000000), 80, "m4b mvhd -> 80 kbps")
+assert_eq(Audio.detectBitrate("garbage garbage garbage", "mp3", 100), nil, "garbage -> unknown")
+assert_eq(Audio.formatTime(3725), "1:02:05", "formatTime h:mm:ss")
+assert_eq(Audio.formatTime(65), "1:05", "formatTime m:ss")
+
+-- 6c. Player selection
+local function which_only(...)
+    local set = {}
+    for _, n in ipairs({ ... }) do set[n] = "/usr/bin/" .. n end
+    return function(name) return set[name] end
+end
+local sp = Audio.selectPlayer("", "mp3", which_only("mpg123", "mplayer"))
+assert_eq(sp.name, "mpg123", "mpg123 preferred for mp3")
+assert_true(sp.build({ bin = sp.bin }):find("mpg123", 1, true) ~= nil, "mpg123 command built")
+sp = Audio.selectPlayer("", "m4b", which_only("mpg123", "play"))
+assert_eq(sp.name, "sox", "mpg123 skipped for m4b, sox chosen")
+local sox_cmd = sp.build({ bin = sp.bin, ss = 90, speed = 1.5, ext = "m4b" })
+assert_true(sox_cmd:find("trim 90", 1, true) and sox_cmd:find("tempo 1.50", 1, true), "sox trim+tempo: " .. sox_cmd)
+local none, none_err = Audio.selectPlayer("", "mp3", which_only())
+assert_eq(none, nil, "no player available")
+assert_true(none_err:find("No audio player", 1, true) ~= nil, "helpful no-player error")
+local cust = Audio.selectPlayer("myplayer --speed {speed} --skip {ss} --type {ext} -", "mp3", which_only())
+assert_eq(cust.build({ speed = 1.25, ss = 7, ext = "mp3" }), "myplayer --speed 1.25 --skip 7 --type mp3 -", "custom placeholders")
+assert_true(cust.speed_ok and cust.ss_ok, "custom flags derive from placeholders")
+
+-- 6d. DriveAPI:fetchRange against a Range-honouring mock
+local FILE = {}
+for i = 1, 1000 do FILE[i] = string.char(65 + (i % 26)) end
+local blob = string.rep(table.concat(FILE), 1000) -- 1,000,000 bytes
+assert_eq(#blob, 1000000, "test blob size")
+local ignore_range = false
+local redirected = false
+local range_api = DriveAPI:new(cfg, {
+    now_fn = function() return 1000000 end,
+    http_request = function(req)
+        if req.url:find("/files/ABOOK", 1, true) and not req.url:find("redir", 1, true) then
+            if req.headers["Range"] == "bytes=0-99" and not redirected then
+                redirected = true
+                return 1, 302, { location = "https://rr.googleusercontent.com/redir?x=1" }
+            end
+        end
+        local s, e = (req.headers["Range"] or ""):match("bytes=(%d+)%-(%d+)")
+        if ignore_range or not s then
+            local body = blob
+            for i = 1, #body, 65536 do
+                local r = req.sink(body:sub(i, i + 65535))
+                if r == nil then return nil, "range-cap" end
+            end
+            return 1, 200, { ["content-length"] = tostring(#blob) }
+        end
+        s, e = tonumber(s), tonumber(e)
+        if s >= #blob then
+            return 1, 416, { ["content-range"] = "bytes */" .. #blob }
+        end
+        e = math.min(e, #blob - 1)
+        local body = blob:sub(s + 1, e + 1)
+        for i = 1, #body, 4096 do req.sink(body:sub(i, i + 4095)) end
+        return 1, 206, { ["Content-Range"] = string.format("bytes %d-%d/%d", s, e, #blob) }
+    end,
+})
+local meta = { id = "ABOOK", name = "b.mp3", ext = "mp3", size = 0 }
+local r1 = assert(range_api:fetchRange(meta, 0, 100))
+assert_eq(r1.data, blob:sub(1, 100), "first range bytes (after a 302 redirect)")
+assert_true(redirected, "redirect followed")
+assert_eq(r1.total, 1000000, "total from Content-Range")
+assert_false(r1.eof, "not eof yet")
+local r2 = assert(range_api:fetchRange(meta, 500000, 65536))
+assert_eq(r2.data, blob:sub(500001, 565536), "mid-file range")
+local r3 = assert(range_api:fetchRange(meta, 999990, 65536))
+assert_eq(#r3.data, 10, "tail range truncated")
+assert_true(r3.eof, "tail range flagged eof")
+local r4 = assert(range_api:fetchRange(meta, 1000000, 65536))
+assert_true(r4.eof and r4.data == "", "416 -> eof")
+ignore_range = true
+local r5 = assert(range_api:fetchRange(meta, 0, 1000))
+assert_eq(#r5.data, 1000, "server ignored Range at offset 0: capped to requested length")
+local r6, e6 = range_api:fetchRange(meta, 5000, 1000)
+assert_eq(r6, nil, "server ignored Range at offset>0 -> error")
+assert_true(e6:find("Range", 1, true) ~= nil, "error mentions Range")
+ignore_range = false
+
+-- 6e. Engine with fake API / player / scheduler
+local acfg = Config:new{ settings_path = test_root .. "/settings/audio_cfg.lua" }
+acfg:set("audio_chunk_kb", 64, true)
+acfg:set("audio_buffer_kb", 256, true)
+local clock = 1000000
+local function make_tracks()
+    return {
+        { id = "T1", name = "01.mp3", ext = "mp3", size = 0 },
+        { id = "T2", name = "02.mp3", ext = "mp3", size = 0 },
+    }
+end
+local blobs = { T1 = blob:sub(1, 400000), T2 = blob:sub(1, 150000) }
+local fake_api = {
+    fetch_calls = {},
+    fetchRange = function(self, track, start, len)
+        table.insert(self.fetch_calls, { id = track.id, start = start, len = len })
+        local b = blobs[track.id]
+        local data = b:sub(start + 1, start + len)
+        return { data = data, total = #b, eof = (start + #data >= #b) }
+    end,
+}
+local spawned, handles = {}, {}
+local function fake_spawn(spec)
+    local h = {
+        spec = spec, written = {}, bytes = 0, opened = false, alive_flag = true,
+        input_closed = false, paused = 0, resumed = 0, killed = false, pipe_size = 65536,
+        accept = 30000, -- accept at most this many bytes per write (simulate a full pipe)
+    }
+    function h:open() self.opened = true return true end
+    function h:write(d)
+        local n = math.min(#d, self.accept)
+        table.insert(self.written, d:sub(1, n))
+        self.bytes = self.bytes + n
+        return n
+    end
+    function h:finish_input() self.input_closed = true end
+    function h:alive() return self.alive_flag end
+    function h:pause() self.paused = self.paused + 1 end
+    function h:resume() self.resumed = self.resumed + 1 end
+    function h:kill() self.killed = true end
+    table.insert(handles, h)
+    table.insert(spawned, spec)
+    return h
+end
+local notifications = {}
+local engine = Audio:new{
+    config = acfg, api = fake_api, spawn_fn = fake_spawn,
+    scheduler = { scheduleIn = function() end, unschedule = function() end },
+    which_fn = which_only("mpg123", "mplayer"),
+    now_fn = function() return clock end,
+    audio_dir = test_root .. "/audio_dir",
+    notify = function(kind, msg) table.insert(notifications, kind .. ":" .. tostring(msg)) end,
+}
+local function pump(n)
+    for _ = 1, n or 1 do
+        clock = clock + 1
+        engine:_tick()
+    end
+end
+
+assert_true(engine:play(make_tracks(), 1, { key = "FOLDER1", kind = "folder", folder_id = "FOLDER1", title = "My Book" }), "play starts")
+assert_eq(#spawned, 1, "one player spawned")
+assert_true(spawned[1].cmd:find("mpg123", 1, true) ~= nil, "mpg123 command used")
+assert_eq(engine.state, "buffering", "buffering before first tick")
+pump(1)
+assert_eq(engine.state, "playing", "playing after first write")
+-- first fetch starts after the 64 KB head that was fetched for track info
+assert_eq(fake_api.fetch_calls[1].start, 0, "head fetched for track info")
+pump(60)
+local h1 = handles[1]
+assert_eq(h1.bytes, 400000, "every byte of track 1 delivered to the player pipe")
+assert_eq(table.concat(h1.written), blobs.T1, "bytes arrive in order and intact")
+assert_true(h1.input_closed, "pipe closed (EOF) after the last byte")
+local max_ahead = 0
+for _, c in ipairs(fake_api.fetch_calls) do max_ahead = math.max(max_ahead, c.len) end
+assert_true(max_ahead <= 64 * 1024, "never requests more than the chunk size")
+assert_eq(engine.state, "playing", "still playing until the player drains")
+-- player finishes track 1 -> auto-advance to track 2
+h1.alive_flag = false
+pump(1)
+assert_eq(#spawned, 2, "second track spawned after the first finished")
+assert_eq(engine.index, 2, "advanced to track 2")
+pump(40)
+local h2 = handles[2]
+assert_eq(table.concat(h2.written), blobs.T2, "track 2 delivered intact")
+-- progress was saved when advancing
+local rec = acfg:getAudioProgress("FOLDER1")
+assert_true(rec ~= nil and rec.track_index == 2 and rec.kind == "folder", "progress saved for folder")
+assert_eq(rec.track_id, "T2", "progress stores track id")
+
+-- pause / resume use process signals, not teardown
+assert_true(engine:pause(), "pause")
+assert_eq(h2.paused, 1, "SIGSTOP sent")
+assert_eq(engine.state, "paused", "paused state")
+assert_true(engine:resume(), "resume")
+assert_eq(h2.resumed, 1, "SIGCONT sent")
+-- finishing the last track clears saved progress
+h2.alive_flag = false
+pump(1)
+assert_eq(engine.state, "finished", "finished after last track")
+assert_eq(acfg:getAudioProgress("FOLDER1"), nil, "finished audiobook progress cleared")
+assert_true(notifications[#notifications]:find("finished", 1, true) ~= nil, "finished notification")
+
+-- seek (byte-seekable mp3): restart at the byte offset implied by the bitrate
+handles, spawned = {}, {}
+fake_api.fetch_calls = {}
+blobs.T1 = blob:sub(1, 400000)
+local tracks2 = make_tracks()
+assert_true(engine:play(tracks2, 1, { key = "FOLDER2", title = "Seek Book" }), "play for seek test")
+pump(3)
+assert_eq(tracks2[1].bitrate_kbps, nil, "no bitrate detectable in synthetic data")
+local bps = 64 * 125 -- fallback bitrate 64 kbps
+fake_api.fetch_calls = {}
+assert_true(engine:seekTo(20), "seekTo ok")
+assert_eq(#spawned, 2, "seek restarts the player")
+assert_true(handles[1].killed, "old player killed on seek")
+pump(2)
+local first_fetch_after_seek = nil
+for _, c in ipairs(fake_api.fetch_calls) do
+    if c.start > 0 then first_fetch_after_seek = c.start break end
+end
+assert_eq(first_fetch_after_seek, 20 * bps, "Range request resumes at 20s worth of bytes")
+local pos = engine:getPositionSeconds()
+assert_true(pos >= 20 - 0.01, "position floor honours seek, got " .. tostring(pos))
+-- relative seek clamps at 0
+assert_true(engine:seekRelative(-9999), "seek before start clamps")
+assert_true(engine:getPositionSeconds() < 1, "clamped to start")
+
+-- resume from saved progress with rewind
+engine:stop(true)
+assert_eq(engine.state, "idle", "stopped")
+assert_true(handles[#handles].killed, "player killed on stop")
+acfg:saveAudioProgress("FOLDER3", { kind = "folder", track_id = "T2", track_index = 2, pos_seconds = 100 })
+handles, spawned = {}, {}
+fake_api.fetch_calls = {}
+blobs.T1 = blob
+assert_true(engine:play(make_tracks(), 1, { key = "FOLDER3", start_seconds = 100, rewind = 10 }), "resume play")
+pump(1)
+local resumed_start
+for _, c in ipairs(fake_api.fetch_calls) do
+    if c.id == "T1" and c.start > 0 then resumed_start = c.start break end
+end
+assert_eq(resumed_start, 90 * bps, "resume rewinds 10s before the saved position")
+
+-- speed: restarts the stream (needs a player that supports it)
+blobs.T1 = blob:sub(1, 400000)
+local ok_speed = engine:setSpeed(1.5)
+assert_eq(ok_speed, nil, "mpg123 cannot change speed")
+assert_eq(acfg:get("audio_speed"), 1.5, "speed preference still stored")
+engine:stop(false)
+acfg:set("audio_speed", 1.0)
+engine.speed = 1.0
+engine.which_fn = which_only("mplayer")
+handles, spawned = {}, {}
+assert_true(engine:play(make_tracks(), 1, { key = "SPEEDBOOK" }), "play with mplayer")
+pump(2)
+assert_true(engine:setSpeed(1.5), "mplayer supports speed")
+assert_true(spawned[#spawned].cmd:find("-speed 1.50", 1, true) ~= nil, "speed passed to player: " .. spawned[#spawned].cmd)
+engine:stop(false)
+
+-- non-seekable container with a player that cannot skip (ffplay): seek refused, start from 0
+engine.which_fn = which_only("ffplay")
+engine.speed = 1.0
+local m4b_tracks = { { id = "M1", name = "book.m4b", ext = "m4b", size = 0 } }
+blobs.M1 = blob
+acfg:set("audio_speed", 1.0)
+handles, spawned = {}, {}
+assert_true(engine:play(m4b_tracks, 1, { key = "M4B1", start_seconds = 60 }), "m4b play")
+assert_true(engine.notice ~= nil, "notice explains start-from-beginning")
+pump(1)
+local seek_ok, seek_err = engine:seekTo(100)
+assert_eq(seek_ok, nil, "seek refused for m4b+ffplay")
+assert_true(seek_err:find("not supported", 1, true) ~= nil, "seek error explains why")
+engine:stop(false)
+-- ...but sox can skip inside it
+engine.which_fn = which_only("play")
+handles, spawned = {}, {}
+assert_true(engine:play(m4b_tracks, 1, { key = "M4B2", start_seconds = 60 }), "m4b play via sox")
+assert_true(spawned[1].cmd:find("trim 60", 1, true) ~= nil, "sox decodes-and-discards the first 60 s: " .. spawned[1].cmd)
+pump(1)
+assert_eq(handles[1].bytes > 0 and (fake_api.fetch_calls[#fake_api.fetch_calls].start >= 0), true, "m4b streamed from byte 0 for skip")
+engine:stop(false)
+
+-- failures: no player / dead player / network
+engine.which_fn = which_only()
+assert_eq(engine:play(make_tracks(), 1, { key = "NOPLAYER" }), nil, "no player -> play fails")
+assert_eq(engine.state, "error", "error state")
+engine.which_fn = which_only("mpg123")
+handles = {}
+assert_true(engine:play(make_tracks(), 1, { key = "DEAD" }), "play (player will die)")
+handles[1].alive_flag = false
+pump(1)
+assert_eq(engine.state, "error", "player exiting early is an error")
+assert_true(engine.last_error:find("exited unexpectedly", 1, true) ~= nil, "dead-player message")
+local real_fetch = fake_api.fetchRange
+fake_api.fetchRange = function(self, track, start, len)
+    if start == 0 then return real_fetch(self, track, start, len) end
+    return nil, "boom"
+end
+handles = {}
+assert_true(engine:play(make_tracks(), 1, { key = "NET" }), "play with flaky network")
+handles[1].accept = 0 -- pipe never drains, queue stays at the head only
+pump(30)
+fake_api.fetchRange = real_fetch
+engine:stop(false)
+
+-- sleep timer pauses playback
+engine.which_fn = which_only("mpg123")
+handles = {}
+assert_true(engine:play(make_tracks(), 1, { key = "SLEEP" }), "play for sleep timer")
+pump(1)
+engine:setSleepTimer(15)
+assert_true(engine.sleep_at ~= nil, "sleep deadline recorded")
+engine:_onSleepTimer()
+assert_eq(engine.state, "paused", "sleep timer paused playback")
+
+-- RAM purge hook stops playback and kills the player
+local singleton = Audio.getInstance(acfg, fake_api)
+singleton.spawn_fn = fake_spawn
+singleton.which_fn = which_only("mpg123")
+singleton.scheduler = { scheduleIn = function() end, unschedule = function() end }
+singleton.audio_dir = test_root .. "/audio_dir"
+handles = {}
+assert_true(singleton:play(make_tracks(), 1, { key = "PURGE" }), "singleton plays")
+RamBuffer.purgeAll()
+assert_eq(singleton.state, "idle", "purgeAll() stopped audio via hook")
+assert_true(handles[1].killed, "purgeAll() killed the player")
+Audio._resetForTests()
+
+-- config helpers
+acfg:saveAudioProgress("K1", { title = "One", pos_seconds = 5 })
+acfg:saveAudioProgress("K2", { title = "Two", pos_seconds = 6 })
+assert_true(#acfg:listRecentAudio() >= 2, "recent audiobooks listed")
+acfg:clearAudioProgress("K1")
+assert_eq(acfg:getAudioProgress("K1"), nil, "progress cleared")
+
+-- 6f. REAL end-to-end: FFI non-blocking FIFO -> real child process (cat) -> file
+local ffi_ok = pcall(require, "ffi")
+if ffi_ok then
+    local e2e_dir = test_root .. "/e2e"
+    os.execute("mkdir -p '" .. e2e_dir .. "'")
+    local out_file = e2e_dir .. "/received.bin"
+    local e2e_cfg = Config:new{ settings_path = test_root .. "/settings/e2e_cfg.lua" }
+    e2e_cfg:set("audio_chunk_kb", 64, true)
+    e2e_cfg:set("audio_buffer_kb", 256, true)
+    e2e_cfg:set("audio_player_cmd", "cat > '" .. out_file .. "'")
+    local payload = blob:sub(1, 700000)
+    local e2e_api = {
+        fetchRange = function(_, track, start, len)
+            local data = payload:sub(start + 1, start + len)
+            return { data = data, total = #payload, eof = (start + #data >= #payload) }
+        end,
+    }
+    local real_engine = Audio:new{
+        config = e2e_cfg, api = e2e_api,
+        scheduler = { scheduleIn = function() end, unschedule = function() end },
+        audio_dir = e2e_dir,
+    }
+    assert_true(real_engine:play({ { id = "E1", name = "e2e.mp3", ext = "mp3", size = 0 } }, 1, { key = "E2E" }), "e2e play")
+    local guard = 0
+    while real_engine.state == "buffering" or real_engine.state == "playing" do
+        real_engine:_tick()
+        guard = guard + 1
+        assert_true(guard < 4000, "e2e finished in bounded ticks (state=" .. real_engine.state .. ", err=" .. tostring(real_engine.last_error) .. ")")
+        os.execute("sleep 0.01")
+    end
+    assert_eq(real_engine.state, "finished", "e2e finished: " .. tostring(real_engine.last_error))
+    local rf = assert(io.open(out_file, "rb"))
+    local received = rf:read("*a")
+    rf:close()
+    assert_eq(#received, #payload, "e2e: player received every byte")
+    assert_true(received == payload, "e2e: bytes identical through FIFO")
+    assert_eq(MockLFS.attributes(e2e_dir .. "/audio.fifo"), nil, "e2e: FIFO removed after playback")
+    assert_eq(MockLFS.attributes(e2e_dir .. "/player.pid"), nil, "e2e: pid file removed")
+
+    -- a player that dies at once must surface a clear error (and never hang / SIGPIPE KOReader)
+    e2e_cfg:set("audio_player_cmd", "false")
+    assert_true(real_engine:play({ { id = "E2", name = "e2.mp3", ext = "mp3", size = 0 } }, 1, { key = "E2E2" }), "e2e dead-player play")
+    guard = 0
+    while (real_engine.state == "buffering" or real_engine.state == "playing") and guard < 1500 do
+        real_engine:_tick()
+        guard = guard + 1
+        os.execute("sleep 0.01")
+    end
+    assert_eq(real_engine.state, "error", "e2e: dead player -> error state")
+
+    -- killStale terminates a leftover player recorded in a pid file
+    local sleeper = io.popen("sleep 60 & echo $!", "r")
+    local sleeper_pid = tonumber(sleeper:read("*l"))
+    sleeper:close()
+    os.execute("mkdir -p /tmp/gdrivestream_ram/_audio")
+    local pf = assert(io.open("/tmp/gdrivestream_ram/_audio/player.pid", "w"))
+    pf:write(tostring(sleeper_pid))
+    pf:close()
+    Audio.killStale()
+    os.execute("sleep 0.2")
+    local alive = io.open("/proc/" .. tostring(sleeper_pid) .. "/stat", "r")
+    local st = alive and (alive:read("*a") or ""):match("^%d+ %b() (%a)") or nil
+    if alive then alive:close() end
+    assert_true(st == nil or st == "Z", "killStale terminated the stray player")
+else
+    print("  (skipped real FIFO e2e: LuaJIT FFI unavailable)")
+end
 
 -- Clean up all test files
 RamBuffer.purgeAll()

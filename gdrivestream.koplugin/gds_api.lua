@@ -52,7 +52,40 @@ DriveAPI.SUPPORTED_EXTS = {
     chm = true,
     pdb = true,
     zip = true,
+    -- Audiobook formats (streamed to an external player, never stored)
+    mp3 = true,
+    m4b = true,
+    m4a = true,
+    aac = true,
+    ogg = true,
+    oga = true,
+    opus = true,
+    flac = true,
+    wav = true,
 }
+
+-- Audio extensions (subset of SUPPORTED_EXTS)
+DriveAPI.AUDIO_EXTS = {
+    mp3 = true, m4b = true, m4a = true, aac = true,
+    ogg = true, oga = true, opus = true, flac = true, wav = true,
+}
+
+function DriveAPI.isAudioExt(ext)
+    return DriveAPI.AUDIO_EXTS[tostring(ext or ""):lower()] == true
+end
+
+function DriveAPI.isAudioItem(item)
+    if type(item) ~= "table" then
+        return false
+    end
+    if item.is_folder or item.mimeType == DriveAPI.FOLDER_MIME then
+        return false
+    end
+    if DriveAPI.isAudioExt(item.ext or DriveAPI.getExtension(item.name)) then
+        return true
+    end
+    return tostring(item.mimeType or ""):sub(1, 6) == "audio/"
+end
 
 function DriveAPI.urlEncode(str)
     if str == nil then
@@ -116,7 +149,10 @@ function DriveAPI.isSupportedFile(item)
         end
     end
     local ext = DriveAPI.getExtension(item.name)
-    return DriveAPI.SUPPORTED_EXTS[ext] == true
+    if DriveAPI.SUPPORTED_EXTS[ext] == true then
+        return true
+    end
+    return tostring(item.mimeType or ""):sub(1, 6) == "audio/"
 end
 
 function DriveAPI.normalizeItem(raw)
@@ -133,6 +169,7 @@ function DriveAPI.normalizeItem(raw)
     local is_folder = (mime == DriveAPI.FOLDER_MIME)
     local is_gdoc = (mime == DriveAPI.GDOC_MIME)
     local ext = is_gdoc and "epub" or DriveAPI.getExtension(raw.name)
+    local is_audio = (not is_folder) and (DriveAPI.isAudioExt(ext) or mime:sub(1, 6) == "audio/")
     return {
         id = id,
         raw_id = raw.id,
@@ -143,6 +180,7 @@ function DriveAPI.normalizeItem(raw)
         is_folder = is_folder,
         is_gdoc = is_gdoc,
         is_shortcut = is_shortcut,
+        is_audio = is_audio or false,
         ext = ext,
     }
 end
@@ -614,6 +652,162 @@ function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
         end
     end
     return ok, result_or_err
+end
+
+--- List every audio file inside a folder (all pages), natural-name ordered.
+-- Used to turn a Drive folder into an audiobook playlist.
+function DriveAPI:listAudioTracks(folder_id, max_tracks)
+    local fid = Config.trim(folder_id)
+    if fid == "" then
+        fid = "root"
+    end
+    local limit = max_tracks or 1000
+    local q = string.format("'%s' in parents and trashed = false", DriveAPI.escapeDriveQueryLiteral(fid))
+    local tracks = {}
+    local token = nil
+    repeat
+        local data, err = self:requestJson("GET", "/files", {
+            q = q,
+            fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)",
+            orderBy = "folder,name_natural",
+            pageSize = "200",
+            pageToken = token or "",
+            supportsAllDrives = "true",
+            includeItemsFromAllDrives = "true",
+        })
+        if not data then
+            return nil, err
+        end
+        for _, raw in ipairs(data.files or {}) do
+            local norm = DriveAPI.normalizeItem(raw)
+            if norm and norm.is_audio then
+                table.insert(tracks, norm)
+                if #tracks >= limit then
+                    return tracks
+                end
+            end
+        end
+        token = data.nextPageToken
+    until not token or token == ""
+    return tracks
+end
+
+--- Fetch a byte range of a Drive file into a Lua string (memory only; no disk I/O).
+-- Returns: { data = string, total = number|nil, eof = bool }  OR  nil, error_message
+function DriveAPI:fetchRange(file_meta, start_byte, length)
+    if not file_meta or not file_meta.id then
+        return nil, "Invalid file metadata"
+    end
+    start_byte = math.max(0, math.floor(tonumber(start_byte) or 0))
+    length = math.max(1, math.floor(tonumber(length) or 262144))
+    local last_byte = start_byte + length - 1
+
+    local function runFetch(force_refresh)
+        local params = { alt = "media", supportsAllDrives = "true" }
+        local path = "/files/" .. DriveAPI.urlEncode(file_meta.id)
+        local headers, final_params, auth_err = self:_prepareAuth(params, force_refresh)
+        if not headers then
+            return nil, auth_err, 0
+        end
+        headers["Accept"] = "*/*"
+        headers["Range"] = string.format("bytes=%d-%d", start_byte, last_byte)
+
+        local url = self.api_base .. path .. "?" .. DriveAPI.buildQuery(final_params)
+        local current_headers = headers
+        local redirects = 0
+
+        while redirects <= 5 do
+            local parts, got, capped = {}, 0, false
+            local function sink(chunk, err)
+                if chunk == nil then
+                    return 1
+                end
+                if chunk == "" then
+                    return 1
+                end
+                local room = length - got
+                if room <= 0 then
+                    capped = true
+                    return nil, "range-cap"
+                end
+                if #chunk > room then
+                    chunk = chunk:sub(1, room)
+                    capped = true
+                end
+                parts[#parts + 1] = chunk
+                got = got + #chunk
+                if capped then
+                    return nil, "range-cap"
+                end
+                return 1
+            end
+
+            local ok, code, resp_headers = self:_performHttp({
+                url = url,
+                method = "GET",
+                headers = current_headers,
+                sink = sink,
+                stream = true,
+            })
+
+            if not ok and not capped then
+                return nil, "Audio stream network error: " .. tostring(code), 0
+            end
+            local status_code = capped and (tonumber(code) or 200) or (tonumber(code) or 0)
+
+            if status_code == 301 or status_code == 302 or status_code == 303
+                or status_code == 307 or status_code == 308 then
+                local location = getHeaderCaseInsensitive(resp_headers, "location")
+                if not location or location == "" then
+                    return nil, "Redirect without Location header", status_code
+                end
+                local next_headers = {
+                    ["Accept"] = "*/*",
+                    ["Range"] = current_headers["Range"],
+                    ["User-Agent"] = "KOReader-GDriveStream/1.0",
+                }
+                if isTrustedGoogleHost(extractHost(location)) and current_headers["Authorization"] then
+                    next_headers["Authorization"] = current_headers["Authorization"]
+                end
+                url = location
+                current_headers = next_headers
+                redirects = redirects + 1
+            elseif status_code == 416 then
+                local cr = getHeaderCaseInsensitive(resp_headers, "content-range") or ""
+                local total = tonumber(cr:match("/(%d+)%s*$"))
+                return { data = "", total = total, eof = true }, nil, status_code
+            elseif status_code == 206 or (status_code == 200 and start_byte == 0) then
+                local data = table.concat(parts)
+                local cr = getHeaderCaseInsensitive(resp_headers, "content-range") or ""
+                local total = tonumber(cr:match("/(%d+)%s*$"))
+                if not total and status_code == 200 then
+                    total = tonumber(getHeaderCaseInsensitive(resp_headers, "content-length"))
+                    if capped then
+                        total = file_meta.size and file_meta.size > 0 and file_meta.size or nil
+                    end
+                end
+                local known_total = total or (file_meta.size and file_meta.size > 0 and file_meta.size) or nil
+                local eof = (#data == 0) or (known_total ~= nil and start_byte + #data >= known_total)
+                return { data = data, total = known_total, eof = eof }, nil, status_code
+            elseif status_code == 200 then
+                return nil, "Google Drive ignored the Range request; cannot seek this file", status_code
+            else
+                return nil, self:_extractApiError(status_code, table.concat(parts):sub(1, 2048)), status_code
+            end
+        end
+        return nil, "Too many HTTP redirects while streaming audio", 0
+    end
+
+    local res, err, code = runFetch(false)
+    if not res and code == 401 and self.config:get("auth_mode") == Config.AUTH_MODES.OAUTH then
+        if Config.trim(self.config:get("refresh_token")) ~= "" then
+            res, err, code = runFetch(true)
+        end
+    end
+    if not res then
+        return nil, err
+    end
+    return res
 end
 
 --- Optional: Read a tiny JSON progress file from Drive's hidden appDataFolder.

@@ -1,0 +1,1201 @@
+-- Audiobook streaming engine for Google Drive Stream (gdrivestream.koplugin).
+--
+-- Zero-storage design:
+--   * Audio is pulled from Google Drive with small HTTP Range requests (alt=media)
+--     into a bounded in-memory read-ahead queue (Lua strings, never a file).
+--   * The queue is pumped into an external player's stdin through a named pipe (FIFO)
+--     that lives in the verified RAM tmpfs directory. A FIFO has no data blocks: bytes
+--     pass kernel pipe memory only, so nothing is ever written to flash.
+--   * Only a few numbers (track, position, speed) are persisted, via Config.
+--
+-- KOReader on Kindle has no audio decoder or output of its own. Playback therefore needs
+-- (a) a jailbroken Kindle, (b) a Bluetooth audio route, and (c) a player binary that can
+-- read audio from stdin (mpg123, mplayer, sox/play or ffplay), or a custom command.
+
+local logger = require("logger")
+local RamBuffer = require("gds_ram_buffer")
+
+local ok_bit, bit = pcall(require, "bit")
+local ok_ui, UIManager = pcall(require, "ui/uimanager")
+local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
+
+local Audio = {}
+Audio.__index = Audio
+
+local TICK_SECONDS = 0.4
+local CONNECT_TIMEOUT = 10
+local PIPE_DEFAULT_BYTES = 65536
+local SAVE_INTERVAL = 60
+local MAX_FETCH_FAILURES = 6
+local AUDIO_SUBDIR = "_audio"
+
+-- Formats whose byte stream can be entered at any offset (frame-based, self-synchronizing).
+Audio.BYTE_SEEKABLE = { mp3 = true, aac = true, ogg = true, oga = true, opus = true }
+
+local EXTRA_PATH = "/usr/local/bin:/mnt/us/bin:/opt/bin:/mnt/us/koreader/bin"
+
+local function shellQuote(s)
+    return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+local function trim(s)
+    return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function clamp(v, lo, hi)
+    if v < lo then
+        return lo
+    elseif v > hi then
+        return hi
+    end
+    return v
+end
+
+function Audio.formatTime(seconds)
+    seconds = math.max(0, math.floor(tonumber(seconds) or 0))
+    local h = math.floor(seconds / 3600)
+    local m = math.floor((seconds % 3600) / 60)
+    local s = seconds % 60
+    if h > 0 then
+        return string.format("%d:%02d:%02d", h, m, s)
+    end
+    return string.format("%d:%02d", m, s)
+end
+
+---------------------------------------------------------------------------
+-- Format sniffing (bitrate / duration estimates from the first chunk)
+---------------------------------------------------------------------------
+
+local function u32be(data, pos)
+    local a, b, c, d = data:byte(pos, pos + 3)
+    if not d then
+        return nil
+    end
+    return a * 16777216 + b * 65536 + c * 256 + d
+end
+
+local MP3_BITRATES = {
+    mpeg1_l3 = { 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 },
+    mpeg1_l2 = { 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384 },
+    mpeg2_l = { 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 },
+}
+local MP3_SAMPLE_RATES = {
+    [3] = { 44100, 48000, 32000 }, -- MPEG1
+    [2] = { 22050, 24000, 16000 }, -- MPEG2
+    [0] = { 11025, 12000, 8000 },  -- MPEG2.5
+}
+
+local function parseMp3Header(data, i)
+    if not ok_bit then
+        return nil
+    end
+    local b1, b2, b3 = data:byte(i, i + 2)
+    if not b3 or b1 ~= 0xFF or bit.band(b2, 0xE0) ~= 0xE0 then
+        return nil
+    end
+    local version = bit.rshift(bit.band(b2, 0x18), 3)
+    local layer = bit.rshift(bit.band(b2, 0x06), 1)
+    if version == 1 or (layer ~= 1 and layer ~= 2) then
+        return nil -- reserved version, or Layer I / reserved layer
+    end
+    local br_idx = bit.rshift(b3, 4)
+    local sr_idx = bit.band(bit.rshift(b3, 2), 3)
+    if br_idx == 0 or br_idx == 15 or sr_idx == 3 then
+        return nil
+    end
+    local table_key
+    if version == 3 then
+        table_key = (layer == 1) and "mpeg1_l3" or "mpeg1_l2"
+    else
+        table_key = "mpeg2_l"
+    end
+    local kbps = MP3_BITRATES[table_key][br_idx]
+    local sr = MP3_SAMPLE_RATES[version][sr_idx + 1]
+    local pad = bit.band(bit.rshift(b3, 1), 1)
+    local coef = 144
+    local spf = 1152
+    if layer == 1 and version ~= 3 then
+        coef = 72
+        spf = 576
+    end
+    return {
+        kbps = kbps,
+        sample_rate = sr,
+        frame_len = math.floor(coef * kbps * 1000 / sr) + pad,
+        samples_per_frame = spf,
+    }
+end
+
+--- Detect an average bitrate (kbps) from the first bytes of a file.
+-- Returns kbps (number) and a short source tag, or nil if it cannot be determined.
+function Audio.detectBitrate(data, ext, total_size)
+    if type(data) ~= "string" or #data < 16 then
+        return nil
+    end
+    ext = tostring(ext or ""):lower()
+
+    if ext == "mp3" and ok_bit then
+        local start = 1
+        if data:sub(1, 3) == "ID3" then
+            local s1, s2, s3, s4 = data:byte(7, 10)
+            if s4 then
+                local tag_size = s1 * 2097152 + s2 * 16384 + s3 * 128 + s4
+                start = 10 + tag_size + 1
+                if bit.band(data:byte(6) or 0, 0x10) ~= 0 then
+                    start = start + 10
+                end
+            end
+        end
+        local limit = math.min(#data - 4, start + 8192)
+        for i = start, limit do
+            local hdr = parseMp3Header(data, i)
+            if hdr then
+                local nxt = i + hdr.frame_len
+                local confirmed = (nxt + 3 > #data) or (parseMp3Header(data, nxt) ~= nil)
+                if confirmed then
+                    -- VBR: Xing/Info header contains the frame count -> exact average bitrate
+                    local frame = data:sub(i, math.min(#data, i + hdr.frame_len))
+                    local xp = frame:find("Xing", 1, true) or frame:find("Info", 1, true)
+                    if xp and total_size and total_size > 0 and bit.band(u32be(frame, xp + 4) or 0, 1) ~= 0 then
+                        local frames = u32be(frame, xp + 8)
+                        if frames and frames > 0 then
+                            local secs = frames * hdr.samples_per_frame / hdr.sample_rate
+                            if secs > 1 then
+                                return math.max(8, math.floor(total_size * 8 / secs / 1000 + 0.5)), "xing"
+                            end
+                        end
+                    end
+                    return hdr.kbps, "cbr"
+                end
+            end
+        end
+        return nil
+    end
+
+    if ext == "m4b" or ext == "m4a" then
+        local p = data:find("mvhd", 1, true)
+        if p and total_size and total_size > 0 then
+            local base = p + 4
+            local version = data:byte(base)
+            local timescale, duration
+            if version == 0 then
+                timescale, duration = u32be(data, base + 12), u32be(data, base + 16)
+            elseif version == 1 then
+                local hi, lo = u32be(data, base + 24), u32be(data, base + 28)
+                timescale = u32be(data, base + 20)
+                duration = hi and lo and (hi * 4294967296 + lo) or nil
+            end
+            if timescale and duration and timescale > 0 and duration > 0 then
+                local secs = duration / timescale
+                return math.max(8, math.floor(total_size * 8 / secs / 1000 + 0.5)), "mvhd"
+            end
+        end
+        return nil
+    end
+
+    if ext == "wav" and data:sub(1, 4) == "RIFF" then
+        local a, b, c, d = data:byte(29, 32)
+        if d then
+            local byte_rate = a + b * 256 + c * 65536 + d * 16777216
+            if byte_rate > 0 then
+                return math.floor(byte_rate * 8 / 1000 + 0.5), "wav"
+            end
+        end
+    end
+    return nil
+end
+
+---------------------------------------------------------------------------
+-- Player command construction / detection
+---------------------------------------------------------------------------
+
+local function fmtSpeed(speed)
+    return string.format("%.2f", tonumber(speed) or 1)
+end
+
+-- Candidate players, in preference order. Each reads the audio from stdin.
+--   formats: nil = any container, or a set of extensions
+--   speed_ok: honours a playback speed factor
+--   ss_ok: can skip the first N seconds of a non-seekable stream (decode-and-discard)
+Audio.PLAYERS = {
+    {
+        name = "mpg123", bin = "mpg123", formats = { mp3 = true }, speed_ok = false, ss_ok = false,
+        build = function(o)
+            return shellQuote(o.bin) .. " -q -"
+        end,
+    },
+    {
+        name = "mplayer", bin = "mplayer", speed_ok = true, ss_ok = true,
+        build = function(o)
+            local c = shellQuote(o.bin) .. " -really-quiet -novideo -cache 2048"
+            if (o.ss or 0) > 0 then
+                c = c .. " -ss " .. tostring(o.ss)
+            end
+            if math.abs((o.speed or 1) - 1) > 0.01 then
+                c = c .. " -af scaletempo -speed " .. fmtSpeed(o.speed)
+            end
+            return c .. " -"
+        end,
+    },
+    {
+        name = "sox", bin = "play", speed_ok = true, ss_ok = true,
+        build = function(o)
+            local c = shellQuote(o.bin) .. " -q"
+            local sox_types = { mp3 = "mp3", ogg = "ogg", flac = "flac", wav = "wav" }
+            if sox_types[o.ext or ""] then
+                c = c .. " -t " .. sox_types[o.ext]
+            end
+            c = c .. " -"
+            if (o.ss or 0) > 0 then
+                c = c .. " trim " .. tostring(o.ss)
+            end
+            if math.abs((o.speed or 1) - 1) > 0.01 then
+                c = c .. " tempo " .. fmtSpeed(o.speed)
+            end
+            return c
+        end,
+    },
+    {
+        name = "ffplay", bin = "ffplay", speed_ok = true, ss_ok = false,
+        build = function(o)
+            local c = shellQuote(o.bin) .. " -nodisp -autoexit -loglevel quiet"
+            if math.abs((o.speed or 1) - 1) > 0.01 then
+                c = c .. " -af atempo=" .. fmtSpeed(o.speed)
+            end
+            return c .. " -i -"
+        end,
+    },
+}
+
+--- Locate an executable via `command -v` (extra Kindle-ish dirs appended to PATH).
+function Audio.defaultWhich(name)
+    if not name:match("^[%w_%.%-]+$") then
+        return nil
+    end
+    local p = io.popen("PATH=\"$PATH:" .. EXTRA_PATH .. "\" command -v " .. name .. " 2>/dev/null", "r")
+    if not p then
+        return nil
+    end
+    local out = trim(p:read("*a"))
+    p:close()
+    if out ~= "" and out:sub(1, 1) == "/" then
+        return out
+    end
+    return nil
+end
+
+--- Choose a player for `ext`. Returns spec { name, bin, build, speed_ok, ss_ok } or nil, error.
+function Audio.selectPlayer(custom_cmd, ext, which_fn)
+    ext = tostring(ext or ""):lower()
+    custom_cmd = trim(custom_cmd)
+    if custom_cmd ~= "" then
+        return {
+            name = "custom",
+            custom = true,
+            speed_ok = custom_cmd:find("{speed}", 1, true) ~= nil,
+            ss_ok = custom_cmd:find("{ss}", 1, true) ~= nil,
+            build = function(o)
+                local c = custom_cmd
+                c = c:gsub("{ext}", function() return ext end)
+                c = c:gsub("{speed}", function() return fmtSpeed(o.speed) end)
+                c = c:gsub("{ss}", function() return tostring(o.ss or 0) end)
+                return c
+            end,
+        }
+    end
+    which_fn = which_fn or Audio.defaultWhich
+    for _, p in ipairs(Audio.PLAYERS) do
+        if (not p.formats) or p.formats[ext] then
+            local path = which_fn(p.bin)
+            if path then
+                return {
+                    name = p.name, bin = path, build = p.build,
+                    speed_ok = p.speed_ok, ss_ok = p.ss_ok,
+                }
+            end
+        end
+    end
+    return nil, "No audio player found (looked for mpg123, mplayer, sox/play, ffplay). "
+        .. "Install one on your jailbroken Kindle, or set a custom player command in Audiobook Settings."
+end
+
+---------------------------------------------------------------------------
+-- Default process/FIFO backend (LuaJIT FFI, non-blocking, no disk writes)
+---------------------------------------------------------------------------
+
+local O_WRONLY, O_NONBLOCK = 1, 2048
+local EAGAIN, EPIPE, ENXIO = 11, 32, 6
+local F_SETPIPE_SZ = 1031
+local SIGTERM, SIGCONT, SIGSTOP, SIGPIPE = 15, 18, 19, 13
+
+local _ffi_ready = nil
+local function ffiSetup()
+    if _ffi_ready ~= nil then
+        return _ffi_ready
+    end
+    local ok, ffi = pcall(require, "ffi")
+    if not ok then
+        _ffi_ready = false
+        return false
+    end
+    -- KOReader may already declare some of these; ignore redefinition errors.
+    local decls = {
+        "int open(const char *pathname, int flags, ...);",
+        "int close(int fd);",
+        "long write(int fd, const void *buf, unsigned long count);",
+        "int kill(int pid, int sig);",
+        "int fcntl(int fd, int cmd, ...);",
+        "void (*signal(int signum, void (*handler)(int)))(int);",
+    }
+    for _, d in ipairs(decls) do
+        pcall(ffi.cdef, d)
+    end
+    -- A write to a FIFO whose reader died must yield EPIPE, not kill KOReader with SIGPIPE.
+    pcall(function()
+        ffi.C.signal(SIGPIPE, ffi.cast("void (*)(int)", 1))
+    end)
+    _ffi_ready = ffi
+    return ffi
+end
+
+local function readPid(pid_file)
+    local fh = io.open(pid_file, "r")
+    if not fh then
+        return nil
+    end
+    local pid = tonumber(trim(fh:read("*a") or ""))
+    fh:close()
+    return pid
+end
+
+local function procState(pid)
+    if not pid then
+        return nil
+    end
+    local fh = io.open("/proc/" .. tostring(pid) .. "/stat", "r")
+    if not fh then
+        return nil
+    end
+    local stat = fh:read("*a") or ""
+    fh:close()
+    return stat:match("^%d+ %b() (%a)")
+end
+
+local function signalPid(ffi, pid, sig)
+    if not pid or pid <= 1 then
+        return
+    end
+    local ok = ffi and pcall(function()
+        return ffi.C.kill(pid, sig)
+    end)
+    if not ok then
+        local names = { [SIGTERM] = "TERM", [SIGCONT] = "CONT", [SIGSTOP] = "STOP" }
+        os.execute("kill -" .. (names[sig] or "TERM") .. " " .. tostring(pid) .. " 2>/dev/null")
+    end
+end
+
+--- Launch `spec.cmd` reading stdin from a FIFO in `spec.dir`. Returns a handle or nil, err.
+-- handle:open() -> true | false (reader not up yet) | nil, err
+-- handle:write(str) -> bytes accepted (0 = pipe full) | nil, err
+-- handle:finish_input(), handle:alive(), handle:pause(), handle:resume(), handle:kill()
+function Audio.defaultSpawn(spec)
+    local ffi = ffiSetup()
+    if not ffi then
+        return nil, "LuaJIT FFI is unavailable; cannot stream audio"
+    end
+    local dir = spec.dir
+    local fifo = dir .. "/audio.fifo"
+    local pid_file = dir .. "/player.pid"
+    os.remove(fifo)
+    os.remove(pid_file)
+    if os.execute("mkfifo -m 600 " .. shellQuote(fifo) .. " 2>/dev/null") ~= 0
+        and os.execute("mkfifo " .. shellQuote(fifo) .. " 2>/dev/null") ~= 0 then
+        return nil, "Could not create RAM FIFO (mkfifo missing?)"
+    end
+
+    local script = "echo $$ > " .. shellQuote(pid_file) .. "; exec >/dev/null 2>&1; exec "
+        .. spec.cmd .. " < " .. shellQuote(fifo)
+    os.execute("sh -c " .. shellQuote(script) .. " &")
+
+    local h = { fd = -1, pipe_size = PIPE_DEFAULT_BYTES, fifo = fifo, pid_file = pid_file }
+
+    function h:pid()
+        self._pid = self._pid or readPid(pid_file)
+        return self._pid
+    end
+
+    function h:open()
+        if self.fd >= 0 then
+            return true
+        end
+        local fd = ffi.C.open(fifo, O_WRONLY + O_NONBLOCK)
+        if fd < 0 then
+            local e = ffi.errno()
+            if e == ENXIO then
+                return false
+            end
+            return nil, "Cannot open audio FIFO (errno " .. tostring(e) .. ")"
+        end
+        self.fd = fd
+        local sz = tonumber(ffi.C.fcntl(fd, F_SETPIPE_SZ, ffi.new("int", 1048576)))
+        if sz and sz > 0 then
+            self.pipe_size = sz
+        end
+        return true
+    end
+
+    function h:write(data)
+        if self.fd < 0 then
+            return nil, "FIFO not open"
+        end
+        local n = tonumber(ffi.C.write(self.fd, data, #data))
+        if n >= 0 then
+            return n
+        end
+        local e = ffi.errno()
+        if e == EAGAIN then
+            return 0
+        elseif e == EPIPE then
+            return nil, "Player closed the audio stream"
+        end
+        return nil, "Audio pipe write error (errno " .. tostring(e) .. ")"
+    end
+
+    function h:finish_input()
+        if self.fd >= 0 then
+            ffi.C.close(self.fd)
+            self.fd = -1
+        end
+    end
+
+    function h:alive()
+        local st = procState(self:pid())
+        return st ~= nil and st ~= "Z" and st ~= "X"
+    end
+
+    function h:pause()
+        signalPid(ffi, self:pid(), SIGSTOP)
+    end
+
+    function h:resume()
+        signalPid(ffi, self:pid(), SIGCONT)
+    end
+
+    function h:kill()
+        self:finish_input()
+        local pid = self:pid()
+        signalPid(ffi, pid, SIGCONT)
+        signalPid(ffi, pid, SIGTERM)
+        os.remove(fifo)
+        os.remove(pid_file)
+    end
+
+    return h
+end
+
+--- Kill any player left behind by a crashed KOReader (pid files live in RAM only).
+function Audio.killStale()
+    local ffi = ffiSetup()
+    for _, cand in ipairs({ "/tmp", "/dev/shm", "/var/tmp" }) do
+        local pid_file = cand .. "/gdrivestream_ram/" .. AUDIO_SUBDIR .. "/player.pid"
+        local pid = readPid(pid_file)
+        if pid and pid > 1 and procState(pid) then
+            local comm = ""
+            local fh = io.open("/proc/" .. tostring(pid) .. "/comm", "r")
+            if fh then
+                comm = (fh:read("*a") or ""):lower()
+                fh:close()
+            end
+            if not comm:find("reader", 1, true) and not comm:find("koreader", 1, true)
+                and not comm:find("luajit", 1, true) then
+                signalPid(ffi, pid, SIGCONT)
+                signalPid(ffi, pid, SIGTERM)
+            end
+        end
+        os.remove(pid_file)
+        os.remove(cand .. "/gdrivestream_ram/" .. AUDIO_SUBDIR .. "/audio.fifo")
+    end
+end
+
+---------------------------------------------------------------------------
+-- Engine
+---------------------------------------------------------------------------
+
+--- opts: config, api, scheduler ({scheduleIn, unschedule}), spawn_fn, which_fn, now_fn,
+--        notify(kind, message), audio_dir (override, tests)
+function Audio:new(opts)
+    opts = opts or {}
+    local o = {
+        config = opts.config,
+        api = opts.api,
+        scheduler = opts.scheduler or (ok_ui and UIManager) or nil,
+        spawn_fn = opts.spawn_fn or Audio.defaultSpawn,
+        which_fn = opts.which_fn,
+        now_fn = opts.now_fn or os.time,
+        notify = opts.notify,
+        audio_dir = opts.audio_dir,
+        state = "idle", -- idle | buffering | playing | paused | error | finished
+        tracks = {},
+        index = 0,
+        queue = {},
+        queue_bytes = 0,
+        speed = tonumber(opts.config and opts.config:get("audio_speed")) or 1.0,
+    }
+    setmetatable(o, self)
+    o._tick_fn = function()
+        o:_tick()
+    end
+    o._sleep_fn = function()
+        o:_onSleepTimer()
+    end
+    return o
+end
+
+local _instance = nil
+
+--- Singleton shared by every plugin instance (FileManager / ReaderUI reload the plugin).
+function Audio.getInstance(config, api, opts)
+    if not _instance then
+        _instance = Audio:new({ config = config, api = api, notify = opts and opts.notify })
+    else
+        _instance.config = config
+        _instance.api = api
+    end
+    return _instance
+end
+
+function Audio.peekInstance()
+    return _instance
+end
+
+function Audio:isActive()
+    return self.state == "buffering" or self.state == "playing" or self.state == "paused"
+end
+
+function Audio:_cfg(key, default)
+    local v = self.config and tonumber(self.config:get(key))
+    if v == nil then
+        return default
+    end
+    return v
+end
+
+function Audio:_emit(kind, msg)
+    if self.notify then
+        pcall(self.notify, kind, msg)
+    end
+end
+
+function Audio:_schedule(delay, fn)
+    if self.scheduler and self.scheduler.scheduleIn then
+        self.scheduler:scheduleIn(delay, fn)
+    end
+end
+
+function Audio:_unschedule(fn)
+    if self.scheduler and self.scheduler.unschedule then
+        self.scheduler:unschedule(fn)
+    end
+end
+
+function Audio:_audioDir()
+    if self.audio_dir then
+        return self.audio_dir
+    end
+    local strict = not self.config or self.config:get("strict_ram_only") ~= false
+    local base, _, err = RamBuffer.getBaseDir(strict)
+    if not base then
+        return nil, err
+    end
+    local dir = base .. "/" .. AUDIO_SUBDIR
+    if ok_lfs and lfs then
+        local attr = lfs.attributes(dir)
+        if not attr then
+            lfs.mkdir(dir)
+        end
+    else
+        os.execute("mkdir -p " .. shellQuote(dir))
+    end
+    return dir
+end
+
+function Audio:_bytesPerSec(track)
+    local kbps = track and track.bitrate_kbps or self:_cfg("audio_bitrate_kbps", 64)
+    if kbps <= 0 then
+        kbps = 64
+    end
+    return kbps * 125
+end
+
+function Audio:_chunkBytes()
+    return clamp(math.floor(self:_cfg("audio_chunk_kb", 256)), 32, 2048) * 1024
+end
+
+function Audio:_bufferBytes()
+    return clamp(math.floor(self:_cfg("audio_buffer_kb", 2048)), 256, 16384) * 1024
+end
+
+function Audio:currentTrack()
+    return self.tracks[self.index]
+end
+
+function Audio:getPositionBytes()
+    local track = self:currentTrack()
+    if not track or not self:isActive() then
+        return 0
+    end
+    local lag = (self.handle and self.handle.pipe_size) or PIPE_DEFAULT_BYTES
+    local pos = math.max(self.pos_floor or 0, (self.sent_offset or 0) - lag)
+    if track.size and track.size > 0 then
+        pos = math.min(pos, track.size)
+    end
+    return pos
+end
+
+function Audio:getPositionSeconds()
+    local track = self:currentTrack()
+    if not track then
+        return 0
+    end
+    return self:getPositionBytes() / self:_bytesPerSec(track)
+end
+
+function Audio:getTotalSeconds()
+    local track = self:currentTrack()
+    if not track or not track.size or track.size <= 0 then
+        return nil
+    end
+    return track.size / self:_bytesPerSec(track)
+end
+
+function Audio:getStatus()
+    local track = self:currentTrack()
+    return {
+        state = self.state,
+        title = self.title,
+        track_name = track and track.name or nil,
+        track_index = self.index,
+        track_count = #self.tracks,
+        pos_seconds = self:getPositionSeconds(),
+        total_seconds = self:getTotalSeconds(),
+        buffer_bytes = self.queue_bytes,
+        speed = self.speed,
+        player_name = self.player_spec and self.player_spec.name or nil,
+        speed_ok = self.player_spec and self.player_spec.speed_ok or false,
+        seekable = self:canSeek(),
+        sleep_at = self.sleep_at,
+        error = self.last_error,
+        notice = self.notice,
+    }
+end
+
+function Audio:canSeek()
+    local track = self:currentTrack()
+    if not track then
+        return false
+    end
+    if track.seek_mode == "bytes" then
+        return true
+    end
+    return self.player_spec ~= nil and self.player_spec.ss_ok == true
+end
+
+function Audio:playerSupportsSpeed()
+    if self.player_spec then
+        return self.player_spec.speed_ok == true
+    end
+    local custom = trim(self.config and self.config:get("audio_player_cmd") or "")
+    if custom ~= "" then
+        return custom:find("{speed}", 1, true) ~= nil
+    end
+    return true
+end
+
+---------------------------------------------------------------------------
+-- Progress persistence (a handful of numbers per audiobook)
+---------------------------------------------------------------------------
+
+function Audio:_saveProgress()
+    if not self.key or not self.config or not self:currentTrack() then
+        return
+    end
+    local track = self:currentTrack()
+    local pos_s = math.floor(self:getPositionSeconds())
+    self.config:saveAudioProgress(self.key, {
+        kind = self.kind or "file",
+        folder_id = self.folder_id,
+        title = self.title,
+        track_id = track.id,
+        track_name = track.name,
+        track_index = self.index,
+        track_count = #self.tracks,
+        pos_seconds = pos_s,
+        pos_bytes = math.floor(self:getPositionBytes()),
+        speed = self.speed,
+    })
+    self.last_save = self.now_fn()
+end
+
+function Audio:_clearProgress()
+    if self.key and self.config then
+        self.config:clearAudioProgress(self.key)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Stream lifecycle
+---------------------------------------------------------------------------
+
+function Audio:_teardownStream()
+    self:_unschedule(self._tick_fn)
+    if self.handle then
+        pcall(function()
+            self.handle:kill()
+        end)
+        self.handle = nil
+    end
+    self.queue = {}
+    self.queue_bytes = 0
+    self.connected = false
+    self.eof_sent = false
+    self.fetch_done = false
+end
+
+function Audio:_allowStandby()
+    if self.wake_locked and ok_ui and UIManager and UIManager.allowStandby then
+        pcall(function()
+            UIManager:allowStandby()
+        end)
+    end
+    self.wake_locked = false
+end
+
+function Audio:_preventStandby()
+    if not self.wake_locked and ok_ui and UIManager and UIManager.preventStandby then
+        pcall(function()
+            UIManager:preventStandby()
+        end)
+        self.wake_locked = true
+    end
+end
+
+function Audio:_fail(msg)
+    logger.warn("GDriveStream audio error:", msg)
+    pcall(function()
+        self.resume_seconds = self:getPositionSeconds()
+        self:_saveProgress()
+    end)
+    self:_teardownStream()
+    self:_allowStandby()
+    self.state = "error"
+    self.last_error = tostring(msg)
+    self:_emit("error", self.last_error)
+    return nil, self.last_error
+end
+
+--- Fetch the head of a track once: file size, bitrate/duration estimate, first chunk.
+function Audio:_ensureTrackInfo(track)
+    if track.info_ready then
+        return true
+    end
+    local res, err = self.api:fetchRange(track, 0, self:_chunkBytes())
+    if not res then
+        return nil, err
+    end
+    if res.total and res.total > 0 then
+        track.size = res.total
+    end
+    local kbps = Audio.detectBitrate(res.data, track.ext, track.size)
+    track.bitrate_kbps = kbps
+    track.bitrate_known = kbps ~= nil
+    track.seek_mode = Audio.BYTE_SEEKABLE[track.ext or ""] and "bytes" or "player"
+    track._head = res.data
+    track._head_eof = res.eof
+    track.info_ready = true
+    return true
+end
+
+--- (Re)start streaming `self.index` from `opts.start_seconds` or `opts.start_byte`.
+function Audio:_startStream(index, opts)
+    opts = opts or {}
+    self:_teardownStream()
+    local track = self.tracks[index]
+    if not track then
+        return self:_fail("No such track")
+    end
+    self.index = index
+    self.state = "buffering"
+    self.last_error = nil
+    self.notice = nil
+
+    local spec, perr = Audio.selectPlayer(self.config and self.config:get("audio_player_cmd"), track.ext, self.which_fn)
+    if not spec then
+        return self:_fail(perr)
+    end
+    self.player_spec = spec
+
+    local ok_info, info_err = self:_ensureTrackInfo(track)
+    if not ok_info then
+        return self:_fail(info_err)
+    end
+
+    local bps = self:_bytesPerSec(track)
+    local start_byte = opts.start_byte or 0
+    if opts.start_seconds then
+        start_byte = math.floor(opts.start_seconds * bps)
+    end
+    local max_byte = math.max(0, (track.size or 0) - 1)
+    start_byte = clamp(math.floor(start_byte), 0, max_byte)
+
+    local ss = 0
+    if track.seek_mode ~= "bytes" and start_byte > 0 then
+        if spec.ss_ok then
+            ss = math.floor(start_byte / bps)
+            start_byte = 0
+        else
+            start_byte = 0
+            self.notice = "This player cannot skip inside ." .. tostring(track.ext)
+                .. " streams; playing from the start."
+        end
+    end
+
+    local dir, derr = self:_audioDir()
+    if not dir then
+        return self:_fail(derr or "No RAM directory for audio")
+    end
+
+    local cmd = spec.build({
+        bin = spec.bin, ss = ss, speed = self.speed, ext = track.ext,
+    })
+    local handle, serr = self.spawn_fn({ cmd = cmd, dir = dir })
+    if not handle then
+        return self:_fail(serr or "Could not start audio player")
+    end
+    self.handle = handle
+
+    self.stream_start = start_byte
+    self.pos_floor = (ss > 0) and (ss * bps) or start_byte
+    self.sent_offset = start_byte
+    self.fetch_offset = start_byte
+    self.fail_count = 0
+    self.next_fetch_at = 0
+    self.started_at = self.now_fn()
+    self.last_save = self.now_fn()
+
+    if start_byte == 0 and track._head and #track._head > 0 then
+        table.insert(self.queue, track._head)
+        self.queue_bytes = #track._head
+        self.fetch_offset = #track._head
+        if track._head_eof then
+            self.fetch_done = true
+        end
+    end
+    track._head = nil
+    track._head_eof = nil
+
+    self:_preventStandby()
+    self:_schedule(TICK_SECONDS, self._tick_fn)
+    return true
+end
+
+function Audio:_onTrackFinished()
+    if self.index < #self.tracks then
+        local nxt = self.index + 1
+        self:_teardownStream()
+        self.index = nxt
+        self:_saveProgress()
+        return self:_startStream(nxt, { start_byte = 0 })
+    end
+    self:_clearProgress()
+    self:_teardownStream()
+    self:_allowStandby()
+    self.state = "finished"
+    self:_emit("finished", self.title)
+end
+
+function Audio:_tick()
+    if self.state ~= "buffering" and self.state ~= "playing" then
+        return
+    end
+    local handle, track = self.handle, self:currentTrack()
+    if not handle or not track then
+        return
+    end
+    local now = self.now_fn()
+
+    -- 1. Wait for the player to open its end of the FIFO
+    if not self.connected then
+        local ok, err = handle:open()
+        if ok == nil then
+            return self:_fail(err)
+        elseif ok then
+            self.connected = true
+        elseif now - self.started_at > CONNECT_TIMEOUT then
+            return self:_fail("Audio player did not start. Check the player command or install mpg123/mplayer/sox.")
+        end
+    end
+
+    -- 2. Player vanished?
+    if self.connected and not handle:alive() then
+        if self.eof_sent then
+            return self:_onTrackFinished()
+        end
+        return self:_fail("Audio player exited unexpectedly (unsupported format or bad command?)")
+    end
+
+    -- 3. Top up the RAM read-ahead buffer with one Range chunk
+    if not self.fetch_done and self.queue_bytes < self:_bufferBytes() and now >= self.next_fetch_at then
+        local res, err = self.api:fetchRange(track, self.fetch_offset, self:_chunkBytes())
+        if res then
+            self.fail_count = 0
+            if #res.data > 0 then
+                table.insert(self.queue, res.data)
+                self.queue_bytes = self.queue_bytes + #res.data
+                self.fetch_offset = self.fetch_offset + #res.data
+            end
+            if res.total and (not track.size or track.size == 0) then
+                track.size = res.total
+            end
+            if res.eof then
+                self.fetch_done = true
+            end
+        else
+            self.fail_count = self.fail_count + 1
+            self.next_fetch_at = now + math.min(2 ^ self.fail_count, 15)
+            if self.fail_count >= MAX_FETCH_FAILURES and self.queue_bytes == 0 then
+                return self:_fail("Network problem while streaming: " .. tostring(err))
+            end
+        end
+    end
+
+    -- 4. Feed the player as much as its pipe accepts (non-blocking)
+    if self.connected then
+        local iterations = 0
+        while #self.queue > 0 and iterations < 64 do
+            iterations = iterations + 1
+            local chunk = self.queue[1]
+            local n, werr = handle:write(chunk)
+            if n == nil then
+                if self.eof_sent then
+                    break
+                end
+                return self:_fail(werr)
+            end
+            if n == 0 then
+                break
+            end
+            self.sent_offset = self.sent_offset + n
+            self.queue_bytes = self.queue_bytes - n
+            if n < #chunk then
+                self.queue[1] = chunk:sub(n + 1)
+            else
+                table.remove(self.queue, 1)
+            end
+            if self.state == "buffering" then
+                self.state = "playing"
+            end
+        end
+        if self.fetch_done and #self.queue == 0 and not self.eof_sent then
+            handle:finish_input()
+            self.eof_sent = true
+            if self.state == "buffering" then
+                self.state = "playing"
+            end
+        end
+    end
+
+    if now - (self.last_save or now) >= SAVE_INTERVAL then
+        self:_saveProgress()
+    end
+
+    if self.state == "buffering" or self.state == "playing" then
+        self:_schedule(TICK_SECONDS, self._tick_fn)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Public controls
+---------------------------------------------------------------------------
+
+--- Start playing `tracks` (array of normalized Drive items) at `index`.
+-- opts: key (progress key), kind ("file"|"folder"), folder_id, title,
+--       start_seconds / start_byte, rewind (seconds to rewind when resuming)
+function Audio:play(tracks, index, opts)
+    opts = opts or {}
+    if type(tracks) ~= "table" or #tracks == 0 then
+        return nil, "No audio tracks to play"
+    end
+    if self:isActive() then
+        self:stop(true)
+    end
+    self.tracks = tracks
+    self.key = opts.key or tracks[1].id
+    self.kind = opts.kind or (#tracks > 1 and "folder" or "file")
+    self.folder_id = opts.folder_id
+    self.title = opts.title or tracks[1].name
+    self.speed = tonumber(opts.speed) or tonumber(self.config and self.config:get("audio_speed")) or 1.0
+    local start_seconds = opts.start_seconds
+    if start_seconds and opts.rewind then
+        start_seconds = math.max(0, start_seconds - opts.rewind)
+    end
+    return self:_startStream(clamp(index or 1, 1, #tracks), {
+        start_seconds = start_seconds,
+        start_byte = opts.start_byte,
+    })
+end
+
+function Audio:pause()
+    if self.state ~= "playing" and self.state ~= "buffering" then
+        return false
+    end
+    if self.handle then
+        self.handle:pause()
+    end
+    self.state = "paused"
+    self:_unschedule(self._tick_fn)
+    self:_saveProgress()
+    return true
+end
+
+function Audio:resume()
+    if self.state == "paused" and self.handle then
+        self.handle:resume()
+        self.state = "playing"
+        self:_schedule(TICK_SECONDS, self._tick_fn)
+        return true
+    end
+    if (self.state == "error" or self.state == "finished" or self.state == "idle") and self:currentTrack() then
+        return self:_startStream(self.index, { start_seconds = self.resume_seconds or 0 })
+    end
+    return false
+end
+
+function Audio:togglePause()
+    if self.state == "paused" then
+        return self:resume()
+    end
+    return self:pause()
+end
+
+--- Stop playback, kill the player, free the buffers. Optionally keep the position.
+function Audio:stop(save)
+    if save and self:isActive() then
+        self:_saveProgress()
+    end
+    if self:currentTrack() then
+        self.resume_seconds = self:getPositionSeconds()
+    end
+    self:_unschedule(self._sleep_fn)
+    self.sleep_at = nil
+    self:_teardownStream()
+    self:_allowStandby()
+    self.state = "idle"
+end
+
+function Audio:seekTo(seconds)
+    local track = self:currentTrack()
+    if not track or not self:isActive() then
+        return nil, "Nothing is playing"
+    end
+    if not self:canSeek() then
+        return nil, "Seeking is not supported for ." .. tostring(track.ext)
+            .. " with this player (MP3 files, or the mplayer/sox players, can seek)."
+    end
+    local total = self:getTotalSeconds()
+    seconds = math.max(0, seconds)
+    if total then
+        seconds = math.min(seconds, math.max(0, total - 1))
+    end
+    local was_paused = self.state == "paused"
+    local ok, err = self:_startStream(self.index, { start_seconds = seconds })
+    if ok and was_paused then
+        self:pause()
+    end
+    return ok, err
+end
+
+function Audio:seekRelative(delta_seconds)
+    return self:seekTo(self:getPositionSeconds() + delta_seconds)
+end
+
+function Audio:skipTrack(delta)
+    if not self:isActive() and self.state ~= "error" then
+        return nil, "Nothing is playing"
+    end
+    local target = self.index + delta
+    if target < 1 or target > #self.tracks then
+        return nil, delta > 0 and "Already on the last track" or "Already on the first track"
+    end
+    self:_teardownStream()
+    self.index = target
+    self:_saveProgress()
+    return self:_startStream(target, { start_byte = 0 })
+end
+
+function Audio:jumpToTrack(index)
+    if index < 1 or index > #self.tracks then
+        return nil, "No such track"
+    end
+    self:_teardownStream()
+    self.index = index
+    self:_saveProgress()
+    return self:_startStream(index, { start_byte = 0 })
+end
+
+function Audio:setSpeed(speed)
+    speed = clamp(tonumber(speed) or 1.0, 0.5, 2.0)
+    self.speed = speed
+    if self.config then
+        self.config:set("audio_speed", speed)
+    end
+    if self:isActive() then
+        if not (self.player_spec and self.player_spec.speed_ok) then
+            return nil, "The current player does not support speed changes (try mplayer or sox)."
+        end
+        local pos = self:getPositionSeconds()
+        local was_paused = self.state == "paused"
+        local ok, err = self:_startStream(self.index, { start_seconds = pos })
+        if ok and was_paused then
+            self:pause()
+        end
+        return ok, err
+    end
+    return true
+end
+
+function Audio:setSleepTimer(minutes)
+    self:_unschedule(self._sleep_fn)
+    self.sleep_at = nil
+    minutes = tonumber(minutes) or 0
+    if minutes > 0 then
+        self.sleep_at = self.now_fn() + minutes * 60
+        self:_schedule(minutes * 60, self._sleep_fn)
+    end
+end
+
+function Audio:_onSleepTimer()
+    self.sleep_at = nil
+    if self:isActive() then
+        self:pause()
+        self:_emit("info", "Sleep timer: audiobook paused.")
+    end
+end
+
+--- Called from RamBuffer.purgeAll() and on exit: stop playback and kill stray players.
+function Audio.purgeHook()
+    if _instance then
+        _instance:stop(true)
+    end
+    Audio.killStale()
+end
+
+RamBuffer.addPurgeHook(Audio.purgeHook)
+
+function Audio._resetForTests()
+    if _instance then
+        _instance:stop(false)
+    end
+    _instance = nil
+end
+
+return Audio

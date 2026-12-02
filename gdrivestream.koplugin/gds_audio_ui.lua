@@ -1,0 +1,645 @@
+-- Audiobook UI (Now Playing dialog, resume prompts, track list, audio settings)
+-- for Google Drive Stream (gdrivestream.koplugin). Playback logic lives in gds_audio.lua.
+
+local ButtonDialog = require("ui/widget/buttondialog")
+local Device = require("device")
+local InfoMessage = require("ui/widget/infomessage")
+local InputDialog = require("ui/widget/inputdialog")
+local Menu = require("ui/widget/menu")
+local NetworkMgr = require("ui/network/manager")
+local UIManager = require("ui/uimanager")
+local _ = require("gettext")
+
+local Screen = Device.screen
+
+local Audio = require("gds_audio")
+local RamBuffer = require("gds_ram_buffer")
+
+local AudioUI = {}
+
+function AudioUI:new(opts)
+    local o = {
+        engine = opts.engine,
+        config = opts.config,
+        api = opts.api,
+        dialog = nil,
+        track_menu = nil,
+    }
+    setmetatable(o, self)
+    self.__index = self
+    o:attach()
+    return o
+end
+
+--- (Re)bind to the newest config/api objects and route engine messages to the screen.
+function AudioUI:attach(config, api)
+    if config then
+        self.config = config
+    end
+    if api then
+        self.api = api
+    end
+    self.engine.config = self.config
+    self.engine.api = self.api
+    self.engine.notify = function(kind, msg)
+        UIManager:nextTick(function()
+            if kind == "error" then
+                UIManager:show(InfoMessage:new{
+                    text = _("Audiobook stopped:\n") .. tostring(msg),
+                })
+            elseif kind == "finished" then
+                UIManager:show(InfoMessage:new{
+                    text = _("Audiobook finished:\n") .. tostring(msg or ""),
+                    timeout = 4,
+                })
+            else
+                UIManager:show(InfoMessage:new{ text = tostring(msg), timeout = 4 })
+            end
+        end)
+    end
+end
+
+function AudioUI:_runOnline(fn)
+    if NetworkMgr and NetworkMgr.runWhenOnline then
+        NetworkMgr:runWhenOnline(fn)
+    else
+        fn()
+    end
+end
+
+function AudioUI:_closeDialog()
+    if self.dialog then
+        local d = self.dialog
+        self.dialog = nil
+        UIManager:close(d)
+    end
+end
+
+--- Buffer a few seconds and start playback; then show the Now Playing dialog.
+function AudioUI:_begin(tracks, index, popts)
+    self:_runOnline(function()
+        local msg = InfoMessage:new{
+            text = _("Buffering audiobook (streamed to RAM, nothing is saved)…\n\n")
+                .. tostring(popts.title or tracks[index].name),
+        }
+        UIManager:show(msg)
+        UIManager:nextTick(function()
+            local ok, err = self.engine:play(tracks, index, popts)
+            UIManager:close(msg)
+            if not ok then
+                UIManager:show(InfoMessage:new{
+                    text = _("Could not start audiobook:\n") .. tostring(err),
+                })
+                return
+            end
+            self:showNowPlaying()
+        end)
+    end)
+end
+
+local function findTrackIndex(tracks, rec)
+    if rec.track_id then
+        for i, t in ipairs(tracks) do
+            if t.id == rec.track_id then
+                return i
+            end
+        end
+    end
+    return math.min(math.max(tonumber(rec.track_index) or 1, 1), #tracks)
+end
+
+--- Ask "Resume / Start over" when a saved position exists, then play.
+function AudioUI:_playWithResume(tracks, start_index, popts, explicit_track)
+    local rec = self.config:getAudioProgress(popts.key)
+    local can_resume = rec and (rec.pos_seconds or 0) > 5
+    if explicit_track and rec and rec.track_id ~= tracks[start_index].id then
+        can_resume = false
+    end
+    if not can_resume then
+        self:_begin(tracks, start_index, popts)
+        return
+    end
+    local ridx = findTrackIndex(tracks, rec)
+    local dlg
+    dlg = ButtonDialog:new{
+        title = string.format(_("Resume \"%s\"?\n\nTrack %d/%d: %s\nat %s"),
+            popts.title or tracks[ridx].name, ridx, #tracks,
+            tracks[ridx].name or "?", Audio.formatTime(rec.pos_seconds)),
+        buttons = {
+            {
+                {
+                    text = _("Resume"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        local p = {}
+                        for k, v in pairs(popts) do
+                            p[k] = v
+                        end
+                        p.start_seconds = rec.pos_seconds
+                        p.rewind = tonumber(self.config:get("audio_rewind_seconds")) or 10
+                        p.speed = tonumber(rec.speed)
+                        self:_begin(tracks, ridx, p)
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Start from the beginning"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:clearAudioProgress(popts.key)
+                        self:_begin(tracks, start_index, popts)
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Cancel"),
+                    callback = function()
+                        UIManager:close(dlg)
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+end
+
+--- Play every audio file of a Drive folder as one audiobook playlist.
+-- `start_item` (optional) is the specific track the user tapped.
+function AudioUI:startFolder(folder_id, folder_name, start_item)
+    self:_runOnline(function()
+        local loading = InfoMessage:new{ text = _("Reading audiobook folder…") }
+        UIManager:show(loading)
+        UIManager:nextTick(function()
+            local tracks, err = self.api:listAudioTracks(folder_id)
+            UIManager:close(loading)
+            if not tracks then
+                UIManager:show(InfoMessage:new{ text = _("Failed to list folder:\n") .. tostring(err) })
+                return
+            end
+            if #tracks == 0 then
+                UIManager:show(InfoMessage:new{ text = _("No audio files in this folder.") })
+                return
+            end
+            local idx = 1
+            if start_item then
+                for i, t in ipairs(tracks) do
+                    if t.id == start_item.id then
+                        idx = i
+                        break
+                    end
+                end
+            end
+            self:_playWithResume(tracks, idx, {
+                key = folder_id,
+                kind = "folder",
+                folder_id = folder_id,
+                title = folder_name,
+            }, start_item ~= nil)
+        end)
+    end)
+end
+
+--- Play a single audio file (used from search results / recents).
+function AudioUI:startSingle(item)
+    self:_playWithResume({ item }, 1, {
+        key = item.id,
+        kind = "file",
+        title = item.name,
+    }, false)
+end
+
+function AudioUI:showRecent()
+    local recents = self.config:listRecentAudio()
+    if #recents == 0 then
+        UIManager:show(InfoMessage:new{
+            text = _("No audiobooks played yet.\nTap an audio file or choose \"Play folder as audiobook\"."),
+        })
+        return
+    end
+    local items = {}
+    for _i, r in ipairs(recents) do
+        local rec = r.rec
+        local detail = {}
+        if (rec.track_count or 1) > 1 then
+            table.insert(detail, string.format("%d/%d", rec.track_index or 1, rec.track_count))
+        end
+        table.insert(detail, Audio.formatTime(rec.pos_seconds or 0))
+        table.insert(items, {
+            text = "🎧 " .. tostring(rec.title or rec.track_name or "Audiobook"),
+            mandatory = table.concat(detail, " · "),
+            _key = r.key,
+            _rec = rec,
+        })
+    end
+    local menu
+    menu = Menu:new{
+        title = _("Recently Played Audiobooks"),
+        subtitle = _("Tap to resume (streamed, nothing stored)"),
+        item_table = items,
+        is_borderless = true,
+        is_popout = false,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+        onMenuSelect = function(_menu, row)
+            if not (row and row._rec) then
+                return
+            end
+            UIManager:close(menu)
+            local rec = row._rec
+            if rec.kind == "folder" and rec.folder_id then
+                self:startFolder(rec.folder_id, rec.title)
+            elseif rec.track_id then
+                self:_runOnline(function()
+                    local item, err = self.api:getFileMetadata(rec.track_id)
+                    if not item then
+                        UIManager:show(InfoMessage:new{ text = _("Failed to load file:\n") .. tostring(err) })
+                        return
+                    end
+                    item.is_audio = true
+                    self:startSingle(item)
+                end)
+            end
+        end,
+    }
+    UIManager:show(menu)
+end
+
+---------------------------------------------------------------------------
+-- Now Playing
+---------------------------------------------------------------------------
+
+local STATE_LABEL = {
+    buffering = "⏳ Buffering",
+    playing = "▶ Playing",
+    paused = "⏸ Paused",
+    error = "⚠ Stopped (error)",
+    finished = "✔ Finished",
+    idle = "■ Stopped",
+}
+
+function AudioUI:_statusText()
+    local st = self.engine:getStatus()
+    local lines = {}
+    table.insert(lines, (STATE_LABEL[st.state] or st.state) .. (st.player_name and (" · " .. st.player_name) or ""))
+    if st.title and st.title ~= st.track_name then
+        table.insert(lines, tostring(st.title))
+    end
+    if st.track_name then
+        local prefix = st.track_count > 1 and string.format("[%d/%d] ", st.track_index, st.track_count) or ""
+        table.insert(lines, prefix .. st.track_name)
+    end
+    local t = Audio.formatTime(st.pos_seconds)
+    if st.total_seconds then
+        t = t .. " / " .. Audio.formatTime(st.total_seconds)
+    end
+    table.insert(lines, t .. string.format("  ·  %.2g×", st.speed or 1))
+    table.insert(lines, string.format(_("RAM buffer: %s  (no disk writes)"), RamBuffer.formatBytes(st.buffer_bytes or 0)))
+    if st.sleep_at then
+        table.insert(lines, string.format(_("Sleep in %d min"), math.max(1, math.ceil((st.sleep_at - os.time()) / 60))))
+    end
+    if st.notice then
+        table.insert(lines, st.notice)
+    end
+    if st.error then
+        table.insert(lines, st.error)
+    end
+    return table.concat(lines, "\n")
+end
+
+function AudioUI:_act(fn)
+    local ok, err = fn()
+    if ok == nil and err then
+        UIManager:show(InfoMessage:new{ text = tostring(err), timeout = 4 })
+    end
+    self:showNowPlaying()
+end
+
+function AudioUI:showNowPlaying()
+    self:_closeDialog()
+    local engine = self.engine
+    if not engine:currentTrack() then
+        UIManager:show(InfoMessage:new{ text = _("Nothing is playing.") })
+        return
+    end
+    local skip = tonumber(self.config:get("audio_skip_seconds")) or 30
+    local st = engine:getStatus()
+    local playing = st.state == "playing" or st.state == "buffering"
+    local dlg
+    dlg = ButtonDialog:new{
+        title = self:_statusText(),
+        buttons = {
+            {
+                {
+                    text = "⏮",
+                    callback = function()
+                        self:_act(function() return engine:skipTrack(-1) end)
+                    end,
+                },
+                {
+                    text = "⏪ " .. skip .. "s",
+                    callback = function()
+                        self:_act(function() return engine:seekRelative(-skip) end)
+                    end,
+                },
+                {
+                    text = playing and _("⏸ Pause") or _("▶ Play"),
+                    callback = function()
+                        self:_act(function()
+                            if playing then
+                                return engine:pause()
+                            end
+                            return engine:resume()
+                        end)
+                    end,
+                },
+                {
+                    text = skip .. "s ⏩",
+                    callback = function()
+                        self:_act(function() return engine:seekRelative(skip) end)
+                    end,
+                },
+                {
+                    text = "⏭",
+                    callback = function()
+                        self:_act(function() return engine:skipTrack(1) end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = string.format(_("Speed %.2g×"), st.speed or 1),
+                    callback = function()
+                        self:showSpeedMenu()
+                    end,
+                },
+                {
+                    text = _("Sleep timer"),
+                    callback = function()
+                        self:showSleepMenu()
+                    end,
+                },
+                {
+                    text = _("Tracks…"),
+                    enabled = st.track_count > 1,
+                    callback = function()
+                        self:_closeDialog()
+                        self:showTrackList()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Refresh"),
+                    callback = function()
+                        self:showNowPlaying()
+                    end,
+                },
+                {
+                    text = _("Stop && forget RAM"),
+                    callback = function()
+                        self:_closeDialog()
+                        engine:stop(true)
+                        RamBuffer.purgeAll()
+                        UIManager:show(InfoMessage:new{
+                            text = _("Playback stopped. Position saved; nothing was stored on the device."),
+                            timeout = 3,
+                        })
+                    end,
+                },
+                {
+                    text = _("Close"),
+                    callback = function()
+                        self:_closeDialog()
+                    end,
+                },
+            },
+        },
+    }
+    self.dialog = dlg
+    UIManager:show(dlg)
+end
+
+function AudioUI:showSpeedMenu()
+    self:_closeDialog()
+    local engine = self.engine
+    local row1, row2 = {}, {}
+    for i, sp in ipairs({ 0.75, 1.0, 1.25, 1.5, 1.75, 2.0 }) do
+        local btn = {
+            text = string.format("%.2g×", sp),
+            callback = function()
+                self:_act(function() return engine:setSpeed(sp) end)
+            end,
+        }
+        table.insert(i <= 3 and row1 or row2, btn)
+    end
+    local dlg
+    dlg = ButtonDialog:new{
+        title = engine:playerSupportsSpeed() and _("Playback speed")
+            or _("Playback speed\n(the detected player may ignore speed changes)"),
+        buttons = { row1, row2 },
+    }
+    self.dialog = dlg
+    UIManager:show(dlg)
+end
+
+function AudioUI:showSleepMenu()
+    self:_closeDialog()
+    local engine = self.engine
+    local row = {}
+    for _i, m in ipairs({ 15, 30, 45, 60, 90 }) do
+        table.insert(row, {
+            text = m .. " min",
+            callback = function()
+                engine:setSleepTimer(m)
+                self:showNowPlaying()
+            end,
+        })
+    end
+    local dlg
+    dlg = ButtonDialog:new{
+        title = _("Sleep timer (pauses playback)"),
+        buttons = {
+            row,
+            {
+                {
+                    text = _("Off"),
+                    callback = function()
+                        engine:setSleepTimer(0)
+                        self:showNowPlaying()
+                    end,
+                },
+            },
+        },
+    }
+    self.dialog = dlg
+    UIManager:show(dlg)
+end
+
+function AudioUI:showTrackList()
+    local engine = self.engine
+    local items = {}
+    for i, t in ipairs(engine.tracks) do
+        table.insert(items, {
+            text = (i == engine.index and "▶ " or "") .. string.format("%d. %s", i, t.name),
+            mandatory = t.size and t.size > 0 and RamBuffer.formatBytes(t.size) or "",
+            _index = i,
+        })
+    end
+    local menu
+    menu = Menu:new{
+        title = _("Tracks"),
+        item_table = items,
+        is_borderless = true,
+        is_popout = false,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+        onMenuSelect = function(_menu, row)
+            if row and row._index then
+                UIManager:close(menu)
+                self:_act(function() return engine:jumpToTrack(row._index) end)
+            end
+        end,
+    }
+    UIManager:show(menu)
+end
+
+---------------------------------------------------------------------------
+-- Audio settings & diagnostics
+---------------------------------------------------------------------------
+
+function AudioUI:showAudioCheck()
+    local lines = {}
+    local base, is_ram, fs = RamBuffer.getBaseDir(self.config:get("strict_ram_only") ~= false)
+    table.insert(lines, base and string.format(_("RAM dir: %s (%s%s)"), base, fs or "?", is_ram and ", RAM-backed" or "")
+        or _("RAM dir: none (strict RAM-only blocks audio)"))
+    local any = false
+    for _i, p in ipairs(Audio.PLAYERS) do
+        local path = Audio.defaultWhich(p.bin)
+        if path then
+            any = true
+        end
+        table.insert(lines, string.format("%s: %s", p.name, path or _("not found")))
+    end
+    local custom = (self.config:get("audio_player_cmd") or "")
+    if custom ~= "" then
+        table.insert(lines, _("Custom command: ") .. custom)
+    elseif not any then
+        table.insert(lines, _("\nNo player found. Install mpg123, mplayer or sox on your jailbroken Kindle, or set a custom command."))
+    end
+    table.insert(lines, _("\nAudio plays through Bluetooth only. Pair headphones before starting."))
+    UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n") })
+end
+
+function AudioUI:promptPlayerCmd()
+    local dlg
+    dlg = InputDialog:new{
+        title = _("Custom audio player command"),
+        description = _("Must read audio from stdin. Placeholders: {ext} {speed} {ss}.\nExample: mpg123 -q -\nLeave empty to auto-detect."),
+        input = self.config:get("audio_player_cmd") or "",
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    callback = function()
+                        UIManager:close(dlg)
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    is_enter_default = true,
+                    callback = function()
+                        local text = dlg:getInputText()
+                        UIManager:close(dlg)
+                        self.config:set("audio_player_cmd", (text or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+                        self:showSettings()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
+local function cycle(list, current)
+    for i, v in ipairs(list) do
+        if v == current then
+            return list[i % #list + 1]
+        end
+    end
+    return list[1]
+end
+
+function AudioUI:showSettings()
+    self:_closeDialog()
+    local cfg = self.config
+    local dlg
+    local custom = cfg:get("audio_player_cmd") or ""
+    dlg = ButtonDialog:new{
+        title = _("Audiobook Settings"),
+        buttons = {
+            {
+                {
+                    text = _("Check player & RAM"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showAudioCheck()
+                    end,
+                },
+            },
+            {
+                {
+                    text = custom ~= "" and (_("Player: ") .. custom) or _("Player: auto-detect"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptPlayerCmd()
+                    end,
+                },
+            },
+            {
+                {
+                    text = string.format(_("RAM read-ahead: %d KB"), tonumber(cfg:get("audio_buffer_kb")) or 2048),
+                    callback = function()
+                        UIManager:close(dlg)
+                        cfg:set("audio_buffer_kb", cycle({ 512, 1024, 2048, 4096, 8192 }, tonumber(cfg:get("audio_buffer_kb"))))
+                        self:showSettings()
+                    end,
+                },
+            },
+            {
+                {
+                    text = string.format(_("Skip step: %d s"), tonumber(cfg:get("audio_skip_seconds")) or 30),
+                    callback = function()
+                        UIManager:close(dlg)
+                        cfg:set("audio_skip_seconds", cycle({ 10, 15, 30, 45, 60 }, tonumber(cfg:get("audio_skip_seconds"))))
+                        self:showSettings()
+                    end,
+                },
+                {
+                    text = string.format(_("Resume rewind: %d s"), tonumber(cfg:get("audio_rewind_seconds")) or 10),
+                    callback = function()
+                        UIManager:close(dlg)
+                        cfg:set("audio_rewind_seconds", cycle({ 0, 5, 10, 20, 30 }, tonumber(cfg:get("audio_rewind_seconds"))))
+                        self:showSettings()
+                    end,
+                },
+            },
+            {
+                {
+                    text = string.format(_("Fallback bitrate: %d kbps"), tonumber(cfg:get("audio_bitrate_kbps")) or 64),
+                    callback = function()
+                        UIManager:close(dlg)
+                        cfg:set("audio_bitrate_kbps", cycle({ 32, 48, 64, 96, 128, 192 }, tonumber(cfg:get("audio_bitrate_kbps"))))
+                        self:showSettings()
+                    end,
+                },
+            },
+        },
+    }
+    self.dialog = dlg
+    UIManager:show(dlg)
+end
+
+return AudioUI

@@ -29,6 +29,8 @@ KOReader's native reading engines (`crengine` for EPUB/MOBI/AZW3/FB2/TXT and `Mu
 - **Supports Shortcuts, Shared Drives, Search, Pagination & Recently Streamed** (1-tap resume).
 - **Gesture / Quick-Action Ready**: Registers `Google Drive Stream: Browse` and `Google Drive Stream: Purge RAM Buffer` in KOReader's `Dispatcher` (works with Gesture Manager and UI plugins like Paperos/AeraOS).
 
+- **🎧 Audiobook Streaming** (v1.1): play MP3 / M4B / M4A / AAC / OGG / Opus / FLAC / WAV straight from Drive with **no audio file ever stored** — see [Audiobooks](#audiobooks-streaming-v11).
+
 ---
 
 ## Installation on Kindle (KOReader)
@@ -76,9 +78,41 @@ If you prefer not to run OAuth:
 
 ---
 
+## Audiobooks (streaming, v1.1)
+
+Audio is **never saved**. The plugin pulls the file from Drive in small HTTP `Range` chunks (default 256 KB) into a bounded in-memory read-ahead buffer (default 2 MB) and feeds it to an external player's `stdin` through a **named pipe in the RAM `tmpfs`** (a FIFO has no data blocks; bytes only pass through kernel pipe memory). A whole 500 MB audiobook therefore uses a couple of MB of RAM and zero flash writes. Only a few numbers (track, position, speed) are remembered per audiobook.
+
+- **Tap an audio file** in a folder to play that folder as a playlist from that track, or use **🎧 Play folder as audiobook** (top of any folder with audio, or long-press a folder). Single files from search results play on their own.
+- **Now Playing** dialog: play/pause, ±30 s skip (configurable), previous/next track, track list, speed, sleep timer, *Stop & forget RAM*. Playback keeps going while you browse or read.
+- **Resume**: positions are saved every minute and on pause/stop/suspend/exit, then offered the next time you open the book (with a small auto-rewind).
+- **Gestures**: `Audiobook Play/Pause`, `Skip Back`, `Skip Forward`, `Now Playing` are registered with KOReader's Dispatcher.
+
+### What you need (important)
+
+KOReader has **no audio decoder or sound output of its own**, and Kindles have no speaker, so this feature needs:
+
+1. A **jailbroken Kindle** with KOReader (and Wi-Fi on while playing).
+2. **Bluetooth headphones/speaker** paired and routed for audio. Kindle audio output is Bluetooth-only; pairing is done outside this plugin (e.g. the stock Bluetooth settings or Kindle BT tooling) and stock Bluetooth and some BT add-ons cannot run at the same time.
+3. A **command-line player that can read audio from stdin**, e.g. `mpg123` (MP3 only, lightest), `mplayer`, `sox`/`play`, or `ffplay`. The plugin auto-detects them (`PATH` plus `/usr/local/bin`, `/mnt/us/bin`, `/opt/bin`, `/mnt/us/koreader/bin`) in that order. Use **Audiobook Settings → Check player & RAM** to see what was found, or set a **custom command** (placeholders `{ext}`, `{speed}`, `{ss}`), e.g. `mpg123 -q -`.
+
+### Format & feature notes
+
+| Format | Seek / resume | Notes |
+|---|---|---|
+| MP3, AAC (ADTS), OGG/Opus | exact-ish (byte offset from the detected bitrate) | recommended; VBR MP3 with a Xing header gives accurate times |
+| M4B / M4A / FLAC / WAV | only with `mplayer` or `sox` (they decode-and-discard up to the target, which costs bandwidth, not storage) | M4B must be "fast-start" (moov atom at the front) to play from a pipe. With other players it starts from the beginning |
+
+- Speed needs a player that supports it (`mplayer`, `sox`, `ffplay`; not `mpg123`). Changing speed restarts the stream at the current position.
+- Time display is an estimate (`file size ÷ bitrate`; bitrate is read from the MP3/M4B/WAV header, else *Fallback bitrate*).
+- The device sleeping drops Wi-Fi, so playback stops (position is saved) on suspend. Raise KOReader's auto-suspend timeout if you listen with the screen idle.
+- Strict RAM-Only mode applies: with no verified `tmpfs`, audio refuses to start.
+- **Not verified on real hardware yet**: the engine is covered by automated tests (including a real FIFO + child-process end-to-end test on Linux), but player choice, Bluetooth routing and KOReader UI behaviour on an actual Kindle are untested. Please report issues.
+
+---
+
 ## Supported Formats
 
-`EPUB`, `PDF`, `CBZ`, `CBR`, `FB2` / `FB2.ZIP`, `MOBI`, `AZW`, `AZW3`, `PRC`, `DJVU`, `TXT`, `RTF`, `DOC`, `DOCX`, `HTML`, `MD`, `XPS`, `CHM`, `PDB`, plus **Google Docs** (exported to EPUB on the fly).
+`EPUB`, `PDF`, `CBZ`, `CBR`, `FB2` / `FB2.ZIP`, `MOBI`, `AZW`, `AZW3`, `PRC`, `DJVU`, `TXT`, `RTF`, `DOC`, `DOCX`, `HTML`, `MD`, `XPS`, `CHM`, `PDB`, plus **Google Docs** (exported to EPUB on the fly). **Audio** (streamed, see above): `MP3`, `M4B`, `M4A`, `AAC`, `OGG`, `OGA`, `OPUS`, `FLAC`, `WAV`.
 
 ---
 

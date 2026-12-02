@@ -27,6 +27,7 @@ function Browser:new(opts)
         config = opts.config,
         api = opts.api,
         progress = opts.progress,
+        audio_ui = opts.audio_ui,
         plugin_dir = opts.plugin_dir,
         menu = nil,
         web_setup = nil,
@@ -76,6 +77,8 @@ function Browser:_buildItemLabel(item)
         return "📁 " .. item.name .. "/"
     elseif item.is_gdoc then
         return "📄 " .. item.name
+    elseif item.is_audio then
+        return "🎧 " .. item.name
     else
         return item.name
     end
@@ -118,6 +121,22 @@ function Browser:_buildMenuItems()
         })
     end
 
+    local audio_count = 0
+    for _, item in ipairs(self.current_items) do
+        if item.is_audio then
+            audio_count = audio_count + 1
+        end
+    end
+    local top = self.stack[#self.stack]
+    if audio_count > 0 and not self.search_mode and top and self.audio_ui then
+        table.insert(rows, {
+            text = string.format(_("🎧 Play folder as audiobook (%d%s tracks)"), audio_count,
+                (self.next_page_token and self.next_page_token ~= "") and "+" or ""),
+            mandatory = _("Stream"),
+            _action = "play_folder_audio",
+        })
+    end
+
     for _, item in ipairs(self.current_items) do
         table.insert(rows, {
             text = self:_buildItemLabel(item),
@@ -128,7 +147,7 @@ function Browser:_buildMenuItems()
 
     if #self.current_items == 0 then
         table.insert(rows, {
-            text = _("(No supported ebooks or folders here)"),
+            text = _("(No supported ebooks, audiobooks or folders here)"),
             mandatory = "",
             _action = "noop",
         })
@@ -316,6 +335,12 @@ function Browser:_onRowSelect(row)
         return
     elseif row._action == "noop" then
         return
+    elseif row._action == "play_folder_audio" then
+        local top = self.stack[#self.stack]
+        if top and self.audio_ui then
+            self.audio_ui:startFolder(top.id, top.name)
+        end
+        return
     end
 
     local item = row._drive_item
@@ -327,6 +352,13 @@ function Browser:_onRowSelect(row)
         self.search_mode = false
         table.insert(self.stack, { id = item.id, name = item.name })
         self:loadCurrentFolder(false)
+    elseif item.is_audio and self.audio_ui then
+        local top = self.stack[#self.stack]
+        if self.search_mode or not top then
+            self.audio_ui:startSingle(item)
+        else
+            self.audio_ui:startFolder(top.id, top.name, item)
+        end
     else
         self:streamAndOpen(item)
     end
@@ -348,6 +380,16 @@ function Browser:_onRowHold(row)
                         callback = function()
                             UIManager:close(dlg)
                             self:_onRowSelect(row)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = _("🎧 Play folder as audiobook"),
+                        enabled = self.audio_ui ~= nil,
+                        callback = function()
+                            UIManager:close(dlg)
+                            self.audio_ui:startFolder(item.id, item.name)
                         end,
                     },
                 },
@@ -380,6 +422,49 @@ function Browser:_onRowHold(row)
                                     item.name,
                                     item.id or "?",
                                     item.modifiedTime or "?"
+                                ),
+                            })
+                        end,
+                    },
+                },
+            },
+        }
+    elseif item.is_audio and self.audio_ui then
+        local top = self.stack[#self.stack]
+        dlg = ButtonDialog:new{
+            title = item.name,
+            buttons = {
+                {
+                    {
+                        text = _("🎧 Play this track only (stream)"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            self.audio_ui:startSingle(item)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = _("Play folder from here"),
+                        enabled = top ~= nil and not self.search_mode,
+                        callback = function()
+                            UIManager:close(dlg)
+                            self.audio_ui:startFolder(top.id, top.name, item)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = _("Track Details"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            UIManager:show(InfoMessage:new{
+                                text = string.format(
+                                    _("Title: %s\nFormat: %s\nSize: %s\nDrive ID: %s\n\nStreams from Google Drive to RAM and an external player. Nothing is saved on the device."),
+                                    item.name,
+                                    (item.ext or ""):upper(),
+                                    item.size and item.size > 0 and RamBuffer.formatBytes(item.size) or "?",
+                                    item.id or "?"
                                 ),
                             })
                         end,
@@ -518,10 +603,28 @@ function Browser:showActionsMenu()
         buttons = {
             {
                 {
+                    text = _("🎧 Now Playing"),
+                    enabled = self.audio_ui ~= nil and self.audio_ui.engine:currentTrack() ~= nil,
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.audio_ui:showNowPlaying()
+                    end,
+                },
+            },
+            {
+                {
                     text = _("Recently Streamed Books"),
                     callback = function()
                         UIManager:close(dlg)
                         self:showRecentBooks()
+                    end,
+                },
+                {
+                    text = _("Recent Audiobooks"),
+                    enabled = self.audio_ui ~= nil,
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.audio_ui:showRecent()
                     end,
                 },
             },
@@ -571,6 +674,16 @@ function Browser:showActionsMenu()
                             text = _("RAM stream buffer purged.\n") .. RamBuffer.getStatusLine(self.config),
                             timeout = 2,
                         })
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Audiobook Settings…"),
+                    enabled = self.audio_ui ~= nil,
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.audio_ui:showSettings()
                     end,
                 },
             },

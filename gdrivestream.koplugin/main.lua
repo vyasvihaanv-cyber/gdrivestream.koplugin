@@ -1,6 +1,7 @@
 -- Google Drive Stream (gdrivestream.koplugin)
 -- Links Google Drive or a specific Drive folder to KOReader and streams books
 -- purely in RAM (/tmp tmpfs) with zero local storage downloads.
+-- Audiobooks are streamed to an external player through a RAM FIFO (see gds_audio.lua).
 
 local Dispatcher = require("dispatcher")
 local InfoMessage = require("ui/widget/infomessage")
@@ -14,6 +15,8 @@ local RamBuffer = require("gds_ram_buffer")
 local DriveAPI = require("gds_api")
 local ProgressStore = require("gds_progress")
 local Browser = require("gds_browser")
+local Audio = require("gds_audio")
+local AudioUI = require("gds_audio_ui")
 
 local GDriveStream = WidgetContainer:extend{
     name = "gdrivestream",
@@ -37,11 +40,16 @@ function GDriveStream:init()
     self.config = Config:new()
     self.api = DriveAPI:new(self.config)
     self.progress = ProgressStore:new(self.config, self.api)
+    -- The audio engine is a process-wide singleton: playback survives FileManager <-> Reader
+    -- plugin reloads. Re-bind it to this instance's config/api.
+    self.audio = Audio.getInstance(self.config, self.api)
+    self.audio_ui = AudioUI:new{ engine = self.audio, config = self.config, api = self.api }
     self.browser = Browser:new{
         plugin = self,
         config = self.config,
         api = self.api,
         progress = self.progress,
+        audio_ui = self.audio_ui,
         plugin_dir = self.plugin_dir,
     }
 
@@ -78,7 +86,61 @@ function GDriveStream:onDispatcherRegisterActions()
             title = _("Google Drive Stream: Purge RAM Buffer"),
             general = true,
         })
+        Dispatcher:registerAction("gdrivestream_audio_toggle", {
+            category = "none",
+            event = "ToggleGDriveAudio",
+            title = _("Google Drive Stream: Audiobook Play/Pause"),
+            general = true,
+        })
+        Dispatcher:registerAction("gdrivestream_audio_back", {
+            category = "none",
+            event = "GDriveAudioSkipBack",
+            title = _("Google Drive Stream: Audiobook Skip Back"),
+            general = true,
+        })
+        Dispatcher:registerAction("gdrivestream_audio_forward", {
+            category = "none",
+            event = "GDriveAudioSkipForward",
+            title = _("Google Drive Stream: Audiobook Skip Forward"),
+            general = true,
+        })
+        Dispatcher:registerAction("gdrivestream_audio_now", {
+            category = "none",
+            event = "ShowGDriveNowPlaying",
+            title = _("Google Drive Stream: Audiobook Now Playing"),
+            general = true,
+        })
     end)
+end
+
+function GDriveStream:_audioSkipSeconds()
+    return tonumber(self.config:get("audio_skip_seconds")) or 30
+end
+
+function GDriveStream:onToggleGDriveAudio()
+    if self.audio:currentTrack() then
+        self.audio:togglePause()
+    end
+    return true
+end
+
+function GDriveStream:onGDriveAudioSkipBack()
+    if self.audio:isActive() then
+        self.audio:seekRelative(-self:_audioSkipSeconds())
+    end
+    return true
+end
+
+function GDriveStream:onGDriveAudioSkipForward()
+    if self.audio:isActive() then
+        self.audio:seekRelative(self:_audioSkipSeconds())
+    end
+    return true
+end
+
+function GDriveStream:onShowGDriveNowPlaying()
+    self.audio_ui:showNowPlaying()
+    return true
 end
 
 function GDriveStream:onOpenGDriveStream()
@@ -112,6 +174,30 @@ function GDriveStream:addToMainMenu(menu_items)
                 keep_menu_open = false,
                 callback = function()
                     self.browser:showRecentBooks()
+                end,
+            },
+            {
+                text = _("Audiobook: Now Playing"),
+                keep_menu_open = false,
+                enabled_func = function()
+                    return self.audio:currentTrack() ~= nil
+                end,
+                callback = function()
+                    self.audio_ui:showNowPlaying()
+                end,
+            },
+            {
+                text = _("Audiobook: Recently Played"),
+                keep_menu_open = false,
+                callback = function()
+                    self.audio_ui:showRecent()
+                end,
+            },
+            {
+                text = _("Audiobook Settings…"),
+                keep_menu_open = false,
+                callback = function()
+                    self.audio_ui:showSettings()
                 end,
             },
             {
@@ -204,6 +290,10 @@ end
 
 --- Optionally purge RAM buffer on device sleep if user enabled paranoid purge_on_suspend.
 function GDriveStream:onSuspend()
+    -- Wi-Fi drops while asleep, so streaming cannot continue: stop the player, keep the position.
+    if self.audio and self.audio:isActive() then
+        self.audio:stop(true)
+    end
     if self.config and self.config:get("purge_on_suspend") then
         self:onFlushSettings()
         RamBuffer.purgeAll()
@@ -213,6 +303,9 @@ end
 --- Always wipe RAM buffer on KOReader exit.
 function GDriveStream:onExit()
     _exiting = true
+    if self.audio then
+        self.audio:stop(true)
+    end
     self:onFlushSettings()
     if self.browser then
         self.browser:close()

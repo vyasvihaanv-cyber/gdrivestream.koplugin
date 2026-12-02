@@ -339,8 +339,30 @@ function RamBuffer.removeFromReadHistory(ram_path)
     end
 end
 
+local _purge_hooks = {}
+
+--- Register a callback invoked at the start of every purgeAll() (e.g. to stop audio playback
+-- before its FIFO / pid file are removed). Registering the same function twice is a no-op.
+function RamBuffer.addPurgeHook(fn)
+    if type(fn) ~= "function" then
+        return
+    end
+    for _, existing in ipairs(_purge_hooks) do
+        if existing == fn then
+            return
+        end
+    end
+    table.insert(_purge_hooks, fn)
+end
+
 --- Purge ALL files inside the RAM buffer directory (leaving the empty directory or removing it).
 function RamBuffer.purgeAll()
+    for _, hook in ipairs(_purge_hooks) do
+        local ok, err = pcall(hook)
+        if not ok then
+            logger.warn("GDriveStream: purge hook failed", err)
+        end
+    end
     local purged_path = _state.active_session and _state.active_session.ram_path or nil
     _state.active_session = nil
 
