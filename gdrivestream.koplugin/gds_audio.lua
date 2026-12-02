@@ -16,6 +16,7 @@ local logger = require("logger")
 local KinAMP = require("gds_kinamp")
 local RamBuffer = require("gds_ram_buffer")
 
+local ok_bt, Bluetooth = pcall(require, "gds_bluetooth")
 local ok_bit, bit = pcall(require, "bit")
 local ok_ui, UIManager = pcall(require, "ui/uimanager")
 local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
@@ -266,6 +267,27 @@ Audio.PLAYERS = {
             return c .. " -i -"
         end,
     },
+    {
+        name = "gstreamer", bin = "gst-launch-1.0", speed_ok = false, ss_ok = false,
+        probe = function(path)
+            local p = io.popen("PATH=\"$PATH:" .. EXTRA_PATH .. "\" gst-inspect-1.0 decodebin >/dev/null 2>&1 && echo ok", "r")
+            if not p then return false end
+            local out = trim(p:read("*a"))
+            p:close()
+            if out ~= "ok" then return false end
+            local sink_p = io.popen("PATH=\"$PATH:" .. EXTRA_PATH .. "\" gst-inspect-1.0 mixersink >/dev/null 2>&1 && echo mixer", "r")
+            local has_mixer = false
+            if sink_p then
+                has_mixer = trim(sink_p:read("*a")) == "mixer"
+                sink_p:close()
+            end
+            return true, has_mixer and "mixersink" or "autoaudiosink"
+        end,
+        build = function(o)
+            local sink = o.gst_sink or "autoaudiosink"
+            return shellQuote(o.bin) .. " -q fdsrc fd=0 ! decodebin ! audioconvert ! audioresample ! " .. sink
+        end,
+    },
 }
 
 --- Locate an executable via `command -v` (extra Kindle-ish dirs appended to PATH).
@@ -390,10 +412,16 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
         if (not p.formats) or p.formats[ext] then
             local path = which_fn(p.bin)
             if path then
-                return {
-                    name = p.name, bin = path, build = p.build,
-                    speed_ok = p.speed_ok, ss_ok = p.ss_ok,
-                }
+                local ok_probe, gst_sink = true, nil
+                if p.probe then
+                    ok_probe, gst_sink = p.probe(path)
+                end
+                if ok_probe then
+                    return {
+                        name = p.name, bin = path, build = p.build,
+                        speed_ok = p.speed_ok, ss_ok = p.ss_ok, gst_sink = gst_sink,
+                    }
+                end
             end
         end
     end
@@ -404,8 +432,8 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
     if type(k_extra) == "table" and (k_extra.plugin_only_dir or k_extra.gui_only_dir) then
         return nil, kinampDiagMessage(k_extra.plugin_only_dir or k_extra.gui_only_dir, k_extra)
     end
-    return nil, "No audio player found (looked for KinAMP, mpg123, mplayer, sox/play, ffplay). "
-        .. "Install KinAMP or another player on your jailbroken Kindle, or set a custom command in Audiobook Settings."
+    return nil, "No audio player found (checked plugin bin/, KinAMP, mpg123, mplayer, sox/play, ffplay, gstreamer). "
+        .. "Tap 'Install Built-in Audio Engine' in Audiobook Settings."
 end
 
 ---------------------------------------------------------------------------
@@ -620,9 +648,15 @@ end
 --        notify(kind, message), audio_dir (override, tests)
 function Audio:new(opts)
     opts = opts or {}
+    if opts.plugin_dir and opts.plugin_dir ~= "" then
+        KinAMP.setPluginDir(opts.plugin_dir)
+    end
     local o = {
         config = opts.config,
         api = opts.api,
+        progress = opts.progress,
+        bt_opts = opts.bt_opts,
+        plugin_dir = opts.plugin_dir,
         scheduler = opts.scheduler or (ok_ui and UIManager) or nil,
         spawn_fn = opts.spawn_fn or Audio.defaultSpawn,
         which_fn = opts.which_fn,
@@ -645,6 +679,9 @@ function Audio:new(opts)
     o._tick_fn = function()
         o:_tick()
     end
+    o._bt_poll_fn = function()
+        o:_btPausedTick()
+    end
     o._sleep_fn = function()
         o:_onSleepTimer()
     end
@@ -655,11 +692,31 @@ local _instance = nil
 
 --- Singleton shared by every plugin instance (FileManager / ReaderUI reload the plugin).
 function Audio.getInstance(config, api, opts)
+    opts = opts or {}
+    if opts.plugin_dir and opts.plugin_dir ~= "" then
+        KinAMP.setPluginDir(opts.plugin_dir)
+    end
     if not _instance then
-        _instance = Audio:new({ config = config, api = api, notify = opts and opts.notify })
+        _instance = Audio:new({
+            config = config,
+            api = api,
+            progress = opts.progress,
+            bt_opts = opts.bt_opts,
+            plugin_dir = opts.plugin_dir,
+            notify = opts.notify,
+        })
     else
         _instance.config = config
         _instance.api = api
+        if opts.progress ~= nil then
+            _instance.progress = opts.progress
+        end
+        if opts.bt_opts ~= nil then
+            _instance.bt_opts = opts.bt_opts
+        end
+        if opts.plugin_dir and opts.plugin_dir ~= "" then
+            _instance.plugin_dir = opts.plugin_dir
+        end
     end
     return _instance
 end
@@ -832,13 +889,13 @@ end
 -- Progress persistence (a handful of numbers per audiobook)
 ---------------------------------------------------------------------------
 
-function Audio:_saveProgress()
+function Audio:_saveProgress(sync_cloud)
     if not self.key or not self.config or not self:currentTrack() then
         return
     end
     local track = self:currentTrack()
     local pos_s = math.floor(self:getPositionSeconds())
-    self.config:saveAudioProgress(self.key, {
+    local rec = {
         kind = self.kind or "file",
         folder_id = self.folder_id,
         title = self.title,
@@ -849,7 +906,14 @@ function Audio:_saveProgress()
         pos_seconds = pos_s,
         pos_bytes = math.floor(self:getPositionBytes()),
         speed = self.speed,
-    })
+        updated_at = self.now_fn(),
+    }
+    self.config:saveAudioProgress(self.key, rec)
+    if sync_cloud and self.progress and self.progress.syncAudioProgress then
+        pcall(function()
+            self.progress:syncAudioProgress(self.key, rec)
+        end)
+    end
     self.last_save = self.now_fn()
 end
 
@@ -1086,7 +1150,7 @@ function Audio:_startStream(index, opts)
         handle, serr = KinAMP.createHttpSession(kopts)
     else
         local cmd = spec.build({
-            bin = spec.bin, ss = ss, speed = self.speed, ext = track.ext,
+            bin = spec.bin, ss = ss, speed = self.speed, ext = track.ext, gst_sink = spec.gst_sink,
         })
         handle, serr = self.spawn_fn({ cmd = cmd, dir = dir })
     end
@@ -1287,6 +1351,8 @@ function Audio:_tick()
         end
     end
 
+    self:pollBluetoothButtons()
+
     if now - (self.last_save or now) >= SAVE_INTERVAL then
         self:_saveProgress()
     end
@@ -1294,6 +1360,69 @@ function Audio:_tick()
     if self.state == "buffering" or self.state == "playing" then
         self:_schedule(self:_nextTickDelay(handle, pipe_full), self._tick_fn)
     end
+end
+
+function Audio:handleAvrcpAction(action)
+    if action == "toggle" then
+        return self:togglePause()
+    elseif action == "pause" then
+        if self.state ~= "paused" then
+            return self:pause()
+        end
+        return false
+    elseif action == "play" then
+        if self.state == "paused" then
+            return self:resume()
+        end
+        return false
+    elseif action == "next" then
+        local ok = self:skipTrack(1)
+        if not ok then
+            return self:seekRelative(self:_cfg("audio_skip_seconds", 30))
+        end
+        return ok
+    elseif action == "prev" then
+        local ok = self:skipTrack(-1)
+        if not ok then
+            return self:seekRelative(-self:_cfg("audio_skip_seconds", 30))
+        end
+        return ok
+    end
+    return false
+end
+
+function Audio:pollBluetoothButtons()
+    if not self.bt_watcher or not self.bt_watcher.poll then
+        return 0
+    end
+    if self.config and self.config:get("audio_bt_avrcp") == false then
+        return 0
+    end
+    local actions = self.bt_watcher:poll()
+    local handled = 0
+    for _, act in ipairs(actions or {}) do
+        handled = handled + 1
+        self:handleAvrcpAction(act)
+    end
+    return handled
+end
+
+function Audio:_btPausedTick()
+    if self.state ~= "paused" or not self.bt_watcher then
+        return
+    end
+    self:pollBluetoothButtons()
+    if self.state == "paused" and self.bt_watcher then
+        self:_schedule(1.0, self._bt_poll_fn)
+    end
+end
+
+function Audio:_stopBluetoothWatcher()
+    self:_unschedule(self._bt_poll_fn)
+    if self.bt_watcher and self.bt_watcher.stop then
+        pcall(function() self.bt_watcher:stop() end)
+    end
+    self.bt_watcher = nil
 end
 
 ---------------------------------------------------------------------------
@@ -1317,6 +1446,21 @@ function Audio:play(tracks, index, opts)
     self.folder_id = opts.folder_id
     self.title = opts.title or tracks[1].name
     self.speed = tonumber(opts.speed) or tonumber(self.config and self.config:get("audio_speed")) or 1.0
+
+    if ok_bt and Bluetooth then
+        pcall(function()
+            Bluetooth.ensureConnectedForAudio(self.config, self.bt_opts)
+        end)
+        if not self.config or self.config:get("audio_bt_avrcp") ~= false then
+            local wopts = {}
+            if type(self.bt_opts) == "table" then
+                for k, v in pairs(self.bt_opts) do wopts[k] = v end
+            end
+            wopts.dir = wopts.dir or self:_audioDir()
+            self.bt_watcher = Bluetooth.createAvrcpWatcher(wopts)
+        end
+    end
+
     local start_seconds = opts.start_seconds
     if start_seconds and opts.rewind then
         start_seconds = math.max(0, start_seconds - opts.rewind)
@@ -1336,12 +1480,16 @@ function Audio:pause()
     end
     self.state = "paused"
     self:_unschedule(self._tick_fn)
-    self:_saveProgress()
+    self:_saveProgress(true)
+    if self.bt_watcher and (not self.config or self.config:get("audio_bt_avrcp") ~= false) then
+        self:_schedule(1.0, self._bt_poll_fn)
+    end
     return true
 end
 
 function Audio:resume()
     if self.state == "paused" and self.handle then
+        self:_unschedule(self._bt_poll_fn)
         self.handle:resume()
         self.state = "playing"
         self:_schedule(TICK_SECONDS, self._tick_fn)
@@ -1363,12 +1511,13 @@ end
 --- Stop playback, kill the player, free the buffers. Optionally keep the position.
 function Audio:stop(save)
     if save and self:isActive() then
-        self:_saveProgress()
+        self:_saveProgress(true)
     end
     if self:currentTrack() then
         self.resume_seconds = self:getPositionSeconds()
     end
     self:_unschedule(self._sleep_fn)
+    self:_stopBluetoothWatcher()
     self.sleep_at = nil
     self:_teardownStream()
     self:_allowStandby()
@@ -1421,7 +1570,7 @@ function Audio:skipTrack(delta)
     end
     self:_teardownStream()
     self.index = target
-    self:_saveProgress()
+    self:_saveProgress(true)
     return self:_startStream(target, { start_byte = 0 })
 end
 
@@ -1431,7 +1580,7 @@ function Audio:jumpToTrack(index)
     end
     self:_teardownStream()
     self.index = index
-    self:_saveProgress()
+    self:_saveProgress(true)
     return self:_startStream(index, { start_byte = 0 })
 end
 

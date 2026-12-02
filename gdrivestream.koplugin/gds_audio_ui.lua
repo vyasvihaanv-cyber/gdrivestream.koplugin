@@ -2,6 +2,7 @@
 -- for Google Drive Stream (gdrivestream.koplugin). Playback logic lives in gds_audio.lua.
 
 local ButtonDialog = require("ui/widget/buttondialog")
+local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
@@ -15,7 +16,10 @@ local Screen = Device.screen
 local Audio = require("gds_audio")
 local AudioSleepScreen = require("gds_sleep_screen")
 local KinAMP = require("gds_kinamp")
+local NowPlayingScreen = require("gds_now_playing")
 local RamBuffer = require("gds_ram_buffer")
+
+local ok_bt, Bluetooth = pcall(require, "gds_bluetooth")
 
 local AudioUI = {}
 
@@ -24,7 +28,11 @@ function AudioUI:new(opts)
         engine = opts.engine,
         config = opts.config,
         api = opts.api,
+        progress = opts.progress,
+        plugin_dir = opts.plugin_dir,
+        bt_opts = opts.bt_opts,
         dialog = nil,
+        now_playing_screen = nil,
         track_menu = nil,
     }
     setmetatable(o, self)
@@ -34,15 +42,25 @@ function AudioUI:new(opts)
 end
 
 --- (Re)bind to the newest config/api objects and route engine messages to the screen.
-function AudioUI:attach(config, api)
+function AudioUI:attach(config, api, progress)
     if config then
         self.config = config
     end
     if api then
         self.api = api
     end
+    if progress then
+        self.progress = progress
+    end
     self.engine.config = self.config
     self.engine.api = self.api
+    if self.progress then
+        self.engine.progress = self.progress
+    end
+    if self.plugin_dir and self.plugin_dir ~= "" then
+        self.engine.plugin_dir = self.plugin_dir
+        KinAMP.setPluginDir(self.plugin_dir)
+    end
     self.engine.notify = function(kind, msg)
         UIManager:nextTick(function()
             if kind == "error" then
@@ -75,9 +93,18 @@ function AudioUI:_closeDialog()
         self.dialog = nil
         UIManager:close(d)
     end
+    if self.now_playing_screen then
+        local np = self.now_playing_screen
+        self.now_playing_screen = nil
+        if np.close then
+            np:close()
+        else
+            UIManager:close(np)
+        end
+    end
 end
 
---- Buffer a few seconds and start playback; then show the Now Playing dialog.
+--- Buffer a few seconds and start playback; then show the Full-Screen Now Playing page.
 function AudioUI:_begin(tracks, index, popts)
     self:_runOnline(function()
         local msg = InfoMessage:new{
@@ -89,9 +116,23 @@ function AudioUI:_begin(tracks, index, popts)
             local ok, err = self.engine:play(tracks, index, popts)
             UIManager:close(msg)
             if not ok then
-                UIManager:show(InfoMessage:new{
-                    text = _("Could not start audiobook:\n") .. tostring(err),
-                })
+                local err_s = tostring(err or "")
+                if self.plugin_dir and self.plugin_dir ~= "" and err_s:find("Install Built-in Audio Engine", 1, true) then
+                    UIManager:show(ConfirmBox:new{
+                        text = err_s .. "\n\n" .. _("Download and install the built-in audio engine directly into Google Drive Stream now?"),
+                        ok_text = _("Install Engine (~4 MB)"),
+                        cancel_text = _("Cancel"),
+                        ok_callback = function()
+                            self:installBuiltinAudioEngine(function()
+                                self:_begin(tracks, index, popts)
+                            end)
+                        end,
+                    })
+                else
+                    UIManager:show(InfoMessage:new{
+                        text = _("Could not start audiobook:\n") .. err_s,
+                    })
+                end
                 return
             end
             self:showNowPlaying()
@@ -110,9 +151,17 @@ local function findTrackIndex(tracks, rec)
     return math.min(math.max(tonumber(rec.track_index) or 1, 1), #tracks)
 end
 
---- Ask "Resume / Start over" when a saved position exists, then play.
+--- Ask "Resume / Start over" when a saved position exists (checking Drive cloud sync too), then play.
 function AudioUI:_playWithResume(tracks, start_index, popts, explicit_track)
     local rec = self.config:getAudioProgress(popts.key)
+    if self.progress and self.progress.fetchAudioProgress
+        and self.config:get("sync_progress_to_drive")
+        and (not NetworkMgr or not NetworkMgr.isOnline or NetworkMgr:isOnline()) then
+        local fetched = self.progress:fetchAudioProgress(popts.key, rec)
+        if fetched then
+            rec = fetched
+        end
+    end
     local can_resume = rec and (rec.pos_seconds or 0) > 5
     if explicit_track and rec and rec.track_id ~= tracks[start_index].id then
         can_resume = false
@@ -333,122 +382,95 @@ function AudioUI:_act(fn)
     self:showNowPlaying()
 end
 
+function AudioUI:_closePopupDialog()
+    if self.dialog then
+        local d = self.dialog
+        self.dialog = nil
+        UIManager:close(d)
+    end
+end
+
 function AudioUI:showNowPlaying()
-    self:_closeDialog()
+    self:_closePopupDialog()
     local engine = self.engine
     if not engine:currentTrack() then
+        self:_closeDialog()
         UIManager:show(InfoMessage:new{ text = _("Nothing is playing.") })
-        return
+        return nil
     end
-    local skip = tonumber(self.config:get("audio_skip_seconds")) or 30
-    local st = engine:getStatus()
-    local playing = st.state == "playing" or st.state == "buffering"
-    local dlg
-    dlg = ButtonDialog:new{
-        title = self:_statusText(),
-        buttons = {
-            {
-                {
-                    text = "⏮",
-                    callback = function()
-                        self:_act(function() return engine:skipTrack(-1) end)
-                    end,
-                },
-                {
-                    text = "⏪ " .. skip .. "s",
-                    callback = function()
-                        self:_act(function() return engine:seekRelative(-skip) end)
-                    end,
-                },
-                {
-                    text = playing and _("⏸ Pause") or _("▶ Play"),
-                    callback = function()
-                        self:_act(function()
-                            if playing then
-                                return engine:pause()
-                            end
-                            return engine:resume()
-                        end)
-                    end,
-                },
-                {
-                    text = skip .. "s ⏩",
-                    callback = function()
-                        self:_act(function() return engine:seekRelative(skip) end)
-                    end,
-                },
-                {
-                    text = "⏭",
-                    callback = function()
-                        self:_act(function() return engine:skipTrack(1) end)
-                    end,
-                },
-            },
-            {
-                st.vol_ok and {
-                    text = st.volume and string.format(_("Vol %d%%"), st.volume) or _("Volume"),
-                    callback = function()
-                        self:showVolumeMenu()
-                    end,
-                } or {
-                    text = string.format(_("Speed %.2g×"), st.speed or 1),
-                    callback = function()
-                        self:showSpeedMenu()
-                    end,
-                },
-                {
-                    text = _("Sleep timer"),
-                    callback = function()
-                        self:showSleepMenu()
-                    end,
-                },
-                {
-                    text = _("Tracks…"),
-                    enabled = st.track_count > 1,
-                    callback = function()
-                        self:_closeDialog()
-                        self:showTrackList()
-                    end,
-                },
-            },
-            {
-                {
-                    text = _("Refresh"),
-                    callback = function()
-                        self:showNowPlaying()
-                    end,
-                },
-                {
-                    text = _("Stop && forget RAM"),
-                    callback = function()
-                        self:_closeDialog()
-                        engine:stop(true)
-                        RamBuffer.purgeAll()
-                        UIManager:show(InfoMessage:new{
-                            text = _("Playback stopped. Position saved; nothing was stored on the device."),
-                            timeout = 3,
-                        })
-                    end,
-                },
-                {
-                    text = _("Close"),
-                    callback = function()
-                        self:_closeDialog()
-                    end,
-                },
-            },
-            {
-                {
-                    text = _("Sleep screen"),
-                    callback = function()
-                        self:showSleepScreen()
-                    end,
-                },
-            },
-        },
+    if self.now_playing_screen and not self.now_playing_screen._closed then
+        self.now_playing_screen:refreshView()
+        return self.now_playing_screen
+    end
+    local np = NowPlayingScreen:new{
+        engine = engine,
+        ui_controller = self,
+        config = self.config,
+        bt_opts = self.bt_opts or engine.bt_opts,
     }
-    self.dialog = dlg
-    UIManager:show(dlg)
+    self.now_playing_screen = np
+    UIManager:show(np)
+    return np
+end
+
+function AudioUI:stopAndForget()
+    self:_closeDialog()
+    self.engine:stop(true)
+    RamBuffer.purgeAll()
+    UIManager:show(InfoMessage:new{
+        text = _("Playback stopped. Position saved; nothing was stored on the device."),
+        timeout = 3,
+    })
+end
+
+function AudioUI:showBluetoothMenu()
+    if not (ok_bt and Bluetooth) then
+        UIManager:show(InfoMessage:new{ text = _("Bluetooth helper unavailable.") })
+        return nil
+    end
+    return Bluetooth.showMenu(self.config, {
+        on_change = function()
+            if self.now_playing_screen and not self.now_playing_screen._closed then
+                self.now_playing_screen:refreshView()
+            end
+        end,
+    })
+end
+
+function AudioUI:installBuiltinAudioEngine(on_done)
+    if not self.plugin_dir or self.plugin_dir == "" then
+        UIManager:show(InfoMessage:new{
+            text = _("Cannot detect plugin directory for built-in audio engine installation."),
+        })
+        return false
+    end
+    self:_runOnline(function()
+        local msg = InfoMessage:new{
+            text = _("Downloading & installing built-in audio engine into Google Drive Stream…"),
+        }
+        UIManager:show(msg)
+        UIManager:nextTick(function()
+            local res, err = KinAMP.installBuiltinEngine(self.plugin_dir, {
+                config = self.config,
+                api = self.api,
+            })
+            UIManager:close(msg)
+            if not res then
+                UIManager:show(InfoMessage:new{
+                    text = _("Audio engine installation failed:\n") .. tostring(err),
+                })
+                return
+            end
+            UIManager:show(InfoMessage:new{
+                text = string.format(_("Built-in audio engine installed inside:\n%s\n\nReady to stream audiobooks!"), tostring(res.dir)),
+                timeout = 3,
+            })
+            if on_done then
+                on_done(res)
+            end
+        end)
+    end)
+    return true
 end
 
 function AudioUI:showSleepScreen(opts)
@@ -481,7 +503,7 @@ function AudioUI:showSleepScreen(opts)
 end
 
 function AudioUI:showVolumeMenu()
-    self:_closeDialog()
+    self:_closePopupDialog()
     local engine = self.engine
     local cur = engine:getVolume() or 100
     local presets = {}
@@ -519,7 +541,7 @@ function AudioUI:showVolumeMenu()
 end
 
 function AudioUI:showSpeedMenu()
-    self:_closeDialog()
+    self:_closePopupDialog()
     local engine = self.engine
     local row1, row2 = {}, {}
     for i, sp in ipairs({ 0.75, 1.0, 1.25, 1.5, 1.75, 2.0 }) do
@@ -542,7 +564,7 @@ function AudioUI:showSpeedMenu()
 end
 
 function AudioUI:showSleepMenu()
-    self:_closeDialog()
+    self:_closePopupDialog()
     local engine = self.engine
     local row = {}
     for _i, m in ipairs({ 15, 30, 45, 60, 90 }) do
@@ -694,7 +716,7 @@ local function cycle(list, current)
 end
 
 function AudioUI:showSettings()
-    self:_closeDialog()
+    self:_closePopupDialog()
     local cfg = self.config
     local dlg
     local custom = cfg:get("audio_player_cmd") or ""
@@ -707,6 +729,23 @@ function AudioUI:showSettings()
                     callback = function()
                         UIManager:close(dlg)
                         self:showAudioCheck()
+                    end,
+                },
+                {
+                    text = _("🔵 Bluetooth…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showBluetoothMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Install Built-in Audio Engine…"),
+                    enabled = self.plugin_dir ~= nil and self.plugin_dir ~= "",
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:installBuiltinAudioEngine()
                     end,
                 },
             },

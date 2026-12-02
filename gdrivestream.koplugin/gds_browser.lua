@@ -46,6 +46,8 @@ function Browser:new(opts)
         search_mode = false,
         search_query = nil,
         library_mode = nil, -- nil | "books" | "audiobooks"
+        active_profile_id = nil,
+        _profile_apis = {},
         folder_cache = {},
     }
     setmetatable(o, self)
@@ -53,15 +55,65 @@ function Browser:new(opts)
     return o
 end
 
+function Browser:getApiForProfile(profile_id)
+    local pid = Config.trim(profile_id or "")
+    local active_pid = self.config and self.config.getActiveProfileId and self.config:getActiveProfileId() or ""
+    if pid == "" or pid == active_pid then
+        return self.api
+    end
+    if self._profile_apis[pid] then
+        return self._profile_apis[pid]
+    end
+    local view = self.config and self.config.viewForProfile and self.config:viewForProfile(pid) or self.config
+    local api = DriveAPI:new(view, {
+        http_request = self.api and self.api.http_request or nil,
+        api_base = self.api and self.api.api_base or nil,
+        upload_base = self.api and self.api.upload_base or nil,
+        token_url = self.api and self.api.token_url or nil,
+    })
+    self._profile_apis[pid] = api
+    return api
+end
+
+function Browser:getEffectiveApi()
+    if self.active_profile_id and self.active_profile_id ~= "" then
+        return self:getApiForProfile(self.active_profile_id)
+    end
+    return self.api
+end
+
+function Browser:isBookDownloaded(item)
+    if not DriveAPI.isDownloadableBook(item) then
+        return false
+    end
+    if self.config and self.config.findDownloadedPathByFileId then
+        local tracked = self.config:findDownloadedPathByFileId(item.id)
+        if tracked and lfs.attributes(tracked, "mode") == "file" then
+            return true, tracked
+        end
+    end
+    if self.getDownloadFilePath then
+        local p = self:getDownloadFilePath(item)
+        if p and lfs.attributes(p, "mode") == "file" then
+            return true, p
+        end
+    end
+    return false
+end
+
 function Browser:invalidateFolderCache()
     self.folder_cache = {}
+    self._profile_apis = {}
 end
 
 function Browser:_folderCacheKey(folder_id)
     local sort_by = self.config and self.config:get("sort_by") or "name"
     local show_all = self.config and self.config:get("show_all_files") == true and "1" or "0"
-    local mode = self.config and self.config:get("auth_mode") or "oauth"
-    return tostring(folder_id or "root") .. "|" .. tostring(sort_by) .. "|" .. show_all .. "|" .. tostring(mode)
+    local pid = self.active_profile_id or (self.config and self.config.getActiveProfileId and self.config:getActiveProfileId()) or "default"
+    local eff_cfg = (self.active_profile_id and self.active_profile_id ~= "" and self.config and self.config.viewForProfile)
+        and self.config:viewForProfile(self.active_profile_id) or self.config
+    local mode = eff_cfg and eff_cfg:get("auth_mode") or "oauth"
+    return tostring(pid) .. "|" .. tostring(folder_id or "root") .. "|" .. tostring(sort_by) .. "|" .. show_all .. "|" .. tostring(mode)
 end
 
 function Browser:close()
@@ -127,6 +179,9 @@ function Browser:_buildItemMandatory(item)
     local pct = self.progress and self.progress:getPercentFinished(item.id)
     if pct and pct > 0 then
         table.insert(parts, string.format("%d%%", math.floor(pct * 100 + 0.5)))
+    end
+    if self:isBookDownloaded(item) then
+        table.insert(parts, _("Downloaded ✓"))
     end
     return table.concat(parts, " · ")
 end
@@ -254,6 +309,7 @@ function Browser:open()
         return
     end
 
+    self.active_profile_id = nil
     local root_id = self.config:get("root_folder_id") or "root"
     local root_name = self.config:get("root_folder_name") or (root_id == "root" and "My Drive" or "Linked Folder")
     if #self.stack == 0 then
@@ -266,7 +322,8 @@ end
 
 --- Open a Library-tab virtual folder ("books" or "audiobooks") directly in the Browser.
 function Browser:openLibraryFolder(kind)
-    if not self.config:isConfigured() then
+    local has_cfg = (self.config.hasAnyConfiguredProfile and self.config:hasAnyConfiguredProfile()) or self.config:isConfigured()
+    if not has_cfg then
         self:showSetupMenu()
         return
     end
@@ -279,6 +336,7 @@ function Browser:openLibraryFolder(kind)
         return
     end
 
+    self.active_profile_id = (entry.profile_id and entry.profile_id ~= "") and entry.profile_id or nil
     self.library_mode = entry.kind
     self.stack = { { id = entry.id, name = entry.name } }
     self.search_mode = false
@@ -319,7 +377,7 @@ function Browser:loadCurrentFolder(append_next_page, force_refresh)
 
         local function fetch()
             local token = append_next_page and self.next_page_token or nil
-            local res, err = self.api:listFolder(top.id, token)
+            local res, err = self:getEffectiveApi():listFolder(top.id, token)
             if loading then
                 UIManager:close(loading)
             end
@@ -371,12 +429,14 @@ function Browser:runSearch(query_text, append_next_page)
         }
         UIManager:show(loading)
         UIManager:nextTick(function()
-            local scope_folder = self.config:get("root_folder_id")
-            if self.config:get("auth_mode") == Config.AUTH_MODES.OAUTH and scope_folder == "root" then
+            local eff_api = self:getEffectiveApi()
+            local eff_cfg = eff_api and eff_api.config or self.config
+            local scope_folder = eff_cfg:get("root_folder_id")
+            if eff_cfg:get("auth_mode") == Config.AUTH_MODES.OAUTH and scope_folder == "root" then
                 scope_folder = nil
             end
             local token = append_next_page and self.next_page_token or nil
-            local res, err = self.api:searchFiles(q, scope_folder, token)
+            local res, err = eff_api:searchFiles(q, scope_folder, token)
             UIManager:close(loading)
 
             if not res then
@@ -431,6 +491,9 @@ function Browser:_onRowSelect(row)
     elseif row._action == "play_folder_audio" then
         local top = self.stack[#self.stack]
         if top and self.audio_ui then
+            if self.audio_ui.attach then
+                self.audio_ui:attach(self.config, self:getEffectiveApi(), self.progress)
+            end
             self.audio_ui:startFolder(top.id, top.name, nil, self:_getCachedAudioTracks(top.id))
         end
         return
@@ -594,6 +657,9 @@ function Browser:_onRowHold(row)
                         text = _("🎧 Play this track only (stream)"),
                         callback = function()
                             UIManager:close(dlg)
+                            if self.audio_ui.attach then
+                                self.audio_ui:attach(self.config, self:getEffectiveApi(), self.progress)
+                            end
                             self.audio_ui:startSingle(item)
                         end,
                     },
@@ -604,6 +670,9 @@ function Browser:_onRowHold(row)
                         enabled = top ~= nil and not self.search_mode,
                         callback = function()
                             UIManager:close(dlg)
+                            if self.audio_ui.attach then
+                                self.audio_ui:attach(self.config, self:getEffectiveApi(), self.progress)
+                            end
                             self.audio_ui:startFolder(top.id, top.name, item, self:_getCachedAudioTracks(top.id))
                         end,
                     },
@@ -615,7 +684,7 @@ function Browser:_onRowHold(row)
                             UIManager:close(dlg)
                             UIManager:show(InfoMessage:new{
                                 text = string.format(
-                                    _("Title: %s\nFormat: %s\nSize: %s\nDrive ID: %s\n\nStreams from Google Drive to RAM and an external player. Nothing is saved on the device."),
+                                    _("Title: %s\nFormat: %s\nSize: %s\nDrive ID: %s\n\nStreams from Google Drive to RAM and the built-in/external player. Nothing is saved on the device."),
                                     item.name,
                                     (item.ext or ""):upper(),
                                     item.size and item.size > 0 and RamBuffer.formatBytes(item.size) or "?",
@@ -631,6 +700,7 @@ function Browser:_onRowHold(row)
         local pct = self.progress and self.progress:getPercentFinished(item.id)
         local pct_str = pct and string.format("%d%%", math.floor(pct * 100 + 0.5)) or _("None")
         local can_download = DriveAPI.isDownloadableBook(item)
+        local is_dl, dl_local_path = self:isBookDownloaded(item)
         local book_buttons = {
             {
                 {
@@ -645,7 +715,7 @@ function Browser:_onRowHold(row)
         if can_download then
             table.insert(book_buttons, {
                 {
-                    text = _("Download Book to Device"),
+                    text = is_dl and _("Download Book Again (Saved ✓)") or _("Download Book to Device"),
                     callback = function()
                         UIManager:close(dlg)
                         self:downloadBook(item)
@@ -653,6 +723,15 @@ function Browser:_onRowHold(row)
                 },
             })
         end
+        table.insert(book_buttons, {
+            {
+                text = _("📝 Export Highlights & Notes (.md)"),
+                callback = function()
+                    UIManager:close(dlg)
+                    self:exportBookHighlights(item, dl_local_path)
+                end,
+            },
+        })
         table.insert(book_buttons, {
             {
                 text = _("Book Details"),
@@ -732,7 +811,8 @@ function Browser:streamAndOpen(item)
                 return
             end
 
-            local ok, bytes_or_err = self.api:streamFileToRam(item, session.ram_path, max_allowed)
+            local eff_api = self:getEffectiveApi()
+            local ok, bytes_or_err = eff_api:streamFileToRam(item, session.ram_path, max_allowed)
             UIManager:close(status_msg)
 
             if not ok then
@@ -749,8 +829,11 @@ function Browser:streamAndOpen(item)
             -- Restore lightweight reading progress/bookmarks into ephemeral sidecar
             local saved_pct = nil
             if self.progress then
+                local orig_api = self.progress.api
+                self.progress.api = eff_api
                 self.progress:restoreBeforeOpen(item.id, session.ram_path)
                 saved_pct = self.progress:getPercentFinished(item.id)
+                self.progress.api = orig_api
             end
 
             self.config:recordRecentBook(item, saved_pct)
@@ -799,10 +882,33 @@ function Browser:showActionsMenu()
             },
             {
                 {
+                    text = _("📥 Download Next 5 Unread Books"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:batchDownloadBooks(5)
+                    end,
+                },
+                {
+                    text = _("📥 Download All Ebooks Here"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:batchDownloadBooks(nil)
+                    end,
+                },
+            },
+            {
+                {
                     text = _("Search Google Drive"),
                     callback = function()
                         UIManager:close(dlg)
                         self:promptSearch()
+                    end,
+                },
+                {
+                    text = _("🔄 Sync Offline Progress"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:syncOfflineProgressNow()
                     end,
                 },
             },
@@ -811,8 +917,10 @@ function Browser:showActionsMenu()
                     text = _("Go to Linked Root Folder"),
                     callback = function()
                         UIManager:close(dlg)
-                        local root_id = self.config:get("root_folder_id") or "root"
-                        local root_name = self.config:get("root_folder_name") or "My Drive"
+                        local eff_api = self:getEffectiveApi()
+                        local eff_cfg = eff_api and eff_api.config or self.config
+                        local root_id = eff_cfg:get("root_folder_id") or "root"
+                        local root_name = eff_cfg:get("root_folder_name") or "My Drive"
                         self.library_mode = nil
                         self.stack = { { id = root_id, name = root_name } }
                         self.search_mode = false
@@ -837,6 +945,13 @@ function Browser:showActionsMenu()
                     callback = function()
                         UIManager:close(dlg)
                         self:showLibraryFoldersMenu()
+                    end,
+                },
+                {
+                    text = _("👥 Drive Profiles…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showProfilesMenu()
                     end,
                 },
             },
@@ -1027,10 +1142,17 @@ function Browser:showSetupMenu()
             {
                 {
                     text = _("Library Tab Folders (Books & Audio)…"),
-                    enabled = self.config:isConfigured(),
+                    enabled = self.config:hasAnyConfiguredProfile(),
                     callback = function()
                         UIManager:close(dlg)
                         self:showLibraryFoldersMenu()
+                    end,
+                },
+                {
+                    text = _("👥 Drive Profiles…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showProfilesMenu()
                     end,
                 },
             },
@@ -1342,6 +1464,16 @@ function Browser:showPreferencesMenu()
                     callback = function()
                         UIManager:close(dlg)
                         self:promptDownloadDir()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Auto-Delete Finished Downloaded Books: ") .. yn(self.config:get("auto_delete_finished_books")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("auto_delete_finished_books", not self.config:get("auto_delete_finished_books"))
+                        self:showPreferencesMenu()
                     end,
                 },
             },
@@ -2059,7 +2191,8 @@ function Browser:downloadBook(item, overwrite)
         UIManager:show(status_msg)
 
         UIManager:nextTick(function()
-            local ok, bytes_or_err = self.api:downloadBookToFile(item, dest_path)
+            local eff_api = self:getEffectiveApi()
+            local ok, bytes_or_err = eff_api:downloadBookToFile(item, dest_path)
             UIManager:close(status_msg)
 
             if not ok then
@@ -2069,17 +2202,33 @@ function Browser:downloadBook(item, overwrite)
                 return
             end
 
+            local pid = self.active_profile_id or (self.config and self.config.getActiveProfileId and self.config:getActiveProfileId()) or ""
+            if self.config and self.config.trackDownloadedBook then
+                self.config:trackDownloadedBook(dest_path, {
+                    file_id = item.id,
+                    file_name = item.name,
+                    profile_id = pid,
+                    mimeType = item.mimeType,
+                    ext = item.ext,
+                    size = tonumber(bytes_or_err) or item.size or 0,
+                })
+            end
+
             if self.progress then
+                local orig_api = self.progress.api
+                self.progress.api = eff_api
                 local saved_pct = self.progress:getPercentFinished(item.id)
-                if saved_pct and saved_pct > 0 then
+                if (saved_pct and saved_pct > 0) or self.config:get("sync_progress_to_drive") then
                     pcall(function()
                         self.progress:restoreBeforeOpen(item.id, dest_path)
                     end)
                 end
+                self.progress.api = orig_api
             end
 
             LibraryHook.refreshFileManager()
             self._last_download_path = dest_path
+            self:_refreshMenuWidget()
 
             local open_dlg
             open_dlg = ConfirmBox:new{
@@ -2232,6 +2381,295 @@ function Browser:checkForUpdates()
         end)
     end)
     return true
+end
+
+--- Batch download unread/queued text ebooks in current folder (audiobooks are strictly skipped).
+function Browser:batchDownloadBooks(max_count, items_override)
+    local source_items = items_override or self.current_items or {}
+    local candidates = {}
+    local skipped = 0
+    for _, item in ipairs(source_items) do
+        if DriveAPI.isDownloadableBook(item) then
+            if self:isBookDownloaded(item) then
+                skipped = skipped + 1
+            else
+                local pct = self.progress and self.progress:getPercentFinished(item.id) or 0
+                if max_count == nil or pct < 0.98 then
+                    table.insert(candidates, item)
+                end
+            end
+        end
+    end
+
+    if #candidates == 0 then
+        UIManager:show(InfoMessage:new{
+            text = skipped > 0
+                and string.format(_("All %d ebooks in this folder are already downloaded."), skipped)
+                or _("No downloadable ebooks found here. (Audiobooks remain streaming-only.)"),
+            timeout = 3,
+        })
+        return false
+    end
+
+    if max_count and #candidates > max_count then
+        local sliced = {}
+        for i = 1, max_count do
+            sliced[i] = candidates[i]
+        end
+        candidates = sliced
+    end
+
+    self:_runOnline(function()
+        local dest_dir = self:getDownloadDir()
+        local ok_dir, dir_err = RamBuffer.ensureDir(dest_dir)
+        if not ok_dir then
+            UIManager:show(InfoMessage:new{
+                text = _("Cannot create download folder:\n") .. tostring(dir_err),
+            })
+            return
+        end
+
+        local status_msg = InfoMessage:new{
+            text = string.format(_("Downloading %d ebook(s) to %s…"), #candidates, dest_dir),
+        }
+        UIManager:show(status_msg)
+
+        UIManager:nextTick(function()
+            local eff_api = self:getEffectiveApi()
+            local pid = self.active_profile_id or (self.config and self.config.getActiveProfileId and self.config:getActiveProfileId()) or ""
+            local downloaded, failed = 0, 0
+            local last_err = nil
+            for _, item in ipairs(candidates) do
+                local dest_path = self:getDownloadFilePath(item)
+                local ok, b_or_err = eff_api:downloadBookToFile(item, dest_path)
+                if ok then
+                    downloaded = downloaded + 1
+                    if self.config and self.config.trackDownloadedBook then
+                        self.config:trackDownloadedBook(dest_path, {
+                            file_id = item.id,
+                            file_name = item.name,
+                            profile_id = pid,
+                            mimeType = item.mimeType,
+                            ext = item.ext,
+                            size = tonumber(b_or_err) or item.size or 0,
+                        })
+                    end
+                    if self.progress then
+                        local orig_api = self.progress.api
+                        self.progress.api = eff_api
+                        pcall(function() self.progress:restoreBeforeOpen(item.id, dest_path) end)
+                        self.progress.api = orig_api
+                    end
+                else
+                    failed = failed + 1
+                    last_err = b_or_err
+                end
+            end
+
+            UIManager:close(status_msg)
+            LibraryHook.refreshFileManager()
+            if self.menu then
+                self:_refreshMenuWidget()
+            end
+
+            self._last_batch_result = { downloaded = downloaded, skipped = skipped, failed = failed }
+            local msg = string.format(_("Downloaded %d ebook(s) to:\n%s"), downloaded, dest_dir)
+            if skipped > 0 then
+                msg = msg .. "\n" .. string.format(_("Skipped already on device: %d"), skipped)
+            end
+            if failed > 0 then
+                msg = msg .. "\n" .. string.format(_("Failed: %d (%s)"), failed, tostring(last_err or "?"))
+            end
+            UIManager:show(InfoMessage:new{ text = msg, timeout = 4 })
+        end)
+    end)
+    return true
+end
+
+function Browser:exportBookHighlights(item, local_doc_path)
+    if not item or not item.id or not self.progress then
+        return false
+    end
+    local eff_api = self:getEffectiveApi()
+    local orig_api = self.progress.api
+    self.progress.api = eff_api
+
+    local folder_parent = self.stack and self.stack[#self.stack] and self.stack[#self.stack].id or nil
+    local res, err = self.progress:exportHighlights(item.id, local_doc_path, item.name, {
+        dest_dir = self:getDownloadDir(),
+        drive_folder_id = folder_parent,
+    })
+    self.progress.api = orig_api
+
+    if not res then
+        UIManager:show(InfoMessage:new{ text = tostring(err), timeout = 3 })
+        return false
+    end
+    self._last_highlights_export = res
+    local lines = {
+        string.format(_("Exported %d highlight(s) / note(s):"), res.count),
+    }
+    if res.local_path then
+        table.insert(lines, _("Local file: ") .. res.local_path)
+    end
+    if res.appdata_synced then
+        table.insert(lines, _("Synced to Drive AppData ✓"))
+    end
+    if res.drive_file then
+        table.insert(lines, _("Uploaded Markdown to Drive folder ✓"))
+    end
+    LibraryHook.refreshFileManager()
+    UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n"), timeout = 4 })
+    return true
+end
+
+function Browser:syncOfflineProgressNow()
+    if not self.progress then
+        return false
+    end
+    self:_runOnline(function()
+        local res = self.progress:syncAllDownloadedBooks(self.config, function(pid)
+            return self:getApiForProfile(pid)
+        end)
+        local audio_synced = 0
+        if self.config:get("sync_progress_to_drive") then
+            for _, entry in ipairs(self.config:listRecentAudio() or {}) do
+                local ok = self.progress:syncAudioProgress(entry.key, entry.rec)
+                if ok then
+                    audio_synced = audio_synced + 1
+                end
+            end
+        end
+        self._last_sync_result = { books = res.synced, audio = audio_synced }
+        UIManager:show(InfoMessage:new{
+            text = string.format(
+                _("Cross-device sync complete:\n• Downloaded ebooks synced: %d\n• Audiobooks synced: %d"),
+                tonumber(res.synced) or 0,
+                audio_synced
+            ),
+            timeout = 3,
+        })
+    end)
+    return true
+end
+
+function Browser:showProfilesMenu()
+    local list = self.config:listProfiles()
+    local cur_id = self.config:getActiveProfileId()
+    local cur_p = self.config:getProfile(cur_id)
+    local buttons = {}
+    for _, p in ipairs(list) do
+        local badge = p.is_active and "✓ " or ""
+        local mode_str = (p.auth_mode == Config.AUTH_MODES.API_KEY) and "API Key" or "OAuth"
+        local cfg_str = p.is_configured and mode_str or _("Not connected")
+        table.insert(buttons, {
+            {
+                text = string.format("%s%s (%s · %s)", badge, p.name, cfg_str, p.root_folder_name or "My Drive"),
+                callback = function()
+                    UIManager:close(self._profiles_dlg)
+                    self.config:switchProfile(p.id)
+                    self:invalidateFolderCache()
+                    self.active_profile_id = nil
+                    self.stack = {}
+                    LibraryHook.refreshFileManager()
+                    UIManager:show(InfoMessage:new{
+                        text = string.format(_("Switched active profile to:\n%s"), p.name),
+                        timeout = 2,
+                    })
+                    if self.menu then
+                        self:open()
+                    end
+                end,
+            },
+        })
+    end
+    table.insert(buttons, {
+        {
+            text = _("➕ Add New Drive Profile / Account…"),
+            callback = function()
+                UIManager:close(self._profiles_dlg)
+                local idlg
+                idlg = InputDialog:new{
+                    title = _("New Google Drive Profile"),
+                    description = _("Name this account or shared folder source (e.g. Personal Books, Shared Family Drive):"),
+                    input = "",
+                    buttons = {
+                        {
+                            {
+                                text = _("Cancel"),
+                                id = "close",
+                                callback = function() UIManager:close(idlg) end,
+                            },
+                            {
+                                text = _("Create"),
+                                is_enter_default = true,
+                                callback = function()
+                                    local name = idlg:getInputText()
+                                    UIManager:close(idlg)
+                                    self.config:createProfile(name)
+                                    self:invalidateFolderCache()
+                                    self.stack = {}
+                                    self:showSetupMenu()
+                                end,
+                            },
+                        },
+                    },
+                }
+                UIManager:show(idlg)
+                idlg:onShowKeyboard()
+            end,
+        },
+    })
+    if cur_p then
+        table.insert(buttons, {
+            {
+                text = _("Rename Current Profile…"),
+                callback = function()
+                    UIManager:close(self._profiles_dlg)
+                    local idlg
+                    idlg = InputDialog:new{
+                        title = _("Rename Profile"),
+                        input = cur_p.name or "",
+                        buttons = {
+                            {
+                                { text = _("Cancel"), id = "close", callback = function() UIManager:close(idlg) end },
+                                {
+                                    text = _("Save"),
+                                    is_enter_default = true,
+                                    callback = function()
+                                        self.config:renameProfile(cur_id, idlg:getInputText())
+                                        UIManager:close(idlg)
+                                        LibraryHook.refreshFileManager()
+                                        self:showProfilesMenu()
+                                    end,
+                                },
+                            },
+                        },
+                    }
+                    UIManager:show(idlg)
+                    idlg:onShowKeyboard()
+                end,
+            },
+            {
+                text = _("Delete Profile"),
+                enabled = #list > 1,
+                callback = function()
+                    UIManager:close(self._profiles_dlg)
+                    self.config:deleteProfile(cur_id)
+                    self:invalidateFolderCache()
+                    self.stack = {}
+                    LibraryHook.refreshFileManager()
+                    self:showProfilesMenu()
+                end,
+            },
+        })
+    end
+    self._profiles_dlg = ButtonDialog:new{
+        title = string.format(_("Google Drive Profiles / Sources\nActive: %s"), cur_p and cur_p.name or cur_id),
+        buttons = buttons,
+    }
+    UIManager:show(self._profiles_dlg)
+    return self._profiles_dlg
 end
 
 return Browser

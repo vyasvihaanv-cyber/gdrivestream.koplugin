@@ -52,12 +52,27 @@ Config.DEFAULTS = {
     library_show_folders = true,    -- Show Drive Books & Audiobooks folders in KOReader Library tab
     library_books_folder_id = "",   -- Google Drive Folder ID for Library Books folder
     library_books_folder_name = "", -- Display name for Library Books folder
+    library_books_profile_id = "",  -- Optional profile ID for Library Books ("" = active profile)
     library_books_hidden = false,   -- Explicit hide flag when user removes default Books folder
     library_audio_folder_id = "",   -- Google Drive Folder ID for Library Audiobooks folder
     library_audio_folder_name = "", -- Display name for Library Audiobooks folder
+    library_audio_profile_id = "",  -- Optional profile ID for Library Audiobooks ("" = active profile)
     library_audio_hidden = false,   -- Explicit hide flag when user removes default Audiobooks folder
     library_mount_dir = "",         -- Optional local path override ("" = KOReader home_dir)
     download_dir = "",              -- Optional folder for downloaded ebooks ("" = KOReader home_dir; audiobooks never downloaded)
+
+    -- Downloaded ebooks offline tracking & cleanup (ebooks/text only; audiobooks never downloaded)
+    downloaded_books = {},          -- Map of normalized local path -> { file_id, file_name, profile_id, mimeType, ext, size, downloaded_at }
+    auto_delete_finished_books = false, -- Optional auto-delete local downloaded ebook once >=98% finished
+
+    -- Bluetooth controls & AVRCP headset buttons
+    audio_bt_autoconnect = true,    -- Attempt to enable/reconnect Bluetooth when starting audiobook
+    audio_bt_device = "",           -- Preferred Bluetooth device MAC or name ("" = auto)
+    audio_bt_avrcp = true,          -- Listen to Bluetooth headset play/pause/skip buttons while playing
+
+    -- Multi-account / multi-source Drive profiles
+    profiles = {},                  -- Map of profile_id -> { id, name, auth_mode, ... }
+    active_profile_id = "default",  -- Active profile ID
 }
 
 local SETTINGS_FILENAME = "gdrivestream.lua"
@@ -77,6 +92,7 @@ function Config:new(opts)
     o.settings_path = o.settings_path or Config.getSettingsPath()
     o.store = LuaSettings:open(o.settings_path)
     o:_ensureDefaults()
+    o:_ensureDefaultProfile()
     return o
 end
 
@@ -284,6 +300,7 @@ function Config:applyCredentialsTable(tbl)
     end
 
     self:flush()
+    self:syncActiveToProfile(tbl.profile_name)
     return true
 end
 
@@ -377,12 +394,14 @@ function Config:saveAudioProgress(key, rec)
     if type(all) ~= "table" then
         all = {}
     end
-    rec.updated = os.time()
+    local ts = tonumber(rec.updated_at or rec.updated) or os.time()
+    rec.updated = ts
+    rec.updated_at = ts
     all[key] = rec
     -- Keep at most 40 entries (drop least recently updated)
     local keys = {}
     for k, v in pairs(all) do
-        table.insert(keys, { k = k, t = type(v) == "table" and v.updated or 0 })
+        table.insert(keys, { k = k, t = type(v) == "table" and (v.updated_at or v.updated or 0) or 0 })
     end
     if #keys > 40 then
         table.sort(keys, function(a, b) return a.t > b.t end)
@@ -412,7 +431,9 @@ function Config:listRecentAudio()
             end
         end
     end
-    table.sort(out, function(a, b) return (a.rec.updated or 0) > (b.rec.updated or 0) end)
+    table.sort(out, function(a, b)
+        return (a.rec.updated_at or a.rec.updated or 0) > (b.rec.updated_at or b.rec.updated or 0)
+    end)
     return out
 end
 
@@ -434,15 +455,446 @@ function Config:updateRecentProgress(file_id, percent_finished)
     end
 end
 
+--------------------------------------------------------------------------------
+-- Downloaded Offline Ebooks Tracking (text/ebooks only; never audiobooks)
+--------------------------------------------------------------------------------
+
+local function normLocalPath(p)
+    local s = Config.trim(p or "")
+    if s ~= "/" then
+        s = s:gsub("/+$", "")
+    end
+    return s
+end
+
+function Config:trackDownloadedBook(local_path, meta)
+    local clean = normLocalPath(local_path)
+    if clean == "" or type(meta) ~= "table" or not meta.file_id or meta.file_id == "" then
+        return false
+    end
+    local map = self:get("downloaded_books")
+    if type(map) ~= "table" then
+        map = {}
+    end
+    map[clean] = {
+        file_id = tostring(meta.file_id),
+        file_name = tostring(meta.file_name or ""),
+        profile_id = Config.trim(meta.profile_id or ""),
+        mimeType = tostring(meta.mimeType or ""),
+        ext = tostring(meta.ext or ""),
+        size = tonumber(meta.size) or 0,
+        downloaded_at = tonumber(meta.downloaded_at) or os.time(),
+    }
+    self:set("downloaded_books", map)
+    return true
+end
+
+function Config:getDownloadedBook(local_path)
+    local clean = normLocalPath(local_path)
+    if clean == "" then
+        return nil
+    end
+    local map = self:get("downloaded_books")
+    if type(map) ~= "table" then
+        return nil
+    end
+    return map[clean]
+end
+
+function Config:findDownloadedPathByFileId(file_id)
+    if not file_id or file_id == "" then
+        return nil
+    end
+    local map = self:get("downloaded_books")
+    if type(map) ~= "table" then
+        return nil
+    end
+    for path, rec in pairs(map) do
+        if type(rec) == "table" and rec.file_id == file_id then
+            return path, rec
+        end
+    end
+    return nil
+end
+
+function Config:untrackDownloadedBook(local_path)
+    local clean = normLocalPath(local_path)
+    if clean == "" then
+        return false
+    end
+    local map = self:get("downloaded_books")
+    if type(map) ~= "table" or map[clean] == nil then
+        return false
+    end
+    map[clean] = nil
+    self:set("downloaded_books", map)
+    return true
+end
+
+function Config:listDownloadedBooks()
+    local map = self:get("downloaded_books")
+    local out = {}
+    if type(map) == "table" then
+        for path, rec in pairs(map) do
+            if type(rec) == "table" and rec.file_id then
+                table.insert(out, { path = path, rec = rec })
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        return (a.rec.downloaded_at or 0) > (b.rec.downloaded_at or 0)
+    end)
+    return out
+end
+
+--------------------------------------------------------------------------------
+-- Multi-Account / Multi-Source Drive Profiles
+--------------------------------------------------------------------------------
+
+local PROFILE_FIELDS = {
+    "auth_mode",
+    "client_id",
+    "client_secret",
+    "refresh_token",
+    "access_token",
+    "token_expires_at",
+    "api_key",
+    "root_folder_id",
+    "root_folder_name",
+}
+
+local function copyProfileFieldsFromConfig(cfg, existing)
+    local out = {}
+    if type(existing) == "table" then
+        for k, v in pairs(existing) do
+            out[k] = v
+        end
+    end
+    for _, k in ipairs(PROFILE_FIELDS) do
+        out[k] = cfg:get(k)
+    end
+    return out
+end
+
+local function isProfileConfigured(p)
+    if type(p) ~= "table" then
+        return false
+    end
+    if p.auth_mode == Config.AUTH_MODES.API_KEY then
+        local key = Config.trim(p.api_key)
+        local folder = Config.trim(p.root_folder_id)
+        return key ~= "" and folder ~= "" and folder ~= "root"
+    end
+    local cid = Config.trim(p.client_id)
+    local rt = Config.trim(p.refresh_token)
+    local at = Config.trim(p.access_token)
+    return (cid ~= "" and rt ~= "") or at ~= ""
+end
+
+function Config:getActiveProfileId()
+    local pid = Config.trim(self:get("active_profile_id") or "")
+    return pid ~= "" and pid or "default"
+end
+
+function Config:_ensureDefaultProfile()
+    local profiles = self:get("profiles")
+    if type(profiles) ~= "table" then
+        profiles = {}
+    end
+    local aid = self:getActiveProfileId()
+    if type(profiles[aid]) ~= "table" then
+        if self:isConfigured() or next(profiles) == nil then
+            local p = copyProfileFieldsFromConfig(self, nil)
+            p.id = aid
+            p.name = (aid == "default") and "Default Drive" or aid
+            profiles[aid] = p
+            self:set("profiles", profiles, true)
+            self:set("active_profile_id", aid, true)
+            self:flush()
+        end
+    end
+end
+
+function Config:getProfile(profile_id)
+    local pid = Config.trim(profile_id or "")
+    if pid == "" then
+        pid = self:getActiveProfileId()
+    end
+    local profiles = self:get("profiles")
+    if type(profiles) ~= "table" then
+        return nil
+    end
+    if pid == self:getActiveProfileId() then
+        self:syncActiveToProfile()
+        profiles = self:get("profiles")
+    end
+    return profiles[pid]
+end
+
+function Config:syncActiveToProfile(optional_name)
+    local aid = self:getActiveProfileId()
+    local profiles = self:get("profiles")
+    if type(profiles) ~= "table" then
+        profiles = {}
+    end
+    local existing = type(profiles[aid]) == "table" and profiles[aid] or {}
+    local updated = copyProfileFieldsFromConfig(self, existing)
+    updated.id = aid
+    local clean_name = Config.trim(optional_name or "")
+    if clean_name ~= "" then
+        updated.name = clean_name
+    elseif not updated.name or Config.trim(updated.name) == "" then
+        updated.name = (aid == "default") and "Default Drive" or aid
+    end
+    profiles[aid] = updated
+    self:set("profiles", profiles, true)
+    self:flush()
+    return updated
+end
+
+function Config:listProfiles()
+    self:syncActiveToProfile()
+    local aid = self:getActiveProfileId()
+    local profiles = self:get("profiles")
+    local out = {}
+    if type(profiles) == "table" then
+        for pid, p in pairs(profiles) do
+            if type(p) == "table" then
+                table.insert(out, {
+                    id = pid,
+                    name = (p.name and p.name ~= "") and p.name or pid,
+                    auth_mode = p.auth_mode or Config.AUTH_MODES.OAUTH,
+                    root_folder_id = p.root_folder_id or "root",
+                    root_folder_name = p.root_folder_name or "My Drive",
+                    is_active = (pid == aid),
+                    is_configured = isProfileConfigured(p),
+                })
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.id == "default" and b.id ~= "default" then return true end
+        if b.id == "default" and a.id ~= "default" then return false end
+        return tostring(a.name):lower() < tostring(b.name):lower()
+    end)
+    return out
+end
+
+function Config:saveAsProfile(name, profile_id)
+    local clean_name = Config.trim(name or "")
+    local profiles = self:get("profiles")
+    if type(profiles) ~= "table" then
+        profiles = {}
+    end
+    local pid = Config.trim(profile_id or "")
+    if pid == "" then
+        local idx = 1
+        while profiles["profile_" .. tostring(idx)] ~= nil do
+            idx = idx + 1
+        end
+        pid = "profile_" .. tostring(idx)
+    end
+    local p = copyProfileFieldsFromConfig(self, profiles[pid])
+    p.id = pid
+    p.name = clean_name ~= "" and clean_name or pid
+    profiles[pid] = p
+    self:set("profiles", profiles, true)
+    self:set("active_profile_id", pid, true)
+    self:flush()
+    return pid
+end
+
+function Config:switchProfile(profile_id)
+    local pid = Config.trim(profile_id or "")
+    if pid == "" then
+        return false, "Missing profile ID"
+    end
+    local profiles = self:get("profiles")
+    if type(profiles) ~= "table" or type(profiles[pid]) ~= "table" then
+        return false, "Profile not found: " .. pid
+    end
+    if pid ~= self:getActiveProfileId() then
+        self:syncActiveToProfile()
+    end
+    local target = profiles[pid]
+    for _, k in ipairs(PROFILE_FIELDS) do
+        local v = target[k]
+        if v == nil then
+            v = Config.DEFAULTS[k]
+        end
+        self:set(k, v, true)
+    end
+    self:set("active_profile_id", pid, true)
+    self:flush()
+    return true
+end
+
+function Config:createProfile(name)
+    self:syncActiveToProfile()
+    local profiles = self:get("profiles")
+    if type(profiles) ~= "table" then
+        profiles = {}
+    end
+    local idx = 1
+    while profiles["profile_" .. tostring(idx)] ~= nil do
+        idx = idx + 1
+    end
+    local pid = "profile_" .. tostring(idx)
+    local clean_name = Config.trim(name or "")
+    if clean_name == "" then
+        clean_name = "Drive " .. tostring(idx)
+    end
+    local empty_p = {
+        id = pid,
+        name = clean_name,
+        auth_mode = Config.AUTH_MODES.OAUTH,
+        client_id = "",
+        client_secret = "",
+        refresh_token = "",
+        access_token = "",
+        token_expires_at = 0,
+        api_key = "",
+        root_folder_id = "root",
+        root_folder_name = "My Drive",
+    }
+    profiles[pid] = empty_p
+    self:set("profiles", profiles, true)
+    self:switchProfile(pid)
+    return pid
+end
+
+function Config:renameProfile(profile_id, new_name)
+    local pid = Config.trim(profile_id or "")
+    local clean = Config.trim(new_name or "")
+    if pid == "" or clean == "" then
+        return false
+    end
+    local profiles = self:get("profiles")
+    if type(profiles) ~= "table" or type(profiles[pid]) ~= "table" then
+        return false
+    end
+    profiles[pid].name = clean
+    self:set("profiles", profiles)
+    return true
+end
+
+function Config:deleteProfile(profile_id)
+    local pid = Config.trim(profile_id or "")
+    local profiles = self:get("profiles")
+    if type(profiles) ~= "table" or type(profiles[pid]) ~= "table" then
+        return false, "Profile not found"
+    end
+    profiles[pid] = nil
+    if self:get("library_books_profile_id") == pid then
+        self:set("library_books_profile_id", "", true)
+    end
+    if self:get("library_audio_profile_id") == pid then
+        self:set("library_audio_profile_id", "", true)
+    end
+    local was_active = (pid == self:getActiveProfileId())
+    if was_active then
+        local next_pid = nil
+        for k, _v in pairs(profiles) do
+            next_pid = k
+            break
+        end
+        if next_pid then
+            self:set("profiles", profiles, true)
+            self:set("active_profile_id", "", true)
+            self:switchProfile(next_pid)
+            return true
+        else
+            self:set("profiles", {}, true)
+            self:set("active_profile_id", "default", true)
+            self:clearAuth()
+            return true
+        end
+    end
+    self:set("profiles", profiles)
+    return true
+end
+
+local PROFILE_FIELD_SET = {}
+for _, k in ipairs(PROFILE_FIELDS) do
+    PROFILE_FIELD_SET[k] = true
+end
+
+--- Lightweight Config view bound to a specific profile ID (for multi-source Library folders).
+function Config:viewForProfile(profile_id)
+    local pid = Config.trim(profile_id or "")
+    if pid == "" or pid == self:getActiveProfileId() then
+        return self
+    end
+    local parent = self
+    local p = self:getProfile(pid)
+    if not p then
+        return self
+    end
+    local view = {}
+    function view:get(k)
+        if PROFILE_FIELD_SET[k] then
+            local profs = parent:get("profiles")
+            local cur = type(profs) == "table" and profs[pid] or p
+            if type(cur) == "table" and cur[k] ~= nil then
+                return cur[k]
+            end
+            return Config.DEFAULTS[k]
+        end
+        return parent:get(k)
+    end
+    function view:set(k, v, no_flush)
+        if PROFILE_FIELD_SET[k] then
+            local profs = parent:get("profiles")
+            if type(profs) ~= "table" then profs = {} end
+            profs[pid] = profs[pid] or p
+            profs[pid][k] = v
+            parent:set("profiles", profs, no_flush)
+            return
+        end
+        parent:set(k, v, no_flush)
+    end
+    function view:flush()
+        parent:flush()
+    end
+    function view:isConfigured()
+        local profs = parent:get("profiles")
+        local cur = type(profs) == "table" and profs[pid] or p
+        return isProfileConfigured(cur)
+    end
+    function view:getActiveProfileId()
+        return pid
+    end
+    return view
+end
+
+function Config:hasAnyConfiguredProfile()
+    if self:isConfigured() then
+        return true
+    end
+    local profiles = self:get("profiles")
+    if type(profiles) == "table" then
+        for _, p in pairs(profiles) do
+            if isProfileConfigured(p) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--------------------------------------------------------------------------------
+-- Library Tab Folder Bindings (Books & Audiobooks)
+--------------------------------------------------------------------------------
+
 local function libraryKeys(kind)
     if kind == "audiobooks" or kind == "audio" then
-        return "library_audio_folder_id", "library_audio_folder_name", "library_audio_hidden", "Google Drive Audiobooks"
+        return "library_audio_folder_id", "library_audio_folder_name", "library_audio_hidden", "library_audio_profile_id", "Google Drive Audiobooks"
     end
-    return "library_books_folder_id", "library_books_folder_name", "library_books_hidden", "Google Drive Books"
+    return "library_books_folder_id", "library_books_folder_name", "library_books_hidden", "library_books_profile_id", "Google Drive Books"
 end
 
 function Config:getLibraryFolder(kind)
-    local id_key, name_key, _hidden_key, default_name = libraryKeys(kind)
+    local id_key, name_key, _hidden_key, prof_key, default_name = libraryKeys(kind)
     local id = Config.trim(self:get(id_key))
     if id == "" then
         return nil
@@ -451,15 +903,17 @@ function Config:getLibraryFolder(kind)
     if name == "" then
         name = (id == "root") and "My Drive" or default_name
     end
+    local profile_id = Config.trim(self:get(prof_key))
     return {
         kind = (kind == "audiobooks" or kind == "audio") and "audiobooks" or "books",
         id = id,
         name = name,
+        profile_id = profile_id,
     }
 end
 
-function Config:setLibraryFolder(kind, folder_id, folder_name)
-    local id_key, name_key, hidden_key, default_name = libraryKeys(kind)
+function Config:setLibraryFolder(kind, folder_id, folder_name, profile_id)
+    local id_key, name_key, hidden_key, prof_key, default_name = libraryKeys(kind)
     local parsed = Config.trim(folder_id)
     if parsed == "" then
         return self:clearLibraryFolder(kind)
@@ -471,14 +925,20 @@ function Config:setLibraryFolder(kind, folder_id, folder_name)
     self:set(id_key, parsed, true)
     self:set(name_key, clean_name, true)
     self:set(hidden_key, false, true)
+    if profile_id ~= nil then
+        self:set(prof_key, Config.trim(profile_id), true)
+    else
+        self:set(prof_key, self:getActiveProfileId(), true)
+    end
     self:flush()
     return true
 end
 
 function Config:clearLibraryFolder(kind, hide)
-    local id_key, name_key, hidden_key = libraryKeys(kind)
+    local id_key, name_key, hidden_key, prof_key = libraryKeys(kind)
     self:set(id_key, "", true)
     self:set(name_key, "", true)
+    self:set(prof_key, "", true)
     if hide ~= nil then
         self:set(hidden_key, hide == true, true)
     end
@@ -496,10 +956,19 @@ function Config:clearAuth()
     self:set("root_folder_name", "My Drive", true)
     self:set("library_books_folder_id", "", true)
     self:set("library_books_folder_name", "", true)
+    self:set("library_books_profile_id", "", true)
     self:set("library_books_hidden", false, true)
     self:set("library_audio_folder_id", "", true)
     self:set("library_audio_folder_name", "", true)
+    self:set("library_audio_profile_id", "", true)
     self:set("library_audio_hidden", false, true)
+    local aid = self:getActiveProfileId()
+    local profiles = self:get("profiles")
+    if type(profiles) == "table" and profiles[aid] then
+        profiles[aid] = copyProfileFieldsFromConfig(self, profiles[aid])
+        profiles[aid].id = aid
+        self:set("profiles", profiles, true)
+    end
     self:flush()
 end
 

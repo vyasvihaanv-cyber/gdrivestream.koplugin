@@ -714,13 +714,18 @@ function Updater:installUpdate(update_info)
         return nil, tostring(extracted_ver)
     end
 
-    -- Preserve any user credential JSON dropped directly inside plugin_dir
+    -- Preserve any user credential JSON or installed built-in audio engine (bin/) inside plugin_dir
     for _, fname in ipairs(PRESERVED_FILES) do
         local cur_file = self.plugin_dir .. "/" .. fname
         local dst_file = src_plugin_dir .. "/" .. fname
         if fileExists(cur_file) and not fileExists(dst_file) then
             copyFile(cur_file, dst_file)
         end
+    end
+    local cur_bin = self.plugin_dir .. "/bin"
+    local dst_bin = src_plugin_dir .. "/bin"
+    if dirExists(cur_bin) and not dirExists(dst_bin) then
+        copyTree(cur_bin, dst_bin)
     end
 
     -- Stage on same filesystem as plugin_dir for atomic swap

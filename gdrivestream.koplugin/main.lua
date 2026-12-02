@@ -43,9 +43,18 @@ function GDriveStream:init()
     self.api = DriveAPI:new(self.config)
     self.progress = ProgressStore:new(self.config, self.api)
     -- The audio engine is a process-wide singleton: playback survives FileManager <-> Reader
-    -- plugin reloads. Re-bind it to this instance's config/api.
-    self.audio = Audio.getInstance(self.config, self.api)
-    self.audio_ui = AudioUI:new{ engine = self.audio, config = self.config, api = self.api }
+    -- plugin reloads. Re-bind it to this instance's config/api/progress/plugin_dir.
+    self.audio = Audio.getInstance(self.config, self.api, {
+        progress = self.progress,
+        plugin_dir = self.plugin_dir,
+    })
+    self.audio_ui = AudioUI:new{
+        engine = self.audio,
+        config = self.config,
+        api = self.api,
+        progress = self.progress,
+        plugin_dir = self.plugin_dir,
+    }
     self.browser = Browser:new{
         plugin = self,
         config = self.config,
@@ -292,6 +301,33 @@ function GDriveStream:addToMainMenu(menu_items)
                 end,
             },
             {
+                text = _("Drive Profiles / Accounts…"),
+                keep_menu_open = false,
+                callback = function()
+                    self.browser:showProfilesMenu()
+                end,
+            },
+            {
+                text = _("Bluetooth Audio Controls…"),
+                keep_menu_open = false,
+                enabled_func = function()
+                    return self.audio_ui ~= nil
+                end,
+                callback = function()
+                    self.audio_ui:showBluetoothMenu()
+                end,
+            },
+            {
+                text = _("Sync Offline Books & Audio Progress"),
+                keep_menu_open = false,
+                enabled_func = function()
+                    return self.config:hasAnyConfiguredProfile()
+                end,
+                callback = function()
+                    self.browser:syncOfflineProgressNow()
+                end,
+            },
+            {
                 text_func = function()
                     local ver = (self.browser and self.browser:getUpdater():getInstalledVersion()) or ""
                     if ver ~= "" then
@@ -317,10 +353,13 @@ function GDriveStream:addToMainMenu(menu_items)
     }
 end
 
---- Capture reading progress when settings flush during an active streamed book.
+--- Capture reading progress when settings flush during an active streamed or tracked downloaded book.
 function GDriveStream:onFlushSettings()
     local doc_file = self.ui and self.ui.document and self.ui.document.file
-    if doc_file and RamBuffer.isStreamedPath(doc_file) then
+    if not doc_file then
+        return
+    end
+    if RamBuffer.isStreamedPath(doc_file) then
         local session = RamBuffer.getActiveSession()
         local file_id = (session and session.ram_path == doc_file and session.file_id)
             or RamBuffer.extractFileIdFromPath(doc_file)
@@ -328,13 +367,48 @@ function GDriveStream:onFlushSettings()
         if file_id then
             self.progress:captureOnClose(file_id, doc_file, file_name)
         end
+        return
+    end
+    local dl_rec = self.config and self.config.getDownloadedBook and self.config:getDownloadedBook(doc_file)
+    if dl_rec and dl_rec.file_id then
+        local orig_api = self.progress.api
+        if dl_rec.profile_id and dl_rec.profile_id ~= "" and self.browser then
+            self.progress.api = self.browser:getApiForProfile(dl_rec.profile_id)
+        end
+        self.progress:captureOnClose(dl_rec.file_id, doc_file, dl_rec.file_name)
+        self.progress.api = orig_api
     end
 end
 
---- Automatically capture progress and purge the RAM file the instant a streamed book closes.
+--- Automatically capture progress & purge RAM (for streamed books) or sync & optionally auto-delete (for tracked downloads).
 function GDriveStream:onCloseDocument()
     local doc_file = self.ui and self.ui.document and self.ui.document.file
-    if not doc_file or not RamBuffer.isStreamedPath(doc_file) then
+    if not doc_file then
+        return
+    end
+
+    if not RamBuffer.isStreamedPath(doc_file) then
+        local dl_rec = self.config and self.config.getDownloadedBook and self.config:getDownloadedBook(doc_file)
+        if dl_rec and dl_rec.file_id then
+            local orig_api = self.progress.api
+            if dl_rec.profile_id and dl_rec.profile_id ~= "" and self.browser then
+                self.progress.api = self.browser:getApiForProfile(dl_rec.profile_id)
+            end
+            local pct = self.progress:captureOnClose(dl_rec.file_id, doc_file, dl_rec.file_name)
+            self.progress.api = orig_api
+
+            if self.config:get("auto_delete_finished_books") == true and pct and pct >= 0.98 then
+                local progress = self.progress
+                local cfg = self.config
+                UIManager:nextTick(function()
+                    os.remove(doc_file)
+                    progress:purgeEphemeralSidecar(doc_file)
+                    cfg:untrackDownloadedBook(doc_file)
+                    LibraryHook.refreshFileManager()
+                    logger.info("GDriveStream: Auto-deleted finished downloaded book:", doc_file)
+                end)
+            end
+        end
         return
     end
 

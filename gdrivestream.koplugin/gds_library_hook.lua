@@ -107,7 +107,8 @@ end
 
 --- Build virtual FileChooser directory entries for Books & Audiobooks folders.
 function LibraryHook.buildVirtualFolders(config)
-    if not config or not config:isConfigured() then
+    local has_cfg = config and ((config.hasAnyConfiguredProfile and config:hasAnyConfiguredProfile()) or config:isConfigured())
+    if not has_cfg then
         return {}
     end
     if config:get("library_show_folders") == false then
@@ -118,6 +119,17 @@ function LibraryHook.buildVirtualFolders(config)
     local bidi_dir = BD and BD.directory or nil
     local now = os.time()
     local out = {}
+    local active_pid = config.getActiveProfileId and config:getActiveProfileId() or ""
+
+    local function formatMandatory(base_label, prof_id)
+        if prof_id and prof_id ~= "" and prof_id ~= active_pid and config.getProfile then
+            local p = config:getProfile(prof_id)
+            if p and p.name and p.name ~= "" then
+                return base_label .. " (" .. p.name .. ")"
+            end
+        end
+        return base_label
+    end
 
     if not config:get("library_books_hidden") then
         local books = config:getLibraryFolder("books")
@@ -131,10 +143,11 @@ function LibraryHook.buildVirtualFolders(config)
                     size = 0,
                 },
                 bidi_wrap_func = bidi_dir,
-                mandatory = _("Drive · Books"),
+                mandatory = formatMandatory(_("Drive · Books"), books.profile_id),
                 _gds_library_kind = "books",
                 _gds_folder_id = books.id,
                 _gds_folder_name = books.name,
+                _gds_profile_id = books.profile_id or "",
             })
         else
             table.insert(out, {
@@ -150,6 +163,7 @@ function LibraryHook.buildVirtualFolders(config)
                 _gds_library_kind = "books",
                 _gds_folder_id = "",
                 _gds_folder_name = "Google Drive Books",
+                _gds_profile_id = "",
             })
         end
     end
@@ -166,10 +180,11 @@ function LibraryHook.buildVirtualFolders(config)
                     size = 0,
                 },
                 bidi_wrap_func = bidi_dir,
-                mandatory = _("Drive · Audio"),
+                mandatory = formatMandatory(_("Drive · Audio"), audio.profile_id),
                 _gds_library_kind = "audiobooks",
                 _gds_folder_id = audio.id,
                 _gds_folder_name = audio.name,
+                _gds_profile_id = audio.profile_id or "",
             })
         else
             table.insert(out, {
@@ -185,6 +200,7 @@ function LibraryHook.buildVirtualFolders(config)
                 _gds_library_kind = "audiobooks",
                 _gds_folder_id = "",
                 _gds_folder_name = "Google Drive Audiobooks",
+                _gds_profile_id = "",
             })
         end
     end

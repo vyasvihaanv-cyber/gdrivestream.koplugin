@@ -1614,18 +1614,13 @@ assert_true(ss4.unlocked, "PowerPress unlocks")
 assert_false(fl_on, "does not turn backlight on if it was originally off")
 assert_eq(fl_on_calls, prev_on_calls, "no turnOnFrontlight when fl_was_on=false")
 
--- Dispatcher registration & AudioUI:showNowPlaying includes Sleep screen button
+-- Dispatcher registration & AudioUI:showNowPlaying launches Full-Screen NowPlayingScreen with Sleep Screen button
 local AudioUI = require("gds_audio_ui")
 local ui_inst = AudioUI:new{ engine = fake_audio_ui, config = Config:new(), api = {} }
-ui_inst:showNowPlaying()
-local np_dlg = shown_widgets[#shown_widgets]
-local has_sleep_btn = false
-for _, row in ipairs(np_dlg.buttons or {}) do
-    for _, btn in ipairs(row) do
-        if btn.text == "Sleep screen" then has_sleep_btn = true end
-    end
-end
-assert_true(has_sleep_btn, "Now Playing menu includes Sleep screen button")
+local np_screen = ui_inst:showNowPlaying()
+assert_true(np_screen ~= nil and np_screen.covers_fullscreen == true, "Now Playing opens fullscreen NowPlayingScreen")
+assert_true(np_screen.actions and np_screen.actions.sleep_screen ~= nil, "Full-Screen Now Playing includes Sleep screen action")
+assert_true(np_screen.actions.toggle_pause ~= nil and np_screen.actions.bluetooth ~= nil, "Full-Screen Now Playing exposes playback & Bluetooth actions")
 local ss_ui = ui_inst:showSleepScreen({ power_device = mock_powerd })
 assert_true(ss_ui ~= nil, "AudioUI:showSleepScreen creates and shows sleep screen")
 
@@ -2585,6 +2580,360 @@ assert_eq(info_fallback.source, "main_meta", "records main_meta source")
 
 -- Main menu & Dispatcher expose Check for Updates
 assert_true(Dispatcher.registered.gdrivestream_check_updates ~= nil, "Dispatcher registers check_updates action")
+end)()
+
+--------------------------------------------------------------------------------
+-- TEST 13: Bluetooth, AVRCP Headset Buttons, Built-in Engine & Full-Screen Now Playing
+--------------------------------------------------------------------------------
+print("[TEST 13] Bluetooth, AVRCP, Built-in Engine & Full-Screen Now Playing")
+;(function()
+local Bluetooth = require("gds_bluetooth")
+local KinAMP = require("gds_kinamp")
+local Audio = require("gds_audio")
+local AudioUI = require("gds_audio_ui")
+local NowPlayingScreen = require("gds_now_playing")
+
+local paired_list = Bluetooth.parsePairedList("AA:BB:CC:11:22:33 AirPods Pro\n11:22:33:44:55:66 Sony WH-1000XM5\n")
+assert_eq(#paired_list, 2, "parses paired Bluetooth devices")
+assert_eq(paired_list[1].mac, "AA:BB:CC:11:22:33", "parses MAC cleanly")
+assert_eq(paired_list[1].name, "AirPods Pro", "parses BT device name cleanly")
+
+local bt_cmds = {}
+local bt_opts = {
+    supported = true,
+    capture_fn = function(cmd)
+        if cmd:find("BTstate", 1, true) then return "0" end
+        if cmd:find("BTconnectedDevName", 1, true) then return "none" end
+        if cmd:find("ListPaired", 1, true) then return "AA:BB:CC:11:22:33 AirPods Pro" end
+        return ""
+    end,
+    exec_fn = function(cmd)
+        table.insert(bt_cmds, cmd)
+        return true
+    end,
+}
+local cfg_bt = Config:new{ settings_path = test_root .. "/settings/bt_test.lua" }
+local ok_bt_conn = Bluetooth.ensureConnectedForAudio(cfg_bt, bt_opts)
+assert_true(ok_bt_conn, "ensureConnectedForAudio turns BT on and connects first paired device")
+assert_true(#bt_cmds >= 2, "issues BTenable and Connect lipc commands")
+
+-- AVRCP parsing & live watcher polling -> toggles Audio pause/resume/next
+assert_eq(Bluetooth.parseAvrcpLine("BTavrcpCommand 1"), "toggle", "parses AVRCP play/pause event")
+assert_eq(Bluetooth.parseAvrcpLine("BTavrcpCommand next"), "next", "parses AVRCP next event")
+
+local bt_dir = test_root .. "/bt_avrcp"
+os.execute("mkdir -p '" .. bt_dir .. "'")
+local ev_file = bt_dir .. "/avrcp.events"
+local watcher = Bluetooth.createAvrcpWatcher({
+    supported = true,
+    spawn_watcher = false,
+    events_file = ev_file,
+    pid_file = bt_dir .. "/avrcp.pid",
+})
+local mock_audio = Audio:new{
+    config = cfg_bt,
+    bt_opts = bt_opts,
+}
+mock_audio.state = "playing"
+mock_audio.tracks = { { id = "t1", name = "Ch1.mp3", ext = "mp3" }, { id = "t2", name = "Ch2.mp3", ext = "mp3" } }
+mock_audio.index = 1
+mock_audio.handle = { pause = function() end, resume = function() end, kill = function() end }
+mock_audio.bt_watcher = watcher
+
+local efh = assert(io.open(ev_file, "ab"))
+efh:write("BTavrcpCommand 1\n")
+efh:close()
+assert_eq(mock_audio:pollBluetoothButtons(), 1, "handles AVRCP button press from watcher")
+assert_eq(mock_audio.state, "paused", "AVRCP toggle pauses playing audiobook")
+
+local efh2 = assert(io.open(ev_file, "ab"))
+efh2:write("BTavrcpCommand 0\n")
+efh2:close()
+assert_eq(mock_audio:pollBluetoothButtons(), 1, "handles second AVRCP press")
+assert_eq(mock_audio.state, "playing", "AVRCP toggle resumes paused audiobook")
+watcher:stop()
+
+-- Built-in Audio Engine installer into plugin_dir/bin/ + KinAMP discovery priority
+local eng_sandbox = test_root .. "/engine_sandbox"
+local mock_plugin_dir = eng_sandbox .. "/gdrivestream.koplugin"
+local mock_src = eng_sandbox .. "/zip_src/KinAMP"
+local eng_zip = eng_sandbox .. "/kinamp.zip"
+os.execute("mkdir -p '" .. mock_plugin_dir .. "' '" .. mock_src .. "' '" .. eng_sandbox .. "/tmp'")
+local bf1 = assert(io.open(mock_src .. "/KinAMP-minimal-gst", "w"))
+bf1:write("#!/bin/sh\necho ok\n")
+bf1:close()
+local bf2 = assert(io.open(mock_src .. "/startkinamp_koreader.sh", "w"))
+bf2:write("#!/bin/sh\n# --daemon\n")
+bf2:close()
+os.execute("cd '" .. eng_sandbox .. "/zip_src' && python3 -c \"import zipfile, os; z=zipfile.ZipFile('" .. eng_zip .. "','w'); [z.write('KinAMP/'+f) for f in sorted(os.listdir('KinAMP'))]; z.close()\"")
+local ez = assert(io.open(eng_zip, "rb"))
+local ez_bytes = ez:read("*a")
+ez:close()
+
+local inst_res, inst_err = KinAMP.installBuiltinEngine(mock_plugin_dir, {
+    config = cfg_bt,
+    temp_dir = eng_sandbox .. "/tmp",
+    http_request = function(req)
+        if req.sink then req.sink(ez_bytes) end
+        return 1, 200, {}
+    end,
+})
+assert_true(inst_res ~= nil and inst_res.ok, "installBuiltinEngine succeeds: " .. tostring(inst_err))
+local found_builtin = KinAMP.findInstall({ plugin_dir = mock_plugin_dir })
+assert_true(found_builtin ~= nil and found_builtin.dir == mock_plugin_dir .. "/bin", "findInstall discovers plugin_dir/bin engine")
+
+-- Full-Screen NowPlayingScreen UI layout, action triggers, and close lifecycle
+local slept = false
+local np_ui_ctrl = {
+    showSleepScreen = function() slept = true end,
+    showBluetoothMenu = function() end,
+    showTrackList = function() end,
+    showSleepMenu = function() end,
+    showVolumeMenu = function() end,
+    showSpeedMenu = function() end,
+    stopAndForget = function() mock_audio:stop(true) end,
+    _act = function(_, fn) fn() end,
+}
+local np = NowPlayingScreen:new{
+    engine = mock_audio,
+    ui_controller = np_ui_ctrl,
+    config = cfg_bt,
+    bt_opts = bt_opts,
+}
+assert_true(np.covers_fullscreen == true, "NowPlayingScreen covers fullscreen")
+assert_true(#np.hit_zones >= 12, "registers tap hit zones for fullscreen controls")
+assert_true(np:triggerAction("toggle_pause"), "triggers play/pause from fullscreen page")
+assert_eq(mock_audio.state, "paused", "fullscreen Pause button pauses playback")
+assert_true(np:triggerAction("sleep_screen"), "triggers sleep screen from fullscreen page")
+assert_true(slept, "Sleep button launches AudioSleepScreen")
+assert_true(np:onBack(), "hardware Back closes fullscreen page cleanly without stopping audio")
+assert_true(np._closed, "NowPlayingScreen marks _closed on Back")
+end)()
+
+--------------------------------------------------------------------------------
+-- TEST 14: Cross-Device Sync (Audiobooks + Downloaded Books + Highlights Export)
+--------------------------------------------------------------------------------
+print("[TEST 14] Cross-Device Sync (Audiobooks, Downloaded Books & Highlights)")
+;(function()
+local DriveAPI = require("gds_api")
+local ProgressStore = require("gds_progress")
+local Main = require("main")
+
+local appdata_remote = {}
+local uploaded_notes = {}
+local cfg_sync = Config:new{ settings_path = test_root .. "/settings/sync_test.lua" }
+cfg_sync:applyCredentialsTable({
+    auth_mode = "oauth",
+    client_id = "cid",
+    refresh_token = "rt",
+    access_token = "at",
+    token_expires_at = os.time() + 3600,
+    sync_progress_to_drive = true,
+})
+local sync_api = DriveAPI:new(cfg_sync)
+sync_api.readAppDataJson = function(_, fname)
+    return appdata_remote[fname]
+end
+sync_api.writeAppDataJson = function(_, fname, tbl)
+    appdata_remote[fname] = tbl
+    return true
+end
+sync_api.uploadTextFile = function(_, folder_id, fname, text)
+    table.insert(uploaded_notes, { folder_id = folder_id, name = fname, text = text })
+    return { id = "note_file_1", name = fname }
+end
+
+local pstore = ProgressStore:new(cfg_sync, sync_api)
+
+-- Audiobook progress sync + newer cross-device restore
+cfg_sync:saveAudioProgress("ab_folder_1", {
+    title = "Project Hail Mary",
+    track_index = 2,
+    pos_seconds = 120,
+    updated_at = 1000,
+})
+appdata_remote["gdrivestream_audio_ab_folder_1.json"] = {
+    key = "ab_folder_1",
+    title = "Project Hail Mary",
+    track_index = 4,
+    pos_seconds = 450,
+    updated_at = 2000,
+}
+local picked_rec, updated_cloud = pstore:fetchAudioProgress("ab_folder_1", cfg_sync:getAudioProgress("ab_folder_1"))
+assert_true(updated_cloud, "adopts newer remote audiobook progress")
+assert_eq(picked_rec.track_index, 4, "restores remote track index")
+assert_eq(picked_rec.pos_seconds, 450, "restores remote position seconds")
+
+assert_true(pstore:syncAudioProgress("ab_folder_2", { track_index = 1, pos_seconds = 90, updated_at = 3000 }), "pushes audiobook progress to appDataFolder")
+assert_eq(appdata_remote["gdrivestream_audio_ab_folder_2.json"].pos_seconds, 90, "saved audiobook JSON in remote appDataFolder")
+
+-- Offline downloaded ebook linked progress sync + Highlights Markdown export + Auto-delete finished
+local dl_book_path = test_root .. "/data/SyncNovel.epub"
+local bf = assert(io.open(dl_book_path, "wb"))
+bf:write("EPUBBYTES")
+bf:close()
+cfg_sync:trackDownloadedBook(dl_book_path, {
+    file_id = "drive_sync_book_1",
+    file_name = "SyncNovel.epub",
+})
+docsettings_store[dl_book_path] = {
+    last_page = 200,
+    percent_finished = 1.0,
+    annotations = {
+        { page = 12, text = "First important quote", note = "Remember this", chapter = "Ch 2" },
+    },
+    bookmarks = {
+        { page = 45, text = "Key turning point" },
+    },
+}
+
+local hl_dir = test_root .. "/data/notes"
+local hexp, herr = pstore:exportHighlights("drive_sync_book_1", dl_book_path, "SyncNovel.epub", {
+    dest_dir = hl_dir,
+    drive_folder_id = "folder_notes_1",
+})
+assert_true(hexp ~= nil, "exportHighlights succeeds: " .. tostring(herr))
+assert_eq(hexp.count, 2, "exported both annotation and bookmark")
+assert_true(hexp.markdown:find("First important quote", 1, true) ~= nil, "markdown includes highlight text")
+assert_true(hexp.markdown:find("Remember this", 1, true) ~= nil, "markdown includes user note")
+assert_true(hexp.appdata_synced, "synced highlights JSON to appDataFolder")
+assert_eq(#uploaded_notes, 1, "uploaded Highlights.md to Drive folder")
+
+-- Main:onCloseDocument captures tracked local book -> syncs to appDataFolder -> auto-deletes when >=98% finished
+cfg_sync:set("auto_delete_finished_books", true)
+package.loaded["main"] = nil
+local MainSync = require("main")
+local orig_settings_get = Config.getSettingsPath
+local orig_appdata_flag = cfg_sync:get("sync_progress_to_drive")
+local main_dl = MainSync:new{
+    ui = { document = { file = dl_book_path }, menu = { registerToMainMenu = function() end } },
+}
+main_dl.config = cfg_sync
+main_dl.progress = pstore
+main_dl.browser.progress = pstore
+main_dl.browser.api = sync_api
+main_dl:onCloseDocument()
+flush_next_ticks()
+assert_true(appdata_remote["gdrivestream_progress_drive_sync_book_1.json"] ~= nil, "onCloseDocument synced tracked downloaded ebook to appDataFolder")
+assert_eq(io.open(dl_book_path, "r"), nil, "auto_delete_finished_books removed finished downloaded book copy")
+assert_eq(cfg_sync:getDownloadedBook(dl_book_path), nil, "untracked deleted finished book cleanly")
+end)()
+
+--------------------------------------------------------------------------------
+-- TEST 15: Batch Offline Ebook Sync & "Downloaded ✓" Badges
+--------------------------------------------------------------------------------
+print("[TEST 15] Batch Offline Ebook Sync & Downloaded Badges")
+;(function()
+local DriveAPI = require("gds_api")
+local Browser = require("gds_browser")
+local ProgressStore = require("gds_progress")
+
+local cfg_batch = Config:new{ settings_path = test_root .. "/settings/batch_test.lua" }
+local bdir = test_root .. "/data/batch_books"
+os.execute("mkdir -p '" .. bdir .. "'")
+cfg_batch:set("download_dir", bdir)
+
+local downloaded_ids = {}
+local api_batch = DriveAPI:new(cfg_batch)
+api_batch.downloadBookToFile = function(_, item, dest_path)
+    table.insert(downloaded_ids, item.id)
+    local fh = assert(io.open(dest_path, "wb"))
+    fh:write("PAYLOAD:" .. item.id)
+    fh:close()
+    return true, 16
+end
+local ps_batch = ProgressStore:new(cfg_batch, api_batch)
+local b_browser = Browser:new{
+    config = cfg_batch,
+    api = api_batch,
+    progress = ps_batch,
+    audio_ui = { startSingle = function() end, startFolder = function() end },
+}
+b_browser.current_items = {
+    { id = "bk_1", name = "Book One.epub", ext = "epub", size = 500 },
+    { id = "aud_1", name = "Track01.mp3", ext = "mp3", size = 50000, is_audio = true },
+    { id = "bk_2", name = "Book Two.pdf", ext = "pdf", size = 800 },
+    { id = "bk_3", name = "Notes Doc", is_gdoc = true, mimeType = DriveAPI.GDOC_MIME, size = 0 },
+}
+
+assert_true(b_browser:batchDownloadBooks(5), "starts batch ebook download")
+flush_next_ticks()
+assert_eq(#downloaded_ids, 3, "downloaded 3 ebooks while strictly skipping audiobook track")
+assert_eq(b_browser._last_batch_result.downloaded, 3, "reports 3 ebooks downloaded")
+assert_true(b_browser:isBookDownloaded(b_browser.current_items[1]), "isBookDownloaded returns true for downloaded ebook")
+assert_false(b_browser:isBookDownloaded(b_browser.current_items[2]), "isBookDownloaded returns false for audiobook")
+assert_true(b_browser:_buildItemMandatory(b_browser.current_items[1]):find("Downloaded ✓", 1, true) ~= nil, "shows Downloaded ✓ badge on ebook")
+assert_eq(b_browser:_buildItemMandatory(b_browser.current_items[2]):find("Downloaded ✓", 1, true), nil, "never shows Downloaded badge on audiobook")
+
+-- Re-running skips already downloaded ebooks cleanly
+local before_dl = #downloaded_ids
+assert_false(b_browser:batchDownloadBooks(5), "skips when all ebooks in folder are already downloaded")
+assert_eq(#downloaded_ids, before_dl, "zero redundant downloads on re-run")
+end)()
+
+--------------------------------------------------------------------------------
+-- TEST 16: Multi-Account / Multi-Source Drive Profiles
+--------------------------------------------------------------------------------
+print("[TEST 16] Multi-Account / Multi-Source Drive Profiles")
+;(function()
+local DriveAPI = require("gds_api")
+local Browser = require("gds_browser")
+local LibraryHook = require("gds_library_hook")
+
+local cfg_prof = Config:new{ settings_path = test_root .. "/settings/profiles_test.lua" }
+cfg_prof:applyCredentialsTable({
+    auth_mode = "oauth",
+    client_id = "personal_cid",
+    refresh_token = "personal_rt",
+    access_token = "personal_tok",
+    token_expires_at = os.time() + 3600,
+    root_folder_id = "root",
+    root_folder_name = "Personal Drive",
+    profile_name = "Personal",
+})
+cfg_prof:setLibraryFolder("books", "books_personal_1", "Personal Books", "default")
+
+local work_pid = cfg_prof:createProfile("Shared Audiobooks")
+cfg_prof:applyCredentialsTable({
+    auth_mode = "api_key",
+    api_key = "AIzaSharedAudioKey",
+    root_folder_id = "shared_audio_root_99",
+    root_folder_name = "Shared Audio Vault",
+})
+cfg_prof:setLibraryFolder("audiobooks", "audio_shared_2", "Family Audiobooks", work_pid)
+
+-- Switch back to Personal profile as active
+assert_true(cfg_prof:switchProfile("default"), "switches active profile back to Personal")
+assert_eq(cfg_prof:get("access_token"), "personal_tok", "restores Personal OAuth token on switch")
+
+local list = cfg_prof:listProfiles()
+assert_eq(#list, 2, "lists both saved Drive profiles")
+
+-- Virtual Library folders preserve independent profile bindings even when active profile differs
+local vfolders = LibraryHook.buildVirtualFolders(cfg_prof)
+assert_eq(#vfolders, 2, "builds both Books and Audiobooks Library folders across profiles")
+assert_eq(vfolders[1]._gds_profile_id, "default", "Books folder bound to Personal profile")
+assert_eq(vfolders[2]._gds_profile_id, work_pid, "Audiobooks folder bound to Shared Audiobooks profile")
+assert_true(vfolders[2].mandatory:find("Shared Audiobooks", 1, true) ~= nil, "displays bound profile name in Library tab")
+
+local auth_modes_seen = {}
+local base_api = DriveAPI:new(cfg_prof, {
+    http_request = function(req)
+        table.insert(auth_modes_seen, req.url)
+        if req.sink then req.sink('{"files":[]}') end
+        return 1, 200, {}
+    end,
+})
+local prof_browser = Browser:new{ config = cfg_prof, api = base_api }
+prof_browser:openLibraryFolder("audiobooks")
+flush_next_ticks()
+assert_eq(prof_browser.active_profile_id, work_pid, "openLibraryFolder binds Audiobooks profile")
+assert_true(auth_modes_seen[#auth_modes_seen]:find("AIzaSharedAudioKey", 1, true) ~= nil, "requests use Shared Audiobooks profile API key cleanly")
+
+-- Opening General Browse clears temporary profile override back to active profile
+prof_browser.stack = {}
+prof_browser:open()
+assert_eq(prof_browser.active_profile_id, nil, "Browser:open resets temporary Library profile override")
 end)()
 
 -- Clean up all test files

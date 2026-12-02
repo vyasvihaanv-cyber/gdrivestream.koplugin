@@ -182,7 +182,19 @@ local function expandCandidateDir(d, list, seen, data_dir)
     end
 end
 
---- Search standard, KUAL, KOReader, and nested locations for KinAMP.
+local _plugin_dir = nil
+
+function KinAMP.setPluginDir(dir)
+    if type(dir) == "string" and dir ~= "" then
+        _plugin_dir = dir:gsub("/+$", "")
+    end
+end
+
+function KinAMP.getPluginDir()
+    return _plugin_dir
+end
+
+--- Search built-in plugin bin/, standard, KUAL, KOReader, and nested locations for KinAMP.
 -- Supports both KinAMP 3.x (startkinamp_koreader.sh with --daemon) and direct
 -- KinAMP-minimal binaries when the KOReader launcher script is absent.
 -- Returns descriptor { launcher, dir, binary, mode ("daemon"|"oneshot"), cmd_fn } or nil, diag.
@@ -206,6 +218,15 @@ function KinAMP.findInstall(opts)
             expandCandidateDir(d, candidates, seen, data_dir)
         end
     else
+        local pdir = opts.plugin_dir or _plugin_dir
+        if type(pdir) == "string" and pdir ~= "" then
+            local clean_p = pdir:gsub("/+$", "")
+            addUnique(candidates, seen, clean_p .. "/bin")
+            addUnique(candidates, seen, clean_p .. "/bin/KinAMP")
+            addUnique(candidates, seen, clean_p .. "/bin/kinamp")
+            addUnique(candidates, seen, clean_p .. "/KinAMP")
+            addUnique(candidates, seen, clean_p .. "/kinamp")
+        end
         local env_dir = trim(os.getenv("KINAMP_DIR") or "")
         if env_dir ~= "" then
             expandCandidateDir(env_dir, candidates, seen, data_dir)
@@ -967,6 +988,162 @@ function KinAMP.createRamFileSession(opts)
     end
 
     return h
+end
+
+KinAMP.KINDLE_ENGINE_URL = "https://github.com/kbarni/KinAMP/releases/download/3.0.0/kinamp.zip"
+KinAMP.KOBO_ENGINE_URL = "https://github.com/kbarni/KinAMP/releases/download/3.0.0/kinamp-kobo.zip"
+
+local function copyEngineTree(src, dst)
+    if ok_lfs and lfs and lfs.mkdir then
+        lfs.mkdir(dst)
+    else
+        os.execute("mkdir -p " .. shellQuote(dst))
+    end
+    local count = 0
+    for entry in lfs.dir(src) do
+        if entry ~= "." and entry ~= ".." then
+            local s = src .. "/" .. entry
+            local d = dst .. "/" .. entry
+            local mode = lfs.attributes(s, "mode")
+            if mode == "directory" then
+                local sub_ok, sub_n = copyEngineTree(s, d)
+                if not sub_ok then return false, sub_n end
+                count = count + (tonumber(sub_n) or 0)
+            elseif mode == "file" then
+                local in_fh = io.open(s, "rb")
+                local out_fh = in_fh and io.open(d, "wb")
+                if not out_fh then
+                    if in_fh then in_fh:close() end
+                    return false, "Cannot copy audio engine file: " .. tostring(d)
+                end
+                while true do
+                    local chunk = in_fh:read(32768)
+                    if not chunk or #chunk == 0 then break end
+                    out_fh:write(chunk)
+                end
+                in_fh:close()
+                out_fh:close()
+                count = count + 1
+            end
+        end
+    end
+    return true, count
+end
+
+local function findEngineDirInStage(stage_dir)
+    local checks = {
+        stage_dir .. "/KinAMP",
+        stage_dir .. "/kinamp",
+        stage_dir .. "/koreader/kinamp",
+        stage_dir .. "/koreader/plugins/kinamp.koplugin/kinamp",
+        stage_dir .. "/koreader/plugins/kinamp.koplugin/KinAMP",
+        stage_dir,
+    }
+    if ok_lfs and lfs and lfs.dir and dirExists(stage_dir) then
+        for entry in lfs.dir(stage_dir) do
+            if entry ~= "." and entry ~= ".." then
+                local sub = stage_dir .. "/" .. entry
+                if dirExists(sub) then
+                    table.insert(checks, sub .. "/KinAMP")
+                    table.insert(checks, sub .. "/kinamp")
+                    table.insert(checks, sub)
+                end
+            end
+        end
+    end
+    local bins = { "KinAMP-minimal-gst", "KinAMP-minimal", "KinAMP-minimal-pw2", "KinAMP-minimal-armel", "startkinamp_koreader.sh", "startkinamp_kobo.sh" }
+    for _, d in ipairs(checks) do
+        if dirExists(d) then
+            for _, b in ipairs(bins) do
+                if fileExists(d .. "/" .. b) then
+                    return d
+                end
+            end
+        end
+    end
+    return nil
+end
+
+--- Download & install the lightweight KinAMP-minimal audio engine directly into `<plugin_dir>/bin/`.
+function KinAMP.installBuiltinEngine(plugin_dir, opts)
+    opts = opts or {}
+    local pdir = trim(plugin_dir or _plugin_dir or ""):gsub("/+$", "")
+    if pdir == "" or pdir == "/" or not dirExists(pdir) then
+        return nil, "Invalid plugin directory: " .. tostring(pdir)
+    end
+    local Updater = require("gds_updater")
+    local upd = Updater:new{
+        config = opts.config,
+        api = opts.api,
+        http_request = opts.http_request,
+        plugin_dir = pdir,
+        extract_fn = opts.extract_fn,
+        temp_dir = opts.temp_dir,
+    }
+    local zip_url = opts.zip_url
+    if not zip_url or zip_url == "" then
+        local ok_dev, Dev = pcall(require, "device")
+        if ok_dev and Dev and Dev.isKobo and Dev:isKobo() then
+            zip_url = KinAMP.KOBO_ENGINE_URL
+        else
+            zip_url = KinAMP.KINDLE_ENGINE_URL
+        end
+    end
+
+    local tmp_root = upd:_pickTempRoot()
+    local stamp = tostring(os.time()) .. "_" .. tostring(math.random(1000, 9999))
+    local zip_path = tmp_root .. "/gds_audio_engine_" .. stamp .. ".zip"
+    local stage_dir = tmp_root .. "/gds_audio_stage_" .. stamp
+    local dest_bin = pdir .. "/bin"
+
+    local function cleanTmp()
+        os.remove(zip_path)
+        os.execute("rm -rf " .. shellQuote(stage_dir) .. " >/dev/null 2>&1")
+    end
+
+    local dl_ok, dl_err = upd:_downloadToFile(zip_url, zip_path)
+    if not dl_ok then
+        cleanTmp()
+        return nil, "Failed to download audio engine: " .. tostring(dl_err)
+    end
+
+    local ext_ok, ext_err = upd:_extractZip(zip_path, stage_dir)
+    if not ext_ok then
+        cleanTmp()
+        return nil, "Failed to extract audio engine archive: " .. tostring(ext_err)
+    end
+
+    local src_dir = findEngineDirInStage(stage_dir)
+    if not src_dir then
+        cleanTmp()
+        return nil, "Archive did not contain KinAMP-minimal audio engine binaries"
+    end
+
+    local cp_ok, cp_err = copyEngineTree(src_dir, dest_bin)
+    cleanTmp()
+    if not cp_ok then
+        return nil, tostring(cp_err)
+    end
+
+    -- Ensure binaries and helper scripts inside bin/ are executable
+    for _, b in ipairs({ "KinAMP-minimal-gst", "KinAMP-minimal", "KinAMP-minimal-pw2", "KinAMP-minimal-armel", "startkinamp_koreader.sh", "startkinamp_kobo.sh" }) do
+        if fileExists(dest_bin .. "/" .. b) then
+            os.execute("chmod +x " .. shellQuote(dest_bin .. "/" .. b) .. " >/dev/null 2>&1")
+        end
+    end
+
+    KinAMP.setPluginDir(pdir)
+    local found = KinAMP.findInstall({ dirs = { dest_bin } })
+    if not found then
+        return nil, "Audio engine copied to " .. dest_bin .. " but could not be verified"
+    end
+    logger.info("GDriveStream: Installed built-in audio engine at", dest_bin)
+    return {
+        ok = true,
+        dir = dest_bin,
+        install = found,
+        files_copied = tonumber(cp_err) or 0,
+    }
 end
 
 return KinAMP

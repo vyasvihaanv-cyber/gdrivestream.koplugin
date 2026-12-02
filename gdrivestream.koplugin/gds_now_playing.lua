@@ -1,0 +1,564 @@
+-- Full-screen Now Playing page for Google Drive Stream audiobooks.
+-- Displays book/track metadata, Bluetooth status, progress bar, primary playback
+-- controls, and secondary utilities (Bluetooth, Volume/Speed, Sleep Timer, Tracks,
+-- Audio Sleep Screen, Stop & Forget RAM) in an e-ink friendly fullscreen layout.
+
+local Blitbuffer = require("ffi/blitbuffer")
+local CenterContainer = require("ui/widget/container/centercontainer")
+local Device = require("device")
+local Font = require("ui/font")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local Size = require("ui/size")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local TextWidget = require("ui/widget/textwidget")
+local UIManager = require("ui/uimanager")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
+local _ = require("gettext")
+
+local Audio = require("gds_audio")
+local RamBuffer = require("gds_ram_buffer")
+
+local ok_bt, Bluetooth = pcall(require, "gds_bluetooth")
+local Screen = Device.screen
+
+local NowPlayingScreen = InputContainer:extend{
+    name = "gdrivestream_now_playing",
+    covers_fullscreen = true,
+}
+
+local STATE_LABEL = {
+    buffering = "⏳ Buffering",
+    playing = "▶ Playing",
+    paused = "⏸ Paused",
+    error = "⚠ Stopped (error)",
+    finished = "✔ Finished",
+    idle = "■ Stopped",
+}
+
+function NowPlayingScreen:_scale(n)
+    local scr = self.screen or Screen
+    if scr and scr.scaleBySize then
+        local ok, v = pcall(function() return scr:scaleBySize(n) end)
+        if ok and type(v) == "number" then
+            return v
+        end
+    end
+    return n
+end
+
+function NowPlayingScreen:_makeButtonBox(id, label, w, h, font_size, inverted)
+    local fg = inverted and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
+    local bg = inverted and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE
+    return FrameContainer:new{
+        width = w,
+        height = h,
+        bordersize = (Size and Size.border and Size.border.window) or 2,
+        padding = 0,
+        margin = 0,
+        radius = 6,
+        color = Blitbuffer.COLOR_BLACK,
+        background = bg,
+        [1] = CenterContainer:new{
+            dimen = Geom:new{ w = w, h = h },
+            [1] = TextWidget:new{
+                text = label,
+                face = Font:getFace("smallinfofont", font_size or 17),
+                fgcolor = fg,
+            },
+        },
+        _action_id = id,
+    }
+end
+
+function NowPlayingScreen:_registerZone(id, x, y, w, h, fn)
+    self.actions[id] = fn
+    table.insert(self.hit_zones, {
+        id = id,
+        x1 = x,
+        y1 = y,
+        x2 = x + w,
+        y2 = y + h,
+        fn = fn,
+    })
+end
+
+function NowPlayingScreen:_buildLayout()
+    local sw, sh = self.sw, self.sh
+    local pad_x = math.max(18, self:_scale(24))
+    local content_w = sw - 2 * pad_x
+    self.hit_zones = {}
+    self.actions = {}
+
+    local engine = self.engine
+    local ui = self.ui_controller
+    local st = engine and engine:getStatus() or {
+        state = "idle",
+        title = _("Audiobook"),
+        track_index = 0,
+        track_count = 0,
+        pos_seconds = 0,
+        buffer_bytes = 0,
+        speed = 1.0,
+    }
+    local playing = (st.state == "playing" or st.state == "buffering")
+    local skip = tonumber(self.config and self.config:get("audio_skip_seconds")) or 30
+
+    -- Wire action handlers cleanly (reused by both touch zones & tests)
+    local function doAct(fn)
+        if ui and ui._act then
+            ui:_act(fn)
+        elseif fn then
+            fn()
+            self:refreshView()
+        end
+    end
+
+    local action_fns = {
+        back = function()
+            self:close()
+        end,
+        sleep_screen = function()
+            if ui and ui.showSleepScreen then
+                ui:showSleepScreen()
+            end
+        end,
+        bluetooth = function()
+            if ui and ui.showBluetoothMenu then
+                ui:showBluetoothMenu()
+            elseif ok_bt and Bluetooth then
+                Bluetooth.showMenu(self.config, {
+                    on_change = function() self:refreshView() end,
+                })
+            end
+        end,
+        prev_track = function()
+            doAct(function() return engine:skipTrack(-1) end)
+        end,
+        seek_back = function()
+            doAct(function() return engine:seekRelative(-skip) end)
+        end,
+        toggle_pause = function()
+            doAct(function()
+                if playing then
+                    return engine:pause()
+                end
+                return engine:resume()
+            end)
+        end,
+        seek_fwd = function()
+            doAct(function() return engine:seekRelative(skip) end)
+        end,
+        next_track = function()
+            doAct(function() return engine:skipTrack(1) end)
+        end,
+        vol_or_speed = function()
+            if ui then
+                if st.vol_ok and ui.showVolumeMenu then
+                    ui:showVolumeMenu()
+                elseif ui.showSpeedMenu then
+                    ui:showSpeedMenu()
+                end
+            end
+        end,
+        sleep_timer = function()
+            if ui and ui.showSleepMenu then
+                ui:showSleepMenu()
+            end
+        end,
+        tracks = function()
+            if st.track_count and st.track_count > 1 and ui and ui.showTrackList then
+                self:close()
+                ui:showTrackList()
+            end
+        end,
+        refresh = function()
+            self:refreshView()
+        end,
+        stop = function()
+            self:close()
+            if ui and ui.stopAndForget then
+                ui:stopAndForget()
+            elseif engine then
+                engine:stop(true)
+                RamBuffer.purgeAll()
+            end
+        end,
+        settings = function()
+            if ui and ui.showSettings then
+                self:close()
+                ui:showSettings()
+            end
+        end,
+    }
+
+    -- 1. Top Header Bar
+    local header_h = math.max(52, self:_scale(60))
+    local header_btn_w = math.floor(sw * 0.28)
+    local header_mid_w = math.max(80, sw - 2 * header_btn_w)
+    local top_bar = HorizontalGroup:new{
+        self:_makeButtonBox("back", _("← Back"), header_btn_w, header_h, 16, false),
+        CenterContainer:new{
+            dimen = Geom:new{ w = header_mid_w, h = header_h },
+            [1] = TextWidget:new{
+                text = _("Now Playing"),
+                face = Font:getFace("tfont", 20),
+                fgcolor = Blitbuffer.COLOR_BLACK,
+            },
+        },
+        self:_makeButtonBox("sleep_screen", _("🌙 Sleep"), header_btn_w, header_h, 16, false),
+    }
+    self:_registerZone("back", 0, 0, header_btn_w, header_h, action_fns.back)
+    self:_registerZone("sleep_screen", sw - header_btn_w, 0, header_btn_w, header_h, action_fns.sleep_screen)
+
+    local divider = FrameContainer:new{
+        width = sw,
+        height = 2,
+        bordersize = 0,
+        padding = 0,
+        margin = 0,
+        background = Blitbuffer.COLOR_BLACK,
+    }
+
+    -- 2. Metadata & Bluetooth Section
+    local title_str = tostring(st.title or st.track_name or _("Audiobook"))
+    local track_prefix = (st.track_count or 0) > 1 and string.format("[%d/%d] ", st.track_index or 1, st.track_count) or ""
+    local track_str = st.track_name and (track_prefix .. tostring(st.track_name)) or ""
+    if track_str == title_str then
+        track_str = ""
+    end
+
+    local bt_text = _("🎧 Bluetooth: Manage audio output")
+    if ok_bt and Bluetooth then
+        local bst = Bluetooth.getStatus(self.bt_opts)
+        if bst.supported then
+            if bst.connected then
+                bt_text = "🔵 " .. tostring(bst.device_name)
+            elseif bst.enabled then
+                bt_text = _("🎧 Bluetooth: ON (not connected)")
+            else
+                bt_text = _("⚪ Bluetooth: OFF (tap to connect)")
+            end
+        end
+    end
+
+    local state_str = (STATE_LABEL[st.state] or tostring(st.state))
+        .. (st.player_name and (" · " .. tostring(st.player_name)) or "")
+    local ram_str = string.format(_("RAM queue: %s · 0 bytes on flash"), RamBuffer.formatBytes(st.buffer_bytes or 0))
+    local extra_notice = st.error or st.notice or ""
+    if st.sleep_at then
+        local rem = math.max(1, math.ceil((st.sleep_at - os.time()) / 60))
+        extra_notice = string.format(_("Sleep timer: %d min left"), rem)
+            .. (extra_notice ~= "" and (" · " .. extra_notice) or "")
+    end
+
+    -- 3. Graphical Progress Bar + Timestamps
+    local pos_s = tonumber(st.pos_seconds) or 0
+    local tot_s = tonumber(st.total_seconds)
+    local ratio = 0
+    if tot_s and tot_s > 0 then
+        ratio = math.max(0, math.min(1, pos_s / tot_s))
+    end
+    local bar_h = math.max(14, self:_scale(16))
+    local fill_w = math.max(2, math.floor((content_w - 4) * ratio))
+    local prog_bar = FrameContainer:new{
+        width = content_w,
+        height = bar_h,
+        bordersize = 2,
+        padding = 1,
+        margin = 0,
+        color = Blitbuffer.COLOR_BLACK,
+        background = Blitbuffer.COLOR_WHITE,
+        [1] = HorizontalGroup:new{
+            FrameContainer:new{
+                width = fill_w,
+                height = math.max(6, bar_h - 6),
+                bordersize = 0,
+                padding = 0,
+                margin = 0,
+                background = Blitbuffer.COLOR_BLACK,
+            },
+            HorizontalSpan:new{ width = math.max(0, (content_w - 4) - fill_w) },
+        },
+    }
+
+    local pos_label = Audio.formatTime(pos_s)
+    local tot_label = tot_s and tot_s > 0 and Audio.formatTime(tot_s) or "--:--"
+    local pct_label = tot_s and tot_s > 0 and string.format("%d%%", math.floor(ratio * 100 + 0.5)) or ""
+    local speed_or_vol = st.vol_ok
+        and (st.volume and string.format("Vol %d%%", st.volume) or _("Volume"))
+        or string.format("%.2g×", st.speed or 1)
+    local time_summary = pos_label .. "   ·   " .. (pct_label ~= "" and (pct_label .. "   ·   ") or "") .. tot_label .. "   ·   " .. speed_or_vol
+
+    -- 4. Control Buttons Geometry (Bottom Half of Screen)
+    local gap = math.max(8, self:_scale(10))
+    local row1_h = math.max(64, self:_scale(74))
+    local row2_h = math.max(50, self:_scale(58))
+    local row3_h = math.max(50, self:_scale(56))
+
+    local w5 = math.floor((content_w - 4 * gap) / 5)
+    local play_w = math.floor(w5 * 1.25)
+    local side_w = math.floor((content_w - 4 * gap - play_w) / 4)
+
+    local primary_row = HorizontalGroup:new{
+        self:_makeButtonBox("prev_track", "⏮", side_w, row1_h, 20, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("seek_back", "⏪ " .. skip .. "s", side_w, row1_h, 16, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("toggle_pause", playing and _("⏸ Pause") or _("▶ Play"), play_w, row1_h, 19, true),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("seek_fwd", skip .. "s ⏩", side_w, row1_h, 16, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("next_track", "⏭", side_w, row1_h, 20, false),
+    }
+
+    local w4 = math.floor((content_w - 3 * gap) / 4)
+    local vol_label = st.vol_ok
+        and (st.volume and string.format(_("Vol %d%%"), st.volume) or _("Volume"))
+        or string.format(_("Speed %.2g×"), st.speed or 1)
+    local util_row1 = HorizontalGroup:new{
+        self:_makeButtonBox("bluetooth", _("🔵 BT"), w4, row2_h, 15, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("vol_or_speed", vol_label, w4, row2_h, 15, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("sleep_timer", st.sleep_at and _("⏲ Timer On") or _("⏲ Sleep"), w4, row2_h, 15, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("tracks", st.track_count > 1 and string.format(_("Tracks (%d)"), st.track_count) or _("Tracks"), w4, row2_h, 15, false),
+    }
+
+    local w3 = math.floor((content_w - 2 * gap) / 3)
+    local util_row2 = HorizontalGroup:new{
+        self:_makeButtonBox("refresh", _("🔄 Refresh"), w3, row3_h, 15, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("stop", _("⏹ Stop & Forget"), w3, row3_h, 15, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("settings", _("⚙ Settings"), w3, row3_h, 15, false),
+    }
+
+    local meta_group = VerticalGroup:new{
+        align = "center",
+        TextBoxWidget:new{
+            text = title_str,
+            face = Font:getFace("tfont", 25),
+            width = content_w,
+            alignment = "center",
+            fgcolor = Blitbuffer.COLOR_BLACK,
+        },
+        VerticalSpan:new{ width = self:_scale(10) },
+        TextBoxWidget:new{
+            text = track_str ~= "" and track_str or state_str,
+            face = Font:getFace("smallinfofont", 18),
+            width = content_w,
+            alignment = "center",
+            fgcolor = Blitbuffer.COLOR_BLACK,
+        },
+        VerticalSpan:new{ width = self:_scale(14) },
+        TextBoxWidget:new{
+            text = track_str ~= "" and (state_str .. "\n" .. bt_text) or bt_text,
+            face = Font:getFace("smallinfofont", 16),
+            width = content_w,
+            alignment = "center",
+            fgcolor = Blitbuffer.COLOR_BLACK,
+        },
+        VerticalSpan:new{ width = self:_scale(8) },
+        TextBoxWidget:new{
+            text = extra_notice ~= "" and (ram_str .. "\n" .. extra_notice) or ram_str,
+            face = Font:getFace("smallinfofont", 14),
+            width = content_w,
+            alignment = "center",
+            fgcolor = Blitbuffer.COLOR_BLACK,
+        },
+    }
+
+    local fixed_controls_h = row1_h + row2_h + row3_h + self:_scale(72) + bar_h + self:_scale(54)
+    local top_space = math.max(120, sh - header_h - 2 - fixed_controls_h - pad_x)
+
+    -- Compute exact Y positions of bottom control rows for reliable tap hit-testing
+    local row3_y = sh - pad_x - row3_h
+    local row2_y = row3_y - gap - row2_h
+    local row1_y = row2_y - self:_scale(18) - row1_h
+
+    local x = pad_x
+    self:_registerZone("prev_track", x, row1_y, side_w, row1_h, action_fns.prev_track)
+    x = x + side_w + gap
+    self:_registerZone("seek_back", x, row1_y, side_w, row1_h, action_fns.seek_back)
+    x = x + side_w + gap
+    self:_registerZone("toggle_pause", x, row1_y, play_w, row1_h, action_fns.toggle_pause)
+    x = x + play_w + gap
+    self:_registerZone("seek_fwd", x, row1_y, side_w, row1_h, action_fns.seek_fwd)
+    x = x + side_w + gap
+    self:_registerZone("next_track", x, row1_y, side_w, row1_h, action_fns.next_track)
+
+    x = pad_x
+    self:_registerZone("bluetooth", x, row2_y, w4, row2_h, action_fns.bluetooth)
+    x = x + w4 + gap
+    self:_registerZone("vol_or_speed", x, row2_y, w4, row2_h, action_fns.vol_or_speed)
+    x = x + w4 + gap
+    self:_registerZone("sleep_timer", x, row2_y, w4, row2_h, action_fns.sleep_timer)
+    x = x + w4 + gap
+    self:_registerZone("tracks", x, row2_y, w4, row2_h, action_fns.tracks)
+
+    x = pad_x
+    self:_registerZone("refresh", x, row3_y, w3, row3_h, action_fns.refresh)
+    x = x + w3 + gap
+    self:_registerZone("stop", x, row3_y, w3, row3_h, action_fns.stop)
+    x = x + w3 + gap
+    self:_registerZone("settings", x, row3_y, w3, row3_h, action_fns.settings)
+
+    -- Allow tapping upper-middle Bluetooth status area directly as well
+    self:_registerZone("bluetooth_banner", pad_x, header_h + 10, content_w, math.floor(top_space * 0.85), action_fns.bluetooth)
+
+    self.status_snapshot = st
+    self[1] = FrameContainer:new{
+        width = sw,
+        height = sh,
+        bordersize = 0,
+        padding = 0,
+        margin = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        [1] = VerticalGroup:new{
+            top_bar,
+            divider,
+            CenterContainer:new{
+                dimen = Geom:new{ w = sw, h = top_space },
+                [1] = meta_group,
+            },
+            CenterContainer:new{
+                dimen = Geom:new{ w = sw, h = bar_h + self:_scale(36) },
+                [1] = VerticalGroup:new{
+                    align = "center",
+                    prog_bar,
+                    VerticalSpan:new{ width = self:_scale(10) },
+                    TextWidget:new{
+                        text = time_summary,
+                        face = Font:getFace("smallinfofont", 16),
+                        fgcolor = Blitbuffer.COLOR_BLACK,
+                    },
+                },
+            },
+            VerticalSpan:new{ width = self:_scale(10) },
+            CenterContainer:new{
+                dimen = Geom:new{ w = sw, h = row1_h },
+                [1] = primary_row,
+            },
+            VerticalSpan:new{ width = self:_scale(18) },
+            CenterContainer:new{
+                dimen = Geom:new{ w = sw, h = row2_h },
+                [1] = util_row1,
+            },
+            VerticalSpan:new{ width = gap },
+            CenterContainer:new{
+                dimen = Geom:new{ w = sw, h = row3_h },
+                [1] = util_row2,
+            },
+            VerticalSpan:new{ width = pad_x },
+        },
+    }
+end
+
+function NowPlayingScreen:init()
+    self.screen = self.screen or Screen
+    self.sw = self.sw or (self.screen and self.screen.getWidth and self.screen:getWidth()) or 1072
+    self.sh = self.sh or (self.screen and self.screen.getHeight and self.screen:getHeight()) or 1448
+    self._closed = false
+    self._refresh_fn = function()
+        self:_onRefreshTick()
+    end
+
+    self.dimen = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
+    self:_buildLayout()
+
+    local full = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
+    self.ges_events = {
+        Tap = { GestureRange:new{ ges = "tap", range = full } },
+    }
+    self.key_events = {
+        Back = { { "Back" } },
+    }
+end
+
+function NowPlayingScreen:_onRefreshTick()
+    if self._closed then
+        return
+    end
+    self:refreshView()
+    if self.engine and self.engine:isActive() and UIManager.scheduleIn then
+        UIManager:scheduleIn(5, self._refresh_fn)
+    end
+end
+
+function NowPlayingScreen:onShow()
+    if not self._closed and self.engine and self.engine:isActive() and UIManager.scheduleIn then
+        UIManager:unschedule(self._refresh_fn)
+        UIManager:scheduleIn(5, self._refresh_fn)
+    end
+    return true
+end
+
+function NowPlayingScreen:refreshView()
+    if self._closed then
+        return
+    end
+    self:_buildLayout()
+    if UIManager.setDirty then
+        pcall(function() UIManager:setDirty(self, "ui") end)
+    end
+end
+
+function NowPlayingScreen:triggerAction(action_id)
+    local fn = self.actions and self.actions[action_id]
+    if fn then
+        fn()
+        return true
+    end
+    return false
+end
+
+function NowPlayingScreen:onTap(_, ges)
+    local pos = ges and ges.pos
+    if not pos then
+        return true
+    end
+    for _, z in ipairs(self.hit_zones or {}) do
+        if pos.x >= z.x1 and pos.x <= z.x2 and pos.y >= z.y1 and pos.y <= z.y2 then
+            if z.fn then
+                z.fn()
+            end
+            return true
+        end
+    end
+    return true
+end
+
+function NowPlayingScreen:onBack()
+    self:close()
+    return true
+end
+
+function NowPlayingScreen:close()
+    if self._closed then
+        return
+    end
+    self._closed = true
+    if UIManager.unschedule then
+        pcall(function() UIManager:unschedule(self._refresh_fn) end)
+    end
+    if self.ui_controller and self.ui_controller.now_playing_screen == self then
+        self.ui_controller.now_playing_screen = nil
+    end
+    UIManager:close(self)
+end
+
+function NowPlayingScreen:onCloseWidget()
+    self._closed = true
+    if UIManager.unschedule then
+        pcall(function() UIManager:unschedule(self._refresh_fn) end)
+    end
+end
+
+return NowPlayingScreen

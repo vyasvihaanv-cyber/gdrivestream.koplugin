@@ -1275,4 +1275,60 @@ function DriveAPI:writeAppDataJson(filename, payload_table)
     return cerr == nil, cerr
 end
 
+--- Upload or update a small text/markdown file in a Google Drive folder.
+-- Note: Requires a token with `drive.file` scope (or `drive`). Returns file_meta OR nil, err, status_code.
+function DriveAPI:uploadTextFile(folder_id, filename, content_text, mime_type, existing_file_id)
+    if self.config:get("auth_mode") ~= Config.AUTH_MODES.OAUTH then
+        return nil, "Uploading notes to Google Drive requires OAuth mode", 400
+    end
+    local clean_name = Config.trim(filename or "Highlights.md")
+    if clean_name == "" then
+        clean_name = "Highlights.md"
+    end
+    mime_type = mime_type or "text/markdown; charset=UTF-8"
+    local body = tostring(content_text or "")
+
+    if existing_file_id and existing_file_id ~= "" then
+        local updated, uerr, ucode = self:requestJson(
+            "PATCH",
+            "/files/" .. DriveAPI.urlEncode(existing_file_id),
+            { uploadType = "media" },
+            body,
+            mime_type,
+            self.upload_base
+        )
+        if not updated then
+            return nil, uerr, ucode
+        end
+        return updated
+    end
+
+    local meta_tbl = { name = clean_name }
+    local fid = Config.trim(folder_id or "")
+    if fid ~= "" and fid ~= "root" then
+        meta_tbl.parents = { fid }
+    end
+    local boundary = "gds_note_" .. tostring(os.time()) .. "_" .. tostring(math.random(100, 999))
+    local multipart = "--" .. boundary .. "\r\n"
+        .. "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+        .. json.encode(meta_tbl) .. "\r\n"
+        .. "--" .. boundary .. "\r\n"
+        .. "Content-Type: " .. mime_type .. "\r\n\r\n"
+        .. body .. "\r\n"
+        .. "--" .. boundary .. "--"
+
+    local created, cerr, ccode = self:requestJson(
+        "POST",
+        "/files",
+        { uploadType = "multipart" },
+        multipart,
+        "multipart/related; boundary=" .. boundary,
+        self.upload_base
+    )
+    if not created then
+        return nil, cerr, ccode
+    end
+    return created
+end
+
 return DriveAPI
