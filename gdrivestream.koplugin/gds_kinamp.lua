@@ -753,7 +753,12 @@ function KinAMP.createHttpSession(opts)
             return false
         end
         if self.oneshot then
-            local running = (os.execute("pgrep -f KinAMP-minimal >/dev/null 2>&1") == 0)
+            local now = os.time()
+            local running = self._pg_running
+            if running == nil or self._pg_at ~= now then
+                running = (os.execute("pgrep -f KinAMP-minimal >/dev/null 2>&1") == 0)
+                self._pg_running, self._pg_at = running, now
+            end
             if not running and self.eof_at then
                 self.finished_eos = true
             end
