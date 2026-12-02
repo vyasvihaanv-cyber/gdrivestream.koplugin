@@ -809,12 +809,55 @@ end
 function AudioSleepScreen:onHold(_arg, ges)
     return self:onTap(nil, ges)
 end
-function AudioSleepScreen:onSwipe() return true end
+function AudioSleepScreen:_skipSeconds()
+    local eng = self.engine
+    if eng and eng.config and eng.config.get then
+        local v = tonumber(eng.config:get("audio_skip_seconds"))
+        if v and v > 0 then
+            return math.floor(v)
+        end
+    end
+    return 30
+end
+
+function AudioSleepScreen:onSwipe(_arg, ges)
+    if self.unlocked then
+        return true
+    end
+    local dir = ges and ges.direction
+    if (dir == "west" or dir == "east") and self.engine and self.engine.seekRelative then
+        local skip = self:_skipSeconds()
+        local delta = (dir == "west") and -skip or skip
+        local ok, err = pcall(function() return self.engine:seekRelative(delta) end)
+        if ok then
+            self:_setHint(delta < 0
+                and string.format(_("Rewound %ds (still locked)"), skip)
+                or string.format(_("Skipped +%ds (still locked)"), skip))
+        elseif err then
+            self:_setHint(tostring(err))
+        end
+    end
+    return true
+end
+
 function AudioSleepScreen:onPan() return true end
 function AudioSleepScreen:onDoubleTap(_arg, ges)
     return self:onTap(nil, ges)
 end
-function AudioSleepScreen:onTwoFingerTap() return true end
+
+function AudioSleepScreen:onTwoFingerTap()
+    if self.unlocked then
+        return true
+    end
+    if self.engine and self.engine.togglePause then
+        pcall(function() self.engine:togglePause() end)
+        local paused = self.engine.state == "paused"
+        self:_setHint(paused
+            and _("Paused — two-finger tap to resume (still locked).")
+            or _("Playing — two-finger tap to pause (still locked)."))
+    end
+    return true
+end
 function AudioSleepScreen:onBack() return true end
 function AudioSleepScreen:onSleepCoverClosed() return true end
 

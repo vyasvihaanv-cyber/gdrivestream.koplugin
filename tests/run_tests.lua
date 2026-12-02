@@ -3570,6 +3570,186 @@ print("[TEST 26] NowPlaying & SleepScreen button hitboxes")
     assert_true(ss.unlocked and did.ss_unlocked, "sleep screen unlocks on 1->2->3->4")
 end)()
 
+-- TEST 27: bar seek, chapter buttons & ETA, auto-sleep, lock gestures, BT autopause, resume shortcut
+print("[TEST 27] v1.8.0 Audiobook UX features")
+;(function()
+    local NowPlaying = require("gds_now_playing")
+    local AudioSleepScreen = require("gds_sleep_screen")
+    local BrowserCls = require("gds_browser")
+    local AudioUICls = require("gds_audio_ui")
+
+    -- 1. Speed-adjusted ETA & chapter metadata
+    local rem_t, rem_c = Audio.computeEta(100, 700, 1.5, 400)
+    assert_eq(rem_t, 400, "track ETA divides by playback speed (600 / 1.5 = 400)")
+    assert_eq(rem_c, 200, "chapter ETA divides by playback speed (300 / 1.5 = 200)")
+
+    local clock = 1000
+    local cfg = Config:new{ settings_path = test_root .. "/settings/v180_cfg.lua" }
+    cfg:set("audio_auto_sleep_seconds", 60)
+    local actions_hit = {}
+    local mock_eng = {
+        tracks = { {
+            id = "TR1",
+            name = "Book.mp3",
+            ext = "mp3",
+            meta = {
+                chapters = {
+                    { start = 0, title = "Intro" },
+                    { start = 120, title = "Chapter One" },
+                    { start = 600, title = "Chapter Two" },
+                },
+            },
+        } },
+        index = 1,
+        state = "playing",
+        speed = 2.0,
+        config = cfg,
+        isActive = function() return true end,
+        currentTrack = function(s) return s.tracks[s.index] end,
+        getPositionSeconds = function() return 200 end,
+        getTotalSeconds = function() return 1000 end,
+        getChapters = Audio.getChapters,
+        getCurrentChapterInfo = Audio.getCurrentChapterInfo,
+        getVolume = function() return nil end,
+        canSeek = function() return true end,
+        getStatus = function(s)
+            local ch = s:getCurrentChapterInfo()
+            local rt, rc = Audio.computeEta(200, 1000, s.speed, ch and ch.end_seconds)
+            return {
+                state = s.state,
+                title = "Sample Audio",
+                track_name = "Book.mp3",
+                track_index = 1,
+                track_count = 1,
+                pos_seconds = 200,
+                total_seconds = 1000,
+                remaining_seconds = rt,
+                chapter_index = ch and ch.index,
+                chapter_count = ch and ch.count,
+                chapter_title = ch and ch.title,
+                chapter_remaining_seconds = rc,
+                buffer_bytes = 0,
+                speed = s.speed,
+                seekable = true,
+            }
+        end,
+        seekTo = function(_, sec) actions_hit.seek_to = sec; return true end,
+        seekRelative = function(_, d) actions_hit.seek_rel = d; return true end,
+        togglePause = function(s)
+            s.state = (s.state == "paused") and "playing" or "paused"
+            actions_hit.toggled = s.state
+            return true
+        end,
+        skipChapter = function(_, d) actions_hit.skip_ch = d; return true end,
+    }
+    local sleep_shown = 0
+    local mock_ui = {
+        dialog = nil,
+        _act = function(_, fn) fn() end,
+        showSleepScreen = function() sleep_shown = sleep_shown + 1 end,
+    }
+
+    -- 2. Chapter name & ETA shown on Now Playing; progress bar tap seeks; chapter buttons work
+    local np = NowPlaying:new{
+        engine = mock_eng,
+        ui_controller = mock_ui,
+        config = cfg,
+        now_fn = function() return clock end,
+    }
+    local vm = np:_computeViewModel(900)
+    assert_true(vm.line2_str:find("Ch 2/3: Chapter One", 1, true) ~= nil, "Now Playing displays active chapter name")
+    assert_true(vm.time_summary:find("-3:20 ch", 1, true) ~= nil, "Now Playing displays speed-adjusted chapter ETA")
+    assert_true(vm.time_summary:find("-6:40 left", 1, true) ~= nil, "Now Playing displays speed-adjusted track ETA")
+
+    assert_eq(NowPlaying.seekSecondsFromTap(250, 100, 300, 600), 300, "seekSecondsFromTap maps 50% X to 50% duration")
+    assert_eq(NowPlaying.seekSecondsFromTap(999, 100, 300, 600), 599, "seekSecondsFromTap clamps before end")
+    np:onTap(nil, { pos = { x = np._prog_zone.x + np._prog_zone.w / 2, y = np._prog_zone.y + 4 } })
+    assert_eq(actions_hit.seek_to, 500, "tapping midpoint of progress bar seeks to 50% (500s)")
+
+    local zones_by_id = {}
+    for _, z in ipairs(np.hit_zones) do zones_by_id[z.id] = z end
+    np:onTap(nil, { pos = { x = (zones_by_id.prev_chapter.x1 + zones_by_id.prev_chapter.x2) / 2, y = (zones_by_id.prev_chapter.y1 + zones_by_id.prev_chapter.y2) / 2 } })
+    assert_eq(actions_hit.skip_ch, -1, "< Ch button triggers prev chapter")
+    np:onTap(nil, { pos = { x = (zones_by_id.next_chapter.x1 + zones_by_id.next_chapter.x2) / 2, y = (zones_by_id.next_chapter.y1 + zones_by_id.next_chapter.y2) / 2 } })
+    assert_eq(actions_hit.skip_ch, 1, "Ch > button triggers next chapter")
+
+    -- 3. Auto sleep screen triggers only after idle timeout while playing & no popup dialog open
+    clock = clock + 30
+    assert_false(np:_checkAutoSleep(), "auto-sleep does not trigger before timeout")
+    mock_ui.dialog = {}
+    clock = clock + 40
+    assert_false(np:_checkAutoSleep(), "auto-sleep waits while popup dialog is open")
+    mock_ui.dialog = nil
+    assert_true(np:_checkAutoSleep(), "auto-sleep triggers when idle >= timeout")
+    assert_eq(sleep_shown, 1, "showSleepScreen invoked automatically")
+    np:close()
+
+    -- 4. Lock-screen playback gestures stay locked
+    local ss = AudioSleepScreen:new{ engine = mock_eng }
+    ss:onTwoFingerTap()
+    assert_false(ss.unlocked, "two-finger tap keeps sleep screen locked")
+    assert_eq(mock_eng.state, "paused", "two-finger tap toggles pause while locked")
+    ss:onSwipe(nil, { direction = "west" })
+    assert_false(ss.unlocked, "swipe left keeps sleep screen locked")
+    assert_eq(actions_hit.seek_rel, -30, "swipe left rewinds playback")
+    ss:onSwipe(nil, { direction = "east" })
+    assert_eq(actions_hit.seek_rel, 30, "swipe right seeks forward")
+    ss:unlock()
+
+    -- 5. Bluetooth disconnect auto-pause
+    local bt_state = { supported = true, enabled = true, connected = true, device_name = "Pods", paired = {} }
+    local orig_get_bt = require("gds_bluetooth").getStatus
+    require("gds_bluetooth").getStatus = function() return bt_state end
+    local bt_notices = {}
+    local bt_eng = Audio:new{
+        config = cfg,
+        now_fn = function() return clock end,
+        notify = function(k, m) bt_notices[#bt_notices + 1] = { k, m } end,
+    }
+    bt_eng.state = "playing"
+    bt_eng.tracks = { { id = "BT1", name = "BT.mp3", ext = "mp3" } }
+    bt_eng.index = 1
+    assert_false(bt_eng:checkBluetoothDisconnect(clock), "connected BT does not pause")
+    assert_true(bt_eng._bt_was_connected == true, "recorded active BT connection")
+    bt_state.connected = false
+    clock = clock + 5
+    assert_true(bt_eng:checkBluetoothDisconnect(clock), "BT disconnect pauses active playback")
+    assert_eq(bt_eng.state, "paused", "engine moved to paused state on BT drop")
+    assert_true(#bt_notices >= 1 and bt_notices[1][2]:find("Bluetooth", 1, true) ~= nil, "emits BT disconnect notice")
+    require("gds_bluetooth").getStatus = orig_get_bt
+
+    -- 6. 1-tap Continue Audiobook shortcut + Audiobook Settings controls
+    cfg:saveAudioProgress("recent_ab", { kind = "folder", folder_id = "recent_ab", title = "Dune Audiobook", track_index = 2, pos_seconds = 125 })
+    local aui = AudioUICls:new{ engine = mock_eng, config = cfg }
+    local sum = aui:getResumeSummary()
+    assert_true(sum ~= nil and sum.label == "Sample Audio", "resume summary reflects active track")
+    mock_eng.tracks = {}
+    mock_eng.index = 0
+    local sum_recent = aui:getResumeSummary()
+    assert_true(sum_recent ~= nil and sum_recent.label == "Dune Audiobook", "resume summary falls back to last recent audiobook")
+    local br = BrowserCls:new{ config = cfg, api = {}, audio_ui = aui }
+    br.stack = { { id = "root", name = "My Drive" } }
+    br.current_items = {}
+    local rows = br:_buildMenuItems()
+    assert_eq(rows[1]._action, "resume_last_audio", "Continue Audiobook appears at top of top-level Browser")
+    assert_true(rows[1].text:find("Dune Audiobook", 1, true) ~= nil, "Continue row shows audiobook title")
+    aui:showSettings()
+    local dlg = aui.dialog
+    assert_true(dlg ~= nil, "Audiobook Settings opens")
+    local flat_btns = {}
+    for _, row in ipairs(dlg.buttons or {}) do
+        for _, b in ipairs(row) do flat_btns[b.text] = b end
+    end
+    local has_prefetch, has_smart, has_auto_sleep, has_bt_pause = false, false, false, false
+    for label in pairs(flat_btns) do
+        if label:find("Next-track prefetch:", 1, true) then has_prefetch = true end
+        if label:find("Smart rewind:", 1, true) then has_smart = true end
+        if label:find("Auto sleep:", 1, true) then has_auto_sleep = true end
+        if label:find("BT disconnect pause:", 1, true) then has_bt_pause = true end
+    end
+    assert_true(has_prefetch and has_smart and has_auto_sleep and has_bt_pause, "Audiobook Settings exposes new controls")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

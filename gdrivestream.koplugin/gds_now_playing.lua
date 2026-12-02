@@ -98,6 +98,20 @@ function NowPlayingScreen:_registerZone(id, x, y, w, h, fn)
     })
 end
 
+--- Convert a tap X coordinate on the progress bar into target seek seconds.
+function NowPlayingScreen.seekSecondsFromTap(tap_x, bar_x, bar_w, total_seconds)
+    if type(tap_x) ~= "number" or type(bar_x) ~= "number" or not bar_w or bar_w <= 0 then
+        return nil
+    end
+    local total = tonumber(total_seconds)
+    if not total or total <= 0 then
+        return nil
+    end
+    local frac = (tap_x - bar_x) / bar_w
+    if frac < 0 then frac = 0 elseif frac > 1 then frac = 1 end
+    return math.min(math.max(0, total - 1), math.floor(frac * total + 0.5))
+end
+
 function NowPlayingScreen:_computeViewModel(content_w)
     local engine = self.engine
     local st = engine and engine:getStatus() or {
@@ -115,6 +129,10 @@ function NowPlayingScreen:_computeViewModel(content_w)
     local track_str = st.track_name and (track_prefix .. tostring(st.track_name)) or ""
     if track_str == title_str then
         track_str = ""
+    end
+    if st.chapter_title and st.chapter_title ~= "" then
+        local ch_line = string.format(_("Ch %d/%d: %s"), st.chapter_index or 1, st.chapter_count or 1, tostring(st.chapter_title))
+        track_str = track_str ~= "" and (track_str .. "\n" .. ch_line) or ch_line
     end
 
     local bt_text = _("Bluetooth: Manage audio output")
@@ -139,6 +157,9 @@ function NowPlayingScreen:_computeViewModel(content_w)
         local rem = math.max(1, math.ceil((st.sleep_at - os.time()) / 60))
         extra_notice = string.format(_("Sleep timer: %d min left"), rem)
             .. (extra_notice ~= "" and (" · " .. extra_notice) or "")
+    elseif st.sleep_track then
+        extra_notice = _("Sleep at end of track")
+            .. (extra_notice ~= "" and (" · " .. extra_notice) or "")
     end
 
     local pos_s = tonumber(st.pos_seconds) or 0
@@ -154,12 +175,26 @@ function NowPlayingScreen:_computeViewModel(content_w)
     local pos_label = Audio.formatTime(pos_s)
     local tot_label = tot_s and tot_s > 0 and Audio.formatTime(tot_s) or "--:--"
     local pct_label = tot_s and tot_s > 0 and string.format("%d%%", math.floor(ratio * 100 + 0.5)) or ""
+    local eta_parts = {}
+    if st.chapter_remaining_seconds and st.chapter_count and st.chapter_count > 1 then
+        table.insert(eta_parts, "-" .. Audio.formatTime(st.chapter_remaining_seconds) .. " ch")
+    end
+    if st.remaining_seconds and tot_s and tot_s > 0 then
+        table.insert(eta_parts, "-" .. Audio.formatTime(st.remaining_seconds) .. " left")
+    end
+    local eta_label = table.concat(eta_parts, " · ")
     local speed_or_vol = st.vol_ok
         and (st.volume and string.format("Vol %d%%", st.volume) or _("Volume"))
         or string.format("%.2g×", st.speed or 1)
     local vol_btn = st.vol_ok
         and (st.volume and string.format(_("Vol %d%%"), st.volume) or _("Volume"))
         or string.format(_("Speed %.2g×"), st.speed or 1)
+
+    local summary = pos_label .. " · " .. (pct_label ~= "" and (pct_label .. " · ") or "") .. tot_label
+    if eta_label ~= "" then
+        summary = summary .. " (" .. eta_label .. ")"
+    end
+    summary = summary .. " · " .. speed_or_vol
 
     return {
         st = st,
@@ -171,7 +206,7 @@ function NowPlayingScreen:_computeViewModel(content_w)
         line4_str = extra_notice ~= "" and (ram_str .. "\n" .. extra_notice) or ram_str,
         fill_w = fill_w,
         empty_w = empty_w,
-        time_summary = pos_label .. "   ·   " .. (pct_label ~= "" and (pct_label .. "   ·   ") or "") .. tot_label .. "   ·   " .. speed_or_vol,
+        time_summary = summary,
         play_label = playing and _("Pause") or _("Play"),
         vol_label = vol_btn,
         sleep_label = (st.sleep_at or st.sleep_track) and _("Timer On") or _("Sleep"),
@@ -336,6 +371,28 @@ function NowPlayingScreen:_buildLayout()
         refresh = function()
             self:refreshView()
         end,
+        prev_chapter = function()
+            doAct(function()
+                if engine.loadTrackMeta then
+                    pcall(engine.loadTrackMeta, engine)
+                end
+                if engine.skipChapter then
+                    return engine:skipChapter(-1)
+                end
+                return nil, "Chapters unavailable"
+            end)
+        end,
+        next_chapter = function()
+            doAct(function()
+                if engine.loadTrackMeta then
+                    pcall(engine.loadTrackMeta, engine)
+                end
+                if engine.skipChapter then
+                    return engine:skipChapter(1)
+                end
+                return nil, "Chapters unavailable"
+            end)
+        end,
         bookmarks = function()
             if ui and ui.showBookmarks then
                 self:close()
@@ -358,6 +415,7 @@ function NowPlayingScreen:_buildLayout()
             end
         end,
     }
+    self.actions.refresh = action_fns.refresh
 
     local header_h = math.max(64, self:_scale(72))
     local header_btn_w = math.floor(sw * 0.28)
@@ -395,7 +453,7 @@ function NowPlayingScreen:_buildLayout()
         }
     end
 
-    local bar_h = math.max(14, self:_scale(16))
+    local bar_h = math.max(16, self:_scale(18))
     local progress_widget, fill_bar, empty_bar, prog_group, prog_bar
     if ok_prog and ProgressWidget then
         progress_widget = ProgressWidget:new{
@@ -434,7 +492,7 @@ function NowPlayingScreen:_buildLayout()
         }
     end
 
-    local gap = math.max(12, self:_scale(14))
+    local gap = math.max(10, self:_scale(12))
     local row1_h = math.max(84, self:_scale(98))
     local row2_h = math.max(68, self:_scale(76))
     local row3_h = math.max(64, self:_scale(70))
@@ -470,15 +528,17 @@ function NowPlayingScreen:_buildLayout()
         tracks_box,
     }
 
-    local w3 = math.floor((content_w - 3 * gap) / 4)
+    local w3 = math.floor((content_w - 4 * gap) / 5)
     local util_row2 = HorizontalGroup:new{
-        self:_makeButtonBox("bookmarks", _("Bookmarks"), w3, row3_h, 17, false),
+        self:_makeButtonBox("prev_chapter", _("< Ch"), w3, row3_h, 16, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("refresh", _("Refresh"), w3, row3_h, 17, false),
+        self:_makeButtonBox("bookmarks", _("Marks"), w3, row3_h, 16, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("stop", _("Stop"), w3, row3_h, 17, false),
+        self:_makeButtonBox("stop", _("Stop"), w3, row3_h, 16, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 17, false),
+        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 16, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("next_chapter", _("Ch >"), w3, row3_h, 16, false),
     }
 
     local title_w = TextBoxWidget:new{
@@ -511,7 +571,8 @@ function NowPlayingScreen:_buildLayout()
     }
     local time_summary_w = TextWidget:new{
         text = vm.time_summary,
-        face = Font:getFace("smallinfofont", 16),
+        face = Font:getFace("smallinfofont", 15),
+        max_width = content_w,
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
 
@@ -564,14 +625,19 @@ function NowPlayingScreen:_buildLayout()
     self:_registerZone("tracks", x, row2_y, w4, row2_h, action_fns.tracks)
 
     x = pad_x
-    self:_registerZone("bookmarks", x, row3_y, w3, row3_h, action_fns.bookmarks)
+    self:_registerZone("prev_chapter", x, row3_y, w3, row3_h, action_fns.prev_chapter)
     x = x + w3 + gap
-    self:_registerZone("refresh", x, row3_y, w3, row3_h, action_fns.refresh)
+    self:_registerZone("bookmarks", x, row3_y, w3, row3_h, action_fns.bookmarks)
     x = x + w3 + gap
     self:_registerZone("stop", x, row3_y, w3, row3_h, action_fns.stop)
     x = x + w3 + gap
     self:_registerZone("settings", x, row3_y, w3, row3_h, action_fns.settings)
+    x = x + w3 + gap
+    self:_registerZone("next_chapter", x, row3_y, w3, row3_h, action_fns.next_chapter)
     self:_registerZone("bluetooth_banner", pad_x, header_h + 10, content_w, math.floor(top_space * 0.85), action_fns.bluetooth)
+
+    self._prog_bar = prog_bar
+    self._prog_zone = { x = pad_x, y = prog_y, w = content_w, h = bar_h }
 
     local meta_center = CenterContainer:new{
         dimen = Geom:new{ w = sw, h = top_space },
@@ -649,10 +715,12 @@ function NowPlayingScreen:_buildLayout()
 end
 
 function NowPlayingScreen:init()
+    self.now_fn = self.now_fn or os.time
     self.screen = self.screen or Screen
     self.sw = self.sw or (self.screen and self.screen.getWidth and self.screen:getWidth()) or 1072
     self.sh = self.sh or (self.screen and self.screen.getHeight and self.screen:getHeight()) or 1448
     self._closed = false
+    self._last_interaction_at = self.now_fn()
     self._refresh_fn = function()
         self:_onRefreshTick()
     end
@@ -671,8 +739,35 @@ function NowPlayingScreen:init()
     }
 end
 
+function NowPlayingScreen:_checkAutoSleep()
+    if self._closed then
+        return false
+    end
+    local ui = self.ui_controller
+    if not (ui and ui.showSleepScreen) or ui.dialog then
+        return false
+    end
+    if not self.engine or self.engine.state ~= "playing" then
+        return false
+    end
+    local timeout = tonumber(self.config and self.config:get("audio_auto_sleep_seconds")) or 0
+    if timeout <= 0 then
+        return false
+    end
+    local now = (self.now_fn and self.now_fn()) or os.time()
+    if (now - (self._last_interaction_at or now)) >= timeout then
+        self._last_interaction_at = now
+        ui:showSleepScreen()
+        return true
+    end
+    return false
+end
+
 function NowPlayingScreen:_onRefreshTick()
     if self._closed then
+        return
+    end
+    if self:_checkAutoSleep() then
         return
     end
     self:refreshView()
@@ -737,7 +832,7 @@ function NowPlayingScreen:updateCover()
     end
 end
 
---- Read tags for the current track once (network, small) and then show its cover.
+--- Read tags for the current track once (network, small) and then show its cover & chapters.
 function NowPlayingScreen:_maybeLoadCover()
     local engine = self.engine
     local track = engine and engine.currentTrack and engine:currentTrack()
@@ -748,13 +843,18 @@ function NowPlayingScreen:_maybeLoadCover()
         return
     end
     self._cover_checked_id = track.id
-    if not track.meta then
+    local had_meta = track.meta ~= nil
+    if not had_meta then
         pcall(function() engine:loadTrackMeta(track) end)
     end
     self:updateCover()
+    if not had_meta and track.meta and track.meta.chapters and #track.meta.chapters > 0 then
+        self:refreshView()
+    end
 end
 
 function NowPlayingScreen:onShow()
+    self._last_interaction_at = (self.now_fn and self.now_fn()) or os.time()
     if not self._closed and self.engine and self.engine:isActive() and UIManager.scheduleIn then
         UIManager:unschedule(self._refresh_fn)
         UIManager:scheduleIn(5, self._refresh_fn)
@@ -790,7 +890,32 @@ function NowPlayingScreen:triggerAction(action_id)
     return false
 end
 
+function NowPlayingScreen:_seekByProgressTap(pos)
+    local bd = (self._prog_bar and self._prog_bar.dimen) or self._prog_zone
+    if not (bd and bd.w and bd.w > 0) then
+        return false
+    end
+    local slop = self:_scale(24)
+    if pos.x < bd.x - 4 or pos.x > bd.x + bd.w + 4
+        or pos.y < bd.y - slop or pos.y > bd.y + (bd.h or 16) + slop then
+        return false
+    end
+    local total = self.engine and self.engine.getTotalSeconds and self.engine:getTotalSeconds()
+    local target = NowPlayingScreen.seekSecondsFromTap(pos.x, bd.x, bd.w, total)
+    if target == nil then
+        return false
+    end
+    if self.ui_controller and self.ui_controller._act then
+        self.ui_controller:_act(function() return self.engine:seekTo(target) end)
+    elseif self.engine and self.engine.seekTo then
+        self.engine:seekTo(target)
+        self:refreshView()
+    end
+    return true
+end
+
 function NowPlayingScreen:onTap(_, ges)
+    self._last_interaction_at = (self.now_fn and self.now_fn()) or os.time()
     local pos = ges and ges.pos
     if not pos then
         return true
@@ -807,6 +932,9 @@ function NowPlayingScreen:onTap(_, ges)
                 return true
             end
         end
+    end
+    if self:_seekByProgressTap(pos) then
+        return true
     end
     for _, z in ipairs(self.hit_zones or {}) do
         if pos.x >= z.x1 and pos.x <= z.x2 and pos.y >= z.y1 and pos.y <= z.y2 then

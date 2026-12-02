@@ -302,6 +302,17 @@ function Browser:_buildMenuItems()
         })
     end
 
+    if #self.stack == 1 and not self.search_mode and self.audio_ui and self.audio_ui.getResumeSummary then
+        local res_info = self.audio_ui:getResumeSummary()
+        if res_info then
+            table.insert(rows, {
+                text = _("Continue: ") .. res_info.label,
+                mandatory = res_info.mandatory,
+                _action = "resume_last_audio",
+            })
+        end
+    end
+
     local audio_count = 0
     for _, item in ipairs(self.current_items) do
         if item.is_audio then
@@ -575,6 +586,16 @@ function Browser:_onRowSelect(row)
         end
         return
     elseif row._action == "noop" then
+        return
+    elseif row._action == "resume_last_audio" then
+        if self.audio_ui then
+            if self.audio_ui.attach then
+                self.audio_ui:attach(self.config, self:getEffectiveApi(), self.progress)
+            end
+            if self.audio_ui.resumeLast then
+                self.audio_ui:resumeLast()
+            end
+        end
         return
     elseif row._action == "play_folder_audio" then
         local top = self.stack[#self.stack]

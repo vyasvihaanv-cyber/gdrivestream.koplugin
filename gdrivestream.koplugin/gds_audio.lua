@@ -869,16 +869,62 @@ function Audio:getTotalSeconds()
     return track.size / self:_bytesPerSec(track)
 end
 
+--- Speed-adjusted remaining seconds in track and (if known) current chapter.
+function Audio.computeEta(pos_seconds, total_seconds, speed, chapter_end_seconds)
+    speed = tonumber(speed) or 1.0
+    if speed <= 0 then speed = 1.0 end
+    local pos = tonumber(pos_seconds) or 0
+    local rem_track = nil
+    if total_seconds and total_seconds > 0 then
+        rem_track = math.max(0, (total_seconds - pos) / speed)
+    end
+    local rem_chapter = nil
+    if chapter_end_seconds and chapter_end_seconds > 0 then
+        rem_chapter = math.max(0, (chapter_end_seconds - pos) / speed)
+    end
+    return rem_track, rem_chapter
+end
+
+function Audio:getCurrentChapterInfo()
+    local chapters = self:getChapters()
+    if #chapters == 0 then
+        return nil
+    end
+    local pos = self:getPositionSeconds()
+    local idx = Tags.chapterAt(chapters, pos) or 1
+    local ch = chapters[idx]
+    local next_ch = chapters[idx + 1]
+    local total = self:getTotalSeconds()
+    local end_sec = next_ch and next_ch.start or total
+    local title = (ch.title and ch.title ~= "") and ch.title or ("Chapter " .. tostring(idx))
+    return {
+        index = idx,
+        count = #chapters,
+        title = title,
+        start_seconds = ch.start,
+        end_seconds = end_sec,
+    }
+end
+
 function Audio:getStatus()
     local track = self:currentTrack()
+    local pos_s = self:getPositionSeconds()
+    local tot_s = self:getTotalSeconds()
+    local ch_info = self:getCurrentChapterInfo()
+    local rem_track, rem_ch = Audio.computeEta(pos_s, tot_s, self.speed, ch_info and ch_info.end_seconds or nil)
     return {
         state = self.state,
         title = self.title,
         track_name = track and track.name or nil,
         track_index = self.index,
         track_count = #self.tracks,
-        pos_seconds = self:getPositionSeconds(),
-        total_seconds = self:getTotalSeconds(),
+        pos_seconds = pos_s,
+        total_seconds = tot_s,
+        remaining_seconds = rem_track,
+        chapter_index = ch_info and ch_info.index or nil,
+        chapter_count = ch_info and ch_info.count or nil,
+        chapter_title = ch_info and ch_info.title or nil,
+        chapter_remaining_seconds = rem_ch,
         buffer_bytes = self.queue_bytes,
         speed = self.speed,
         player_name = self.player_spec and self.player_spec.name or nil,
@@ -1461,6 +1507,7 @@ function Audio:_tick()
     end
 
     self:pollBluetoothButtons()
+    self:checkBluetoothDisconnect(now)
 
     if now - (self.last_save or now) >= SAVE_INTERVAL then
         self:_saveProgress()
@@ -1469,6 +1516,36 @@ function Audio:_tick()
     if self.state == "buffering" or self.state == "playing" then
         self:_schedule(self:_nextTickDelay(handle, pipe_full), self._tick_fn)
     end
+end
+
+--- Auto-pause if Bluetooth headphones were connected during playback and drop out.
+function Audio:checkBluetoothDisconnect(now)
+    if self.config and self.config:get("audio_bt_autopause") == false then
+        return false
+    end
+    if not ok_bt or not Bluetooth or self.state ~= "playing" then
+        return false
+    end
+    now = now or self.now_fn()
+    if self._bt_check_at and (now - self._bt_check_at) < 4 then
+        return false
+    end
+    self._bt_check_at = now
+    local ok_st, bst = pcall(Bluetooth.getStatus, self.bt_opts)
+    if not ok_st or type(bst) ~= "table" or not bst.supported then
+        return false
+    end
+    if bst.connected then
+        self._bt_was_connected = true
+        return false
+    end
+    if self._bt_was_connected then
+        self._bt_was_connected = false
+        self:pause()
+        self:_emit("info", "Bluetooth headphones disconnected: playback paused.")
+        return true
+    end
+    return false
 end
 
 function Audio:handleAvrcpAction(action)
@@ -1555,6 +1632,8 @@ function Audio:play(tracks, index, opts)
     self.folder_id = opts.folder_id
     self.title = opts.title or tracks[1].name
     self.speed = tonumber(opts.speed) or tonumber(self.config and self.config:get("audio_speed")) or 1.0
+    self._bt_was_connected = false
+    self._bt_check_at = 0
 
     if ok_bt and Bluetooth then
         pcall(function()

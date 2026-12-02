@@ -273,6 +273,64 @@ function AudioUI:startSingle(item)
     }, false)
 end
 
+--- Return { label, mandatory } for the active or most-recent audiobook, or nil.
+function AudioUI:getResumeSummary()
+    local eng = self.engine
+    if eng and eng:currentTrack() then
+        local st = eng:getStatus()
+        local label = tostring(st.title or st.track_name or "Audiobook")
+        local pos = Audio.formatTime(st.pos_seconds or 0)
+        return {
+            label = label,
+            mandatory = (st.state == "playing" and _("Playing") or _("Resume")) .. " · " .. pos,
+        }
+    end
+    local recents = self.config and self.config.listRecentAudio and self.config:listRecentAudio() or {}
+    local first = recents[1]
+    if first and first.rec then
+        local rec = first.rec
+        return {
+            label = tostring(rec.title or rec.track_name or "Audiobook"),
+            mandatory = _("Resume") .. " · " .. Audio.formatTime(rec.pos_seconds or 0),
+        }
+    end
+    return nil
+end
+
+--- Immediately open/resume the active track or the most recent audiobook.
+function AudioUI:resumeLast()
+    local eng = self.engine
+    if eng and eng:currentTrack() then
+        if eng.state ~= "playing" and eng.state ~= "buffering" then
+            eng:resume()
+        end
+        return self:showNowPlaying()
+    end
+    local recents = self.config and self.config.listRecentAudio and self.config:listRecentAudio() or {}
+    local first = recents[1]
+    if not (first and first.rec) then
+        UIManager:show(InfoMessage:new{ text = _("No recent audiobook to resume."), timeout = 2 })
+        return nil
+    end
+    local rec = first.rec
+    if rec.kind == "folder" and rec.folder_id then
+        self:startFolder(rec.folder_id, rec.title)
+        return true
+    elseif rec.track_id and self.api and self.api.getFileMetadata then
+        self:_runOnline(function()
+            local item, err = self.api:getFileMetadata(rec.track_id)
+            if not item then
+                UIManager:show(InfoMessage:new{ text = _("Failed to load file:\n") .. tostring(err) })
+                return
+            end
+            item.is_audio = true
+            self:startSingle(item)
+        end)
+        return true
+    end
+    return nil
+end
+
 function AudioUI:showRecent()
     local recents = self.config:listRecentAudio()
     if #recents == 0 then
@@ -534,6 +592,9 @@ function AudioUI:showSleepScreen(opts)
         on_unlock = function()
             if self.sleep_screen == ss then
                 self.sleep_screen = nil
+            end
+            if self.now_playing_screen and self.now_playing_screen.now_fn then
+                self.now_playing_screen._last_interaction_at = self.now_playing_screen.now_fn()
             end
             if opts.reopen_player ~= false and self.engine:currentTrack() then
                 self:showNowPlaying()
@@ -1015,6 +1076,17 @@ function AudioUI:showSettings()
                         self:showSettings()
                     end,
                 },
+                {
+                    text = string.format(_("Next-track prefetch: %s"),
+                        (tonumber(cfg:get("audio_prefetch_kb")) or 0) > 0
+                            and (tostring(tonumber(cfg:get("audio_prefetch_kb"))) .. " KB")
+                            or _("Off")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        cfg:set("audio_prefetch_kb", cycle({ 0, 512, 1024, 2048, 4096 }, tonumber(cfg:get("audio_prefetch_kb"))))
+                        self:showSettings()
+                    end,
+                },
             },
             {
                 {
@@ -1035,6 +1107,35 @@ function AudioUI:showSettings()
                 },
             },
             {
+                {
+                    text = _("Smart rewind: ") .. (cfg:get("audio_smart_rewind") ~= false and _("ON") or _("OFF")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        cfg:set("audio_smart_rewind", cfg:get("audio_smart_rewind") == false)
+                        self:showSettings()
+                    end,
+                },
+                {
+                    text = string.format(_("Auto sleep: %s"),
+                        (tonumber(cfg:get("audio_auto_sleep_seconds")) or 0) > 0
+                            and (tostring(tonumber(cfg:get("audio_auto_sleep_seconds"))) .. "s")
+                            or _("Off")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        cfg:set("audio_auto_sleep_seconds", cycle({ 0, 30, 60, 120, 300 }, tonumber(cfg:get("audio_auto_sleep_seconds"))))
+                        self:showSettings()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("BT disconnect pause: ") .. (cfg:get("audio_bt_autopause") ~= false and _("ON") or _("OFF")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        cfg:set("audio_bt_autopause", cfg:get("audio_bt_autopause") == false)
+                        self:showSettings()
+                    end,
+                },
                 {
                     text = string.format(_("Fallback bitrate: %d kbps"), tonumber(cfg:get("audio_bitrate_kbps")) or 64),
                     callback = function()

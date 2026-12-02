@@ -70,8 +70,10 @@ Config.DEFAULTS = {
 
     -- Bluetooth controls & AVRCP headset buttons
     audio_bt_autoconnect = true,    -- Attempt to enable/reconnect Bluetooth when starting audiobook
+    audio_bt_autopause = true,      -- Auto-pause playback if Bluetooth headphones disconnect
     audio_bt_device = "",           -- Preferred Bluetooth device MAC or name ("" = auto)
     audio_bt_avrcp = true,          -- Listen to Bluetooth headset play/pause/skip buttons while playing
+    audio_auto_sleep_seconds = 60,  -- Automatically dim & open audio sleep screen after N seconds idle on Now Playing (0 = off)
 
     -- Multi-account / multi-source Drive profiles
     profiles = {},                  -- Map of profile_id -> { id, name, auth_mode, ... }
