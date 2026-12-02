@@ -327,8 +327,14 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
         return makeKinampSpec(found.dir)
     end
 
-    if custom_cmd:sub(1, 1) == "/" and not custom_cmd:find("%s") then
-        local found, diag = KinAMP.findInstall({ dirs = { custom_cmd } })
+    local looks_like_path = not custom_cmd:find("%s") and (
+        custom_cmd:sub(1, 1) == "/"
+        or custom_cmd:find("/", 1, true) ~= nil
+        or custom_cmd:lower():match("%.koplugin$") ~= nil
+    )
+    if looks_like_path then
+        local normalized = (custom_cmd:sub(1, 1) == "/") and custom_cmd or ("/" .. custom_cmd)
+        local found, diag = KinAMP.findInstall({ dirs = { custom_cmd, normalized } })
         if found then
             if not KinAMP.supportsExt(ext) then
                 return nil, "KinAMP does not support ." .. ext .. " streams (use MP3, OGG, FLAC, WAV, AAC, or M4B/M4A)."
@@ -337,7 +343,8 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
         end
         local is_dir = ok_lfs and lfs and lfs.attributes and (
             lfs.attributes(custom_cmd, "mode") == "directory"
-            or lfs.attributes("/mnt/us" .. custom_cmd, "mode") == "directory"
+            or lfs.attributes(normalized, "mode") == "directory"
+            or lfs.attributes("/mnt/us" .. normalized, "mode") == "directory"
         )
         if is_dir or (type(diag) == "table" and (diag.plugin_only_dir or diag.gui_only_dir))
             or custom_cmd:lower():match("%.koplugin/?$") or custom_cmd:lower():find("kinamp", 1, true) then
@@ -1123,6 +1130,10 @@ function Audio:_tick()
         end
         if self.eof_sent or handle.finished_eos then
             return self:_onTrackFinished()
+        end
+        if self.player_spec and self.player_spec.kinamp then
+            return self:_fail("KinAMP exited unexpectedly while streaming ." .. tostring(track.ext or "?")
+                .. " (check KinAMP installation / Bluetooth output)")
         end
         return self:_fail("Audio player exited unexpectedly (unsupported format or bad command?)")
     end
