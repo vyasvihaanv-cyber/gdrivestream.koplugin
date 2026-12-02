@@ -185,6 +185,51 @@ function DriveAPI.normalizeItem(raw)
     }
 end
 
+function DriveAPI.naturalLess(a, b)
+    local sa = tostring(a or ""):lower()
+    local sb = tostring(b or ""):lower()
+    if sa == sb then
+        return false
+    end
+    local ia, ib = 1, 1
+    local la, lb = #sa, #sb
+    while ia <= la and ib <= lb do
+        local da = sa:match("^(%d+)", ia)
+        local db = sb:match("^(%d+)", ib)
+        if da and db then
+            local na, nb = tonumber(da), tonumber(db)
+            if na ~= nb then
+                return na < nb
+            end
+            if #da ~= #db then
+                return #da < #db
+            end
+            ia = ia + #da
+            ib = ib + #db
+        else
+            local ca, cb = sa:sub(ia, ia), sb:sub(ib, ib)
+            if ca ~= cb then
+                return ca < cb
+            end
+            ia = ia + 1
+            ib = ib + 1
+        end
+    end
+    return la < lb
+end
+
+function DriveAPI.naturalSortItems(items)
+    table.sort(items, function(a, b)
+        local fa = a.is_folder == true
+        local fb = b.is_folder == true
+        if fa ~= fb then
+            return fa
+        end
+        return DriveAPI.naturalLess(a.name, b.name)
+    end)
+    return items
+end
+
 function DriveAPI:new(config, opts)
     opts = opts or {}
     local o = {
@@ -194,10 +239,23 @@ function DriveAPI:new(config, opts)
         token_url = opts.token_url or DriveAPI.DEFAULT_TOKEN_URL,
         http_request = opts.http_request, -- optional injected requester for tests
         now_fn = opts.now_fn or os.time,
+        _ka_pool = {},
     }
     setmetatable(o, self)
     self.__index = self
     return o
+end
+
+function DriveAPI:closeConnections()
+    if not self._ka_pool then
+        return
+    end
+    for k, entry in pairs(self._ka_pool) do
+        self._ka_pool[k] = nil
+        if entry and entry.sock then
+            pcall(function() entry.sock:close() end)
+        end
+    end
 end
 
 local function extractHost(url)
@@ -217,8 +275,9 @@ local function isTrustedGoogleHost(host)
 end
 
 function DriveAPI:_performHttp(req)
-    if self.http_request then
-        return self.http_request(req)
+    local api = self
+    if api.http_request then
+        return api.http_request(req)
     end
     local url = req.url or ""
     local is_https = url:sub(1, 8):lower() == "https://"
@@ -233,9 +292,7 @@ function DriveAPI:_performHttp(req)
         socketutil:set_timeout(block_timeout, total_timeout)
     end
 
-    -- Kindle kernels are frequently built without IPv6; LuaSocket's default tcp()
-    -- switches to AF_INET6 on AAAA DNS records and fails with EAFNOSUPPORT
-    -- ("address family not supported by protocol"). Force tcp4 during the request.
+    -- Force IPv4 sockets cleanly during the request (avoids EAFNOSUPPORT on Kindle kernels without IPv6).
     local ok_sock, sock = pcall(require, "socket")
     local orig_tcp = ok_sock and type(sock) == "table" and sock.tcp or nil
     local orig_tcp4 = ok_sock and type(sock) == "table" and sock.tcp4 or nil
@@ -252,16 +309,159 @@ function DriveAPI:_performHttp(req)
         end
     end
 
-    local ok, res, code, headers, status = pcall(client.request, {
-        url = req.url,
-        method = req.method or "GET",
-        headers = req.headers,
-        source = req.source,
-        sink = req.sink,
-        redirect = false,
-        protocol = is_https and "any" or nil,
-        options = is_https and { "all", "no_sslv2", "no_sslv3" } or nil,
-    })
+    -- Persistent TLS Keep-Alive pool for idempotent GET requests when LuaSec (`ssl.wrap`) is available.
+    local ok_ssl, ssl_mod = pcall(require, "ssl")
+    local can_ka = (not req.source) and is_https and ok_ssl and type(ssl_mod) == "table" and ssl_mod.wrap
+        and http and http.request and ok_sock and type(sock) == "table" and (sock.tcp4 or sock.tcp)
+        and req.keep_alive ~= false
+
+    local function runWithKeepAlive(skip_pool)
+        local state = { sock = nil, pool_key = nil, reused = false, sock_failed = false }
+        local req_headers = {}
+        for hk, hv in pairs(req.headers or {}) do
+            req_headers[hk] = hv
+        end
+        if not req_headers["Connection"] and not req_headers["connection"] then
+            req_headers["Connection"] = "keep-alive"
+        end
+        local function create_fn()
+            local inner = nil
+            local cur_bt, cur_tt
+            local proxy = {}
+            function proxy:settimeout(t, mode)
+                if mode == "t" then cur_tt = t else cur_bt = t end
+                if inner and inner.settimeout then
+                    return inner:settimeout(t, mode)
+                end
+                return 1
+            end
+            function proxy:connect(host, port)
+                local pkey = tostring(host) .. ":" .. tostring(port)
+                state.pool_key = pkey
+                local now = (api.now_fn and api.now_fn()) or os.time()
+                local entry = (not skip_pool) and api._ka_pool and api._ka_pool[pkey] or nil
+                if entry and entry.sock and (now - (entry.last_used or 0)) < 40 then
+                    api._ka_pool[pkey] = nil
+                    inner = entry.sock
+                    state.reused = true
+                    if cur_bt and inner.settimeout then pcall(function() inner:settimeout(cur_bt, "b") end) end
+                    if cur_tt and inner.settimeout then pcall(function() inner:settimeout(cur_tt, "t") end) end
+                    return 1
+                elseif entry then
+                    api._ka_pool[pkey] = nil
+                    if entry.sock then pcall(function() entry.sock:close() end) end
+                end
+                local ctor = sock.tcp4 or sock.tcp
+                local raw, cerr = ctor()
+                if not raw then
+                    return nil, cerr
+                end
+                if cur_bt and raw.settimeout then raw:settimeout(cur_bt, "b") end
+                if cur_tt and raw.settimeout then raw:settimeout(cur_tt, "t") end
+                local cok, cerr2 = raw:connect(host, port)
+                if not cok then
+                    pcall(function() raw:close() end)
+                    return nil, cerr2
+                end
+                local wrapped, werr = ssl_mod.wrap(raw, {
+                    mode = "client",
+                    protocol = "any",
+                    options = { "all", "no_sslv2", "no_sslv3" },
+                })
+                if not wrapped then
+                    pcall(function() raw:close() end)
+                    return nil, werr
+                end
+                if wrapped.sni then
+                    pcall(function() wrapped:sni(host) end)
+                end
+                local hok, herr = wrapped:dohandshake()
+                if not hok then
+                    pcall(function() wrapped:close() end)
+                    return nil, herr
+                end
+                inner = wrapped
+                if cur_bt and inner.settimeout then pcall(function() inner:settimeout(cur_bt, "b") end) end
+                if cur_tt and inner.settimeout then pcall(function() inner:settimeout(cur_tt, "t") end) end
+                return 1
+            end
+            function proxy:send(...)
+                if not inner then state.sock_failed = true; return nil, "closed" end
+                local sres, serr, partial = inner:send(...)
+                if not sres then state.sock_failed = true end
+                return sres, serr, partial
+            end
+            function proxy:receive(...)
+                if not inner then state.sock_failed = true; return nil, "closed" end
+                local rres, rerr, partial = inner:receive(...)
+                if not rres and rerr ~= "timeout" then state.sock_failed = true end
+                return rres, rerr, partial
+            end
+            function proxy:getstats() return inner and inner.getstats and inner:getstats() or 0, 0, 0 end
+            function proxy:setstats(...) return inner and inner.setstats and inner:setstats(...) or 1 end
+            function proxy:dirty() return inner and inner.dirty and inner:dirty() or false end
+            function proxy:getfd() return inner and inner.getfd and inner:getfd() or -1 end
+            function proxy:close()
+                state.sock = inner
+                return 1 -- Defer actual close until status & headers are checked
+            end
+            return proxy
+        end
+
+        local ok, res, code, headers, status = pcall(http.request, {
+            url = req.url,
+            method = req.method or "GET",
+            headers = req_headers,
+            sink = req.sink,
+            redirect = false,
+            create = create_fn,
+        })
+
+        local conn_hdr = nil
+        if type(headers) == "table" then
+            for hk, hv in pairs(headers) do
+                if tostring(hk):lower() == "connection" then
+                    conn_hdr = tostring(hv):lower()
+                    break
+                end
+            end
+        end
+
+        local healthy = ok and res and tonumber(code) ~= nil and not state.sock_failed and conn_hdr ~= "close"
+        if state.sock then
+            if healthy and state.pool_key and api._ka_pool then
+                if api._ka_pool[state.pool_key] and api._ka_pool[state.pool_key].sock ~= state.sock then
+                    pcall(function() api._ka_pool[state.pool_key].sock:close() end)
+                end
+                api._ka_pool[state.pool_key] = {
+                    sock = state.sock,
+                    last_used = (api.now_fn and api.now_fn()) or os.time(),
+                }
+            else
+                pcall(function() state.sock:close() end)
+            end
+        end
+        return ok, res, code, headers, status, state.reused
+    end
+
+    local ok, res, code, headers, status, reused
+    if can_ka then
+        ok, res, code, headers, status, reused = runWithKeepAlive(false)
+        if reused and (not ok or not res or tonumber(code) == nil) then
+            ok, res, code, headers, status = runWithKeepAlive(true)
+        end
+    else
+        ok, res, code, headers, status = pcall(client.request, {
+            url = req.url,
+            method = req.method or "GET",
+            headers = req.headers,
+            source = req.source,
+            sink = req.sink,
+            redirect = false,
+            protocol = is_https and "any" or nil,
+            options = is_https and { "all", "no_sslv2", "no_sslv3" } or nil,
+        })
+    end
 
     if orig_tcp then
         sock.tcp = orig_tcp
@@ -552,7 +752,7 @@ function DriveAPI:listFolder(folder_id, page_token)
     end
     local q = string.format("'%s' in parents and trashed = false", DriveAPI.escapeDriveQueryLiteral(fid))
     local sort_by = self.config:get("sort_by")
-    local order_by = (sort_by == "modified") and "folder,modifiedTime desc,name_natural" or "folder,name_natural"
+    local order_by = (sort_by == "modified") and "folder,modifiedTime desc,name" or "folder,name"
 
     local data, err = self:requestJson("GET", "/files", {
         q = q,
@@ -576,6 +776,11 @@ function DriveAPI:listFolder(folder_id, page_token)
                 table.insert(items, norm)
             end
         end
+    end
+
+    if sort_by ~= "modified" and (not page_token or page_token == "")
+        and (not data.nextPageToken or data.nextPageToken == "") then
+        DriveAPI.naturalSortItems(items)
     end
 
     return {
@@ -759,7 +964,7 @@ function DriveAPI:listAudioTracks(folder_id, max_tracks)
         local data, err = self:requestJson("GET", "/files", {
             q = q,
             fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)",
-            orderBy = "folder,name_natural",
+            orderBy = "folder,name",
             pageSize = "200",
             pageToken = token or "",
             supportsAllDrives = "true",
@@ -773,12 +978,13 @@ function DriveAPI:listAudioTracks(folder_id, max_tracks)
             if norm and norm.is_audio then
                 table.insert(tracks, norm)
                 if #tracks >= limit then
-                    return tracks
+                    break
                 end
             end
         end
         token = data.nextPageToken
-    until not token or token == ""
+    until #tracks >= limit or not token or token == ""
+    DriveAPI.naturalSortItems(tracks)
     return tracks
 end
 

@@ -386,7 +386,7 @@ function Browser:_onRowSelect(row)
     elseif row._action == "play_folder_audio" then
         local top = self.stack[#self.stack]
         if top and self.audio_ui then
-            self.audio_ui:startFolder(top.id, top.name)
+            self.audio_ui:startFolder(top.id, top.name, nil, self:_getCachedAudioTracks(top.id))
         end
         return
     end
@@ -405,11 +405,44 @@ function Browser:_onRowSelect(row)
         if self.search_mode or not top then
             self.audio_ui:startSingle(item)
         else
-            self.audio_ui:startFolder(top.id, top.name, item)
+            self.audio_ui:startFolder(top.id, top.name, item, self:_getCachedAudioTracks(top.id))
         end
     else
         self:streamAndOpen(item)
     end
+end
+
+function Browser:_getCachedAudioTracks(folder_id)
+    local source_items = nil
+    local top = self.stack[#self.stack]
+    if top and top.id == folder_id and not self.search_mode
+        and (not self.next_page_token or self.next_page_token == "") then
+        source_items = self.current_items
+    elseif self.folder_cache then
+        local cached = self.folder_cache[self:_folderCacheKey(folder_id)]
+        if cached and (os.time() - (cached.cached_at or 0)) < FOLDER_CACHE_TTL
+            and (not cached.next_page_token or cached.next_page_token == "") then
+            source_items = cached.items
+        end
+    end
+    if not source_items or #source_items == 0 then
+        return nil
+    end
+    local tracks = {}
+    for _, it in ipairs(source_items) do
+        if it.is_audio then
+            table.insert(tracks, it)
+        end
+    end
+    if #tracks == 0 then
+        return nil
+    end
+    if self.api and self.api.naturalLess then
+        table.sort(tracks, function(a, b)
+            return self.api.naturalLess(a.name, b.name)
+        end)
+    end
+    return tracks
 end
 
 function Browser:_onRowHold(row)
@@ -437,7 +470,7 @@ function Browser:_onRowHold(row)
                         enabled = self.audio_ui ~= nil,
                         callback = function()
                             UIManager:close(dlg)
-                            self.audio_ui:startFolder(item.id, item.name)
+                            self.audio_ui:startFolder(item.id, item.name, nil, self:_getCachedAudioTracks(item.id))
                         end,
                     },
                 },
@@ -497,7 +530,7 @@ function Browser:_onRowHold(row)
                         enabled = top ~= nil and not self.search_mode,
                         callback = function()
                             UIManager:close(dlg)
-                            self.audio_ui:startFolder(top.id, top.name, item)
+                            self.audio_ui:startFolder(top.id, top.name, item, self:_getCachedAudioTracks(top.id))
                         end,
                     },
                 },

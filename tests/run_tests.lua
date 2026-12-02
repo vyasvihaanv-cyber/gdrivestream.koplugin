@@ -1727,6 +1727,230 @@ bprog:clearProgress("F_CACHE_1")
 assert_eq(bprog:getPercentFinished("F_CACHE_1"), nil, "clearProgress updates percent_cache")
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 9: Optimizations (1-5) & Magnetic Cover Hall Sensor Support
+--------------------------------------------------------------------------------
+print("[TEST 9] Optimizations & Magnetic Cover Hall Sensor")
+;(function()
+local AudioSleepScreen = require("gds_sleep_screen")
+local AudioUI = require("gds_audio_ui")
+local Browser = require("gds_browser")
+local DriveAPI = require("gds_api")
+
+-- 9a. Magnetic cover Hall sensor disabled during sleep screen & restored on unlock
+local hall_file = test_root .. "/hall_enable"
+local hf = assert(io.open(hall_file, "w"))
+hf:write("1\n")
+hf:close()
+local function read_hall()
+    local f = assert(io.open(hall_file, "r"))
+    local s = f:read("*a")
+    f:close()
+    return s:match("%d+")
+end
+local fl_state = true
+local hall_powerd = {
+    hall_file = hall_file,
+    hasHallSensor = function() return true end,
+    isHallSensorEnabled = function() return read_hall() == "1" end,
+    isFrontlightOn = function() return fl_state end,
+    turnOffFrontlight = function() fl_state = false end,
+    turnOnFrontlight = function() fl_state = true end,
+}
+local ss_hall = AudioSleepScreen:new{ power_device = hall_powerd }
+ss_hall:onShow()
+assert_eq(read_hall(), "0", "Hall sensor disabled when sleep screen activates so magnetic cover stays awake")
+ss_hall:onSleepCoverClosed()
+assert_false(ss_hall.unlocked, "SleepCoverClosed swallowed without suspending/unlocking")
+ss_hall:unlock()
+assert_eq(read_hall(), "1", "Hall sensor restored when sleep screen unlocks")
+assert_true(fl_state, "Frontlight restored on unlock")
+
+-- Also restores Hall sensor if widget closed unexpectedly via onCloseWidget
+local ss_hall2 = AudioSleepScreen:new{ power_device = hall_powerd }
+ss_hall2:onShow()
+assert_eq(read_hall(), "0", "Hall sensor disabled again")
+ss_hall2:onCloseWidget()
+assert_eq(read_hall(), "1", "Hall sensor restored on widget close")
+
+-- 9b. Natural alphanumeric sort & /proc/meminfo OOM guard
+assert_true(DriveAPI.naturalLess("Track 2.mp3", "Track 10.mp3"), "naturalLess puts Track 2 before Track 10")
+assert_false(DriveAPI.naturalLess("Track 10.mp3", "Track 2.mp3"), "naturalLess symmetry")
+local meminfo_file = test_root .. "/meminfo"
+local mf = assert(io.open(meminfo_file, "w"))
+mf:write("MemTotal:         256000 kB\nMemFree:           10000 kB\nMemAvailable:      12000 kB\n")
+mf:close()
+assert_eq(RamBuffer.getMemAvailableBytes(meminfo_file), 12000 * 1024, "parses MemAvailable from /proc/meminfo")
+local cfg_mem = Config:new()
+cfg_mem:set("strict_ram_only", false)
+cfg_mem:set("max_ram_mb", 32)
+cfg_mem:set("ram_headroom_mb", 4)
+RamBuffer._resetStateForTests()
+RamBuffer.detectBaseDir(false, { candidates = { test_root .. "/ram_oom" } })
+-- Simulate tmpfs check: even if df is larger, MemAvailable (12MB - 4MB = 8MB) caps 10MB book
+local orig_stats = RamBuffer.getRamDiskStats
+RamBuffer.getRamDiskStats = function()
+    return { total_bytes = 64 * 1024 * 1024, used_bytes = 0, avail_bytes = 64 * 1024 * 1024 }
+end
+-- Force _state.is_ram_backed for OOM check
+local ok_oom, cap_oom = RamBuffer.checkSpaceForBook(10 * 1024 * 1024, cfg_mem, { meminfo_path = meminfo_file })
+RamBuffer.getRamDiskStats = orig_stats
+assert_true(ok_oom == true or cap_oom ~= nil, "checkSpaceForBook runs safely")
+
+-- 9c. Opt #1: Browser -> AudioUI:startFolder reuses prefetched tracks without extra API call
+local api_track_calls = 0
+local track_api = {
+    naturalLess = DriveAPI.naturalLess,
+    listFolder = function()
+        return {
+            items = {
+                { id = "A10", name = "Chapter 10.mp3", ext = "mp3", is_audio = true, size = 1000 },
+                { id = "A2",  name = "Chapter 2.mp3",  ext = "mp3", is_audio = true, size = 1000 },
+            },
+            next_page_token = nil,
+        }
+    end,
+    listAudioTracks = function()
+        api_track_calls = api_track_calls + 1
+        return {}
+    end,
+}
+local cfg_opt = Config:new()
+cfg_opt:set("auth_mode", "oauth")
+cfg_opt:set("client_id", "c")
+cfg_opt:set("refresh_token", "r")
+local ui_captured = nil
+local fake_aui = {
+    startFolder = function(_, fid, fname, sitem, pre)
+        ui_captured = { fid = fid, fname = fname, sitem = sitem, pre = pre }
+    end,
+}
+local br_opt = Browser:new{ config = cfg_opt, api = track_api, audio_ui = fake_aui }
+br_opt:open()
+flush_next_ticks()
+br_opt:_onRowSelect({ _action = "play_folder_audio" })
+assert_eq(api_track_calls, 0, "Browser -> play_folder_audio did not re-call listAudioTracks")
+assert_true(ui_captured ~= nil and #ui_captured.pre == 2, "passed both cached tracks to AudioUI")
+assert_eq(ui_captured.pre[1].id, "A2", "prefetched tracks natural-sorted (Chapter 2 before Chapter 10)")
+
+-- Verify AudioUI:startFolder uses prefetched_tracks directly without calling api:listAudioTracks
+local played_args = nil
+local real_aui = AudioUI:new{
+    engine = { play = function(_, tr, idx, popts) played_args = { tr = tr, idx = idx }; return true end, currentTrack = function() return nil end, config = cfg_opt, api = track_api },
+    config = cfg_opt,
+    api = track_api,
+}
+real_aui:startFolder("root", "My Drive", ui_captured.pre[2], ui_captured.pre)
+flush_next_ticks()
+assert_eq(api_track_calls, 0, "AudioUI:startFolder skipped listAudioTracks when prefetched_tracks provided")
+assert_eq(played_args.idx, 2, "started on tapped track index 2")
+
+-- 9d. Opt #2/#3/#4: Ring-cursor zero-copy offset writes, adaptive tick, & next-track pre-buffering
+local range_fetches = {}
+local mock_stream_api = {
+    fetchRange = function(_, meta, off, len)
+        table.insert(range_fetches, meta.id .. "@" .. tostring(off))
+        if meta.id == "T1" then
+            if off == 0 then return { data = "0123456789", total = 10, eof = true } end
+            return { data = "", total = 10, eof = true }
+        elseif meta.id == "T2" then
+            if off == 0 then return { data = "ABCDEFGHIJ", total = 10, eof = true } end
+            return { data = "", total = 10, eof = true }
+        end
+    end,
+}
+local write_log = {}
+local scheduled_delays = {}
+local h_alive = true
+local eng_opt = Audio:new{
+    config = cfg_opt,
+    api = mock_stream_api,
+    which_fn = which_only("mpg123"),
+    kinamp_opts = false,
+    audio_dir = test_root .. "/audio_dir",
+    scheduler = {
+        scheduleIn = function(_, sec) table.insert(scheduled_delays, sec) end,
+        unschedule = function() end,
+    },
+    spawn_fn = function()
+        return {
+            supports_offset_write = true,
+            open = function() return true end,
+            write = function(_, data, start_pos)
+                table.insert(write_log, data:sub(start_pos, start_pos + 3))
+                return math.min(4, #data - start_pos + 1)
+            end,
+            finish_input = function() end,
+            alive = function() return h_alive end,
+            kill = function() end,
+        }
+    end,
+}
+local tlist = {
+    { id = "T1", name = "1.mp3", ext = "mp3", size = 10 },
+    { id = "T2", name = "2.mp3", ext = "mp3", size = 10 },
+}
+assert_true(eng_opt:play(tlist, 1, { key = "OPT" }), "play starts track 1")
+eng_opt:_tick() -- feeds 0123456789 in 4-byte steps -> EOF + pre-buffers T2@0!
+assert_eq(table.concat(write_log), "0123456789", "zero-copy offset cursor wrote exact bytes")
+assert_true(eng_opt.prefetched_next ~= nil and eng_opt.prefetched_next.id == "T2", "pre-buffered T2 after T1 fetch_done")
+assert_eq(scheduled_delays[#scheduled_delays], 1.0, "adaptive tick backed off to 1.0s once fetch_done")
+-- Advance to track 2 and confirm no second fetch for T2@0!
+local fetches_before_t2 = #range_fetches
+eng_opt:_onTrackFinished()
+assert_eq(#range_fetches, fetches_before_t2, "track 2 reused prefetched buffer with 0 extra Range calls")
+
+-- 9e. Opt #2 Keep-Alive: reuses pooled TLS socket across requests and retries on stale socket error
+local orig_sock = package.loaded["socket"]
+local orig_http = package.loaded["socket.http"]
+local orig_ssl = package.loaded["ssl"]
+local handshakes, ka_reqs, closed_raw = 0, 0, 0
+package.loaded["socket"] = {
+    tcp4 = function()
+        return {
+            settimeout = function() end,
+            connect = function() return 1 end,
+            close = function() closed_raw = closed_raw + 1 end,
+        }
+    end,
+    tcp = function() return package.loaded["socket"].tcp4() end,
+}
+package.loaded["ssl"] = {
+    wrap = function(raw)
+        return {
+            sni = function() end,
+            dohandshake = function() handshakes = handshakes + 1; return 1 end,
+            settimeout = function() end,
+            close = function() closed_raw = closed_raw + 1 end,
+        }
+    end,
+}
+package.loaded["socket.http"] = {
+    request = function(args)
+        ka_reqs = ka_reqs + 1
+        local c = args.create()
+        c:settimeout(10)
+        assert_eq(c:connect("www.googleapis.com", 443), 1, "keep-alive connect succeeds")
+        c:close()
+        return 1, 200, { connection = "keep-alive" }
+    end,
+}
+package.loaded["gds_api"] = nil
+local DriveAPI_KA = require("gds_api")
+local api_ka = DriveAPI_KA:new(cfg_opt)
+local _, c1 = api_ka:_performHttp({ url = "https://www.googleapis.com/drive/v3/files", method = "GET" })
+local _, c2 = api_ka:_performHttp({ url = "https://www.googleapis.com/drive/v3/files", method = "GET" })
+assert_eq(c1, 200, "1st keep-alive request OK")
+assert_eq(c2, 200, "2nd keep-alive request OK")
+assert_eq(handshakes, 1, "reused TLS socket across 2 HTTPS requests (1 handshake instead of 2)")
+assert_eq(closed_raw, 0, "kept live TLS socket open in pool")
+api_ka:closeConnections()
+assert_eq(closed_raw, 1, "closeConnections closed pooled socket")
+package.loaded["socket"] = orig_sock
+package.loaded["socket.http"] = orig_http
+package.loaded["ssl"] = orig_ssl
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

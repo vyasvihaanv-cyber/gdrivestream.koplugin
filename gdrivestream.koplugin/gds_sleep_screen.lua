@@ -40,7 +40,7 @@ AudioSleepScreen.KEEPALIVE_INTERVAL = 45
 AudioSleepScreen.active_instance = nil
 
 local function defaultHintText()
-    return _("Unlock: press the power button, or tap the 4 corner buttons in order (1 -> 2 -> 3 -> 4).")
+    return _("Magnetic cover sleep paused while locked.\nUnlock: press Power or tap corners 1 -> 2 -> 3 -> 4.")
 end
 
 --- Map screen coordinates `(x, y)` into corner index 1..4 (clockwise from top-left) or nil.
@@ -222,8 +222,80 @@ function AudioSleepScreen:init()
         Power = { { "Power" } },
         PowerPress = { { "PowerPress" } },
         PowerRelease = { { "PowerRelease" } },
+        SleepCoverClosed = { { "SleepCoverClosed" } },
         Back = { { "Back" } },
     }
+end
+
+local function writeSysfsFlag(path, val)
+    if not path or path == "" then
+        return false
+    end
+    local ok_util, ffiUtil = pcall(require, "ffi/util")
+    if ok_util and ffiUtil and ffiUtil.writeToSysfs then
+        local ok = pcall(ffiUtil.writeToSysfs, val, path)
+        if ok then
+            return true
+        end
+    end
+    local fh = io.open(path, "w")
+    if not fh then
+        return false
+    end
+    fh:write(tostring(val) .. "\n")
+    fh:close()
+    return true
+end
+
+function AudioSleepScreen:_disableHallSensor()
+    local powerd = self:_getPowerD()
+    if not powerd then
+        return
+    end
+    local has_hall = false
+    if powerd.hasHallSensor then
+        local ok, v = pcall(function() return powerd:hasHallSensor() end)
+        has_hall = ok and v
+    elseif powerd.hall_file then
+        has_hall = true
+    end
+    if not has_hall then
+        return
+    end
+    local enabled = true
+    if powerd.isHallSensorEnabled then
+        local ok, v = pcall(function() return powerd:isHallSensorEnabled() end)
+        enabled = ok and v or false
+    end
+    if not enabled then
+        return
+    end
+    self.hall_was_enabled = true
+    self.hall_used_toggle = false
+    if powerd.hall_file and writeSysfsFlag(powerd.hall_file, 0) then
+        logger.dbg("GDriveStream: Temporarily paused magnetic cover sensor:", powerd.hall_file)
+    elseif powerd.onToggleHallSensor then
+        self.hall_used_toggle = true
+        pcall(function() powerd:onToggleHallSensor(false) end)
+    end
+end
+
+function AudioSleepScreen:_restoreHallSensor()
+    if not self.hall_was_enabled then
+        return
+    end
+    local powerd = self:_getPowerD()
+    self.hall_was_enabled = false
+    local used_toggle = self.hall_used_toggle
+    self.hall_used_toggle = false
+    if not powerd then
+        return
+    end
+    if powerd.hall_file and not used_toggle and writeSysfsFlag(powerd.hall_file, 1) then
+        logger.dbg("GDriveStream: Restored magnetic cover sensor:", powerd.hall_file)
+    elseif powerd.onToggleHallSensor then
+        pcall(function() powerd:onToggleHallSensor(true) end)
+    end
 end
 
 function AudioSleepScreen:_turnOffBacklight()
@@ -280,6 +352,7 @@ end
 function AudioSleepScreen:onShow()
     AudioSleepScreen.active_instance = self
     self:_turnOffBacklight()
+    self:_disableHallSensor()
     local powerd = self:_getPowerD()
     if powerd and powerd.resetT1Timeout and UIManager and UIManager.scheduleIn then
         pcall(function() powerd:resetT1Timeout() end)
@@ -349,6 +422,7 @@ function AudioSleepScreen:onPan() return true end
 function AudioSleepScreen:onDoubleTap() return true end
 function AudioSleepScreen:onTwoFingerTap() return true end
 function AudioSleepScreen:onBack() return true end
+function AudioSleepScreen:onSleepCoverClosed() return true end
 
 function AudioSleepScreen:onPower()
     logger.dbg("GDriveStream: Unlocking audio sleep screen via Power key")
@@ -393,6 +467,7 @@ function AudioSleepScreen:unlock()
     if UIManager and UIManager.unschedule then
         pcall(function() UIManager:unschedule(self._keepalive_fn) end)
     end
+    self:_restoreHallSensor()
     self:_restoreBacklight()
     if UIManager and UIManager.close then
         UIManager:close(self)
@@ -414,6 +489,7 @@ function AudioSleepScreen:onCloseWidget()
     if AudioSleepScreen.active_instance == self then
         AudioSleepScreen.active_instance = nil
     end
+    self:_restoreHallSensor()
     self:_restoreBacklight()
 end
 

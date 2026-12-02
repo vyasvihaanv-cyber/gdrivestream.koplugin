@@ -131,7 +131,7 @@ KOReader has no audio decoder or speaker driver, and Kindles have no internal sp
 
 #### Now Playing Controls & Audiobook Settings
 
-- **Now Playing buttons:** `⏮` (previous track), `⏪ 30s`, `⏸ Pause` / `▶ Play`, `30s ⏩`, `⏭` (next track), **Vol %** (with KinAMP) or **Speed ×** (with `mplayer`/`sox`/`ffplay`), **Sleep timer** (15–90 min), **Tracks…**, **Refresh**, **Stop & forget RAM** (saves position and stops player), **Close** (keeps playing in background), and **Sleep screen** (turns off the frontlight, keeps audio playing while locking touches behind a `"Playing audio"` screen; unlock by pressing the **Power** button or tapping the **4 corner buttons in order `1 → 2 → 3 → 4`** clockwise from Top-Left).
+- **Now Playing buttons:** `⏮` (previous track), `⏪ 30s`, `⏸ Pause` / `▶ Play`, `30s ⏩`, `⏭` (next track), **Vol %** (with KinAMP) or **Speed ×** (with `mplayer`/`sox`/`ffplay`), **Sleep timer** (15–90 min), **Tracks…**, **Refresh**, **Stop & forget RAM** (saves position and stops player), **Close** (keeps playing in background), and **Sleep screen** (turns off the frontlight and temporarily pauses Kindle's magnetic sleep cover sensor so you can close the cover while listening; displays `"Playing audio"` and unlocks when you press **Power** or tap the **4 corner buttons in order `1 → 2 → 3 → 4`** clockwise from Top-Left, restoring the frontlight and magnetic cover).
 - **Audiobook Settings…:** Check player & RAM, override player command (leave empty for auto-detect, enter `kinamp` to force KinAMP, or enter a custom stdin command with `{ext}`, `{speed}`, `{ss}`), RAM read-ahead (`512–8192 KB`), Skip step (`10–60 s`), Resume rewind (`0–30 s`), Fallback bitrate (`32–192 kbps`).
 
 #### Format Behavior

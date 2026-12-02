@@ -451,11 +451,35 @@ function RamBuffer.extractFileIdFromPath(path)
     return id
 end
 
+--- Parse `/proc/meminfo` for safely available kernel RAM (`MemAvailable`, or `MemFree` + `Cached` fallback).
+function RamBuffer.getMemAvailableBytes(meminfo_path)
+    local fh = io.open(meminfo_path or "/proc/meminfo", "r")
+    if not fh then
+        return nil
+    end
+    local content = fh:read("*a")
+    fh:close()
+    if not content or content == "" then
+        return nil
+    end
+    local avail_kb = tonumber(content:match("MemAvailable:%s*(%d+)%s*kB"))
+    if avail_kb then
+        return avail_kb * 1024
+    end
+    local free_kb = tonumber(content:match("MemFree:%s*(%d+)%s*kB")) or 0
+    local cached_kb = tonumber(content:match("Cached:%s*(%d+)%s*kB")) or 0
+    if free_kb + cached_kb > 0 then
+        return (free_kb + cached_kb) * 1024
+    end
+    return nil
+end
+
 --- Check whether a book of `expected_bytes` fits safely in RAM tmpfs without risking OOM.
 -- Returns: ok (bool), max_allowed_bytes (number), reason_or_nil (string)
-function RamBuffer.checkSpaceForBook(expected_bytes, config)
+function RamBuffer.checkSpaceForBook(expected_bytes, config, opts)
+    opts = opts or {}
     local strict = config:get("strict_ram_only") ~= false
-    local base_dir, _, err_msg = RamBuffer.getBaseDir(strict)
+    local base_dir, is_ram, err_msg = RamBuffer.getBaseDir(strict)
     if not base_dir then
         return false, 0, err_msg
     end
@@ -472,6 +496,17 @@ function RamBuffer.checkSpaceForBook(expected_bytes, config)
         local avail_after_purge = stats.avail_bytes + current_buf_bytes - headroom_bytes
         if avail_after_purge < effective_cap then
             effective_cap = avail_after_purge
+        end
+    end
+
+    -- Also guard against low physical RAM on 256 MB Kindles where tmpfs df shows plenty of cap
+    if is_ram and opts.meminfo_path ~= false then
+        local mem_avail = RamBuffer.getMemAvailableBytes(opts.meminfo_path)
+        if mem_avail then
+            local safe_mem = mem_avail + current_buf_bytes - headroom_bytes
+            if safe_mem < effective_cap then
+                effective_cap = safe_mem
+            end
         end
     end
 

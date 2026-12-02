@@ -169,7 +169,35 @@ end
 
 --- Play every audio file of a Drive folder as one audiobook playlist.
 -- `start_item` (optional) is the specific track the user tapped.
-function AudioUI:startFolder(folder_id, folder_name, start_item)
+-- `prefetched_tracks` (optional) avoids a redundant Drive listing call when coming from Browser.
+function AudioUI:startFolder(folder_id, folder_name, start_item, prefetched_tracks)
+    local function startWithTracks(tracks)
+        if #tracks == 0 then
+            UIManager:show(InfoMessage:new{ text = _("No audio files in this folder.") })
+            return
+        end
+        local idx = 1
+        if start_item then
+            for i, t in ipairs(tracks) do
+                if t.id == start_item.id then
+                    idx = i
+                    break
+                end
+            end
+        end
+        self:_playWithResume(tracks, idx, {
+            key = folder_id,
+            kind = "folder",
+            folder_id = folder_id,
+            title = folder_name,
+        }, start_item ~= nil)
+    end
+
+    if type(prefetched_tracks) == "table" and #prefetched_tracks > 0 then
+        startWithTracks(prefetched_tracks)
+        return
+    end
+
     self:_runOnline(function()
         local loading = InfoMessage:new{ text = _("Reading audiobook folder…") }
         UIManager:show(loading)
@@ -180,25 +208,7 @@ function AudioUI:startFolder(folder_id, folder_name, start_item)
                 UIManager:show(InfoMessage:new{ text = _("Failed to list folder:\n") .. tostring(err) })
                 return
             end
-            if #tracks == 0 then
-                UIManager:show(InfoMessage:new{ text = _("No audio files in this folder.") })
-                return
-            end
-            local idx = 1
-            if start_item then
-                for i, t in ipairs(tracks) do
-                    if t.id == start_item.id then
-                        idx = i
-                        break
-                    end
-                end
-            end
-            self:_playWithResume(tracks, idx, {
-                key = folder_id,
-                kind = "folder",
-                folder_id = folder_id,
-                title = folder_name,
-            }, start_item ~= nil)
+            startWithTracks(tracks)
         end)
     end)
 end

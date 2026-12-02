@@ -305,6 +305,9 @@ function GDriveStream:onSuspend()
     if self.audio and self.audio:isActive() then
         self.audio:stop(true)
     end
+    if self.api and self.api.closeConnections then
+        self.api:closeConnections()
+    end
     if self.config and self.config:get("purge_on_suspend") then
         self:onFlushSettings()
         RamBuffer.purgeAll()
@@ -314,8 +317,15 @@ end
 --- Always wipe RAM buffer on KOReader exit.
 function GDriveStream:onExit()
     _exiting = true
+    local ok_ss, AudioSleepScreen = pcall(require, "gds_sleep_screen")
+    if ok_ss and AudioSleepScreen and AudioSleepScreen.active_instance then
+        pcall(function() AudioSleepScreen.active_instance:unlock() end)
+    end
     if self.audio then
         self.audio:stop(true)
+    end
+    if self.api and self.api.closeConnections then
+        self.api:closeConnections()
     end
     self:onFlushSettings()
     if self.browser then

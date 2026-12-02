@@ -506,7 +506,7 @@ function Audio.defaultSpawn(spec)
         .. spec.cmd .. " < " .. shellQuote(fifo)
     os.execute("sh -c " .. shellQuote(script) .. " &")
 
-    local h = { fd = -1, pipe_size = PIPE_DEFAULT_BYTES, fifo = fifo, pid_file = pid_file }
+    local h = { fd = -1, pipe_size = PIPE_DEFAULT_BYTES, fifo = fifo, pid_file = pid_file, supports_offset_write = true }
 
     function h:pid()
         self._pid = self._pid or readPid(pid_file)
@@ -533,11 +533,17 @@ function Audio.defaultSpawn(spec)
         return true
     end
 
-    function h:write(data)
+    function h:write(data, start_pos)
         if self.fd < 0 then
             return nil, "FIFO not open"
         end
-        local n = tonumber(ffi.C.write(self.fd, data, #data))
+        local s = start_pos or 1
+        local len = #data - s + 1
+        if len <= 0 then
+            return 0
+        end
+        local ptr = (s == 1) and data or (ffi.cast("const uint8_t *", data) + (s - 1))
+        local n = tonumber(ffi.C.write(self.fd, ptr, len))
         if n >= 0 then
             return n
         end
@@ -628,7 +634,11 @@ function Audio:new(opts)
         tracks = {},
         index = 0,
         queue = {},
+        queue_head = 1,
+        queue_tail = 0,
+        queue_head_pos = 1,
         queue_bytes = 0,
+        prefetched_next = nil,
         speed = tonumber(opts.config and opts.config:get("audio_speed")) or 1.0,
     }
     setmetatable(o, self)
@@ -853,7 +863,28 @@ end
 -- Stream lifecycle
 ---------------------------------------------------------------------------
 
-function Audio:_teardownStream()
+function Audio:_resetQueue()
+    self.queue = {}
+    self.queue_head = 1
+    self.queue_tail = 0
+    self.queue_head_pos = 1
+    self.queue_bytes = 0
+end
+
+function Audio:_queueEmpty()
+    return (self.queue_head or 1) > (self.queue_tail or 0)
+end
+
+function Audio:_enqueue(data)
+    if not data or #data == 0 then
+        return
+    end
+    self.queue_tail = (self.queue_tail or 0) + 1
+    self.queue[self.queue_tail] = data
+    self.queue_bytes = (self.queue_bytes or 0) + #data
+end
+
+function Audio:_teardownStream(keep_prefetch)
     self:_unschedule(self._tick_fn)
     if self.handle then
         pcall(function()
@@ -861,8 +892,10 @@ function Audio:_teardownStream()
         end)
         self.handle = nil
     end
-    self.queue = {}
-    self.queue_bytes = 0
+    self:_resetQueue()
+    if not keep_prefetch then
+        self.prefetched_next = nil
+    end
     self.connected = false
     self.eof_sent = false
     self.fetch_done = false
@@ -905,9 +938,15 @@ function Audio:_ensureTrackInfo(track)
     if track.info_ready then
         return true
     end
-    local res, err = self.api:fetchRange(track, 0, self:_chunkBytes())
-    if not res then
-        return nil, err
+    local res, err
+    if self.prefetched_next and self.prefetched_next.id == track.id then
+        res = self.prefetched_next
+        self.prefetched_next = nil
+    else
+        res, err = self.api:fetchRange(track, 0, self:_chunkBytes())
+        if not res then
+            return nil, err
+        end
     end
     if res.total and res.total > 0 then
         track.size = res.total
@@ -925,7 +964,7 @@ end
 --- (Re)start streaming `self.index` from `opts.start_seconds` or `opts.start_byte`.
 function Audio:_startStream(index, opts)
     opts = opts or {}
-    self:_teardownStream()
+    self:_teardownStream(opts.keep_prefetch)
     local track = self.tracks[index]
     if not track then
         return self:_fail("No such track")
@@ -1067,8 +1106,7 @@ function Audio:_startStream(index, opts)
     self.last_save = self.now_fn()
 
     if start_byte == 0 and track._head and #track._head > 0 then
-        table.insert(self.queue, track._head)
-        self.queue_bytes = #track._head
+        self:_enqueue(track._head)
         self.fetch_offset = #track._head
         if track._head_eof then
             self.fetch_done = true
@@ -1085,16 +1123,32 @@ end
 function Audio:_onTrackFinished()
     if self.index < #self.tracks then
         local nxt = self.index + 1
-        self:_teardownStream()
+        self:_teardownStream(true)
         self.index = nxt
         self:_saveProgress()
-        return self:_startStream(nxt, { start_byte = 0 })
+        return self:_startStream(nxt, { start_byte = 0, keep_prefetch = true })
     end
     self:_clearProgress()
     self:_teardownStream()
     self:_allowStandby()
     self.state = "finished"
     self:_emit("finished", self.title)
+end
+
+function Audio:_nextTickDelay(handle, pipe_full)
+    if not self.connected or self.state == "buffering" then
+        return TICK_SECONDS
+    end
+    if handle and handle.mode == "ram_file" then
+        return 1.0
+    end
+    if self.state == "playing" and (pipe_full or self.fetch_done) then
+        if self.fetch_done or self.queue_bytes >= math.floor(self:_bufferBytes() / 2) then
+            return 1.0
+        end
+        return 0.5
+    end
+    return TICK_SECONDS
 end
 
 function Audio:_tick()
@@ -1144,8 +1198,7 @@ function Audio:_tick()
         if res then
             self.fail_count = 0
             if #res.data > 0 then
-                table.insert(self.queue, res.data)
-                self.queue_bytes = self.queue_bytes + #res.data
+                self:_enqueue(res.data)
                 self.fetch_offset = self.fetch_offset + #res.data
             end
             if res.total and (not track.size or track.size == 0) then
@@ -1161,15 +1214,40 @@ function Audio:_tick()
                 return self:_fail("Network problem while streaming: " .. tostring(err))
             end
         end
+    elseif handle.mode ~= "ram_file" and self.connected and self.fetch_done and not self.prefetched_next
+        and self.index < #self.tracks and now >= self.next_fetch_at then
+        local nt = self.tracks[self.index + 1]
+        if nt and not KinAMP.FILE_EXTS[tostring(nt.ext or ""):lower()] and not nt.info_ready then
+            local pres = self.api:fetchRange(nt, 0, math.min(self:_chunkBytes(), 131072))
+            if pres and pres.data and #pres.data > 0 then
+                self.prefetched_next = {
+                    id = nt.id,
+                    data = pres.data,
+                    total = pres.total,
+                    eof = pres.eof,
+                }
+            else
+                -- Mark attempted so we do not hammer the network on every tick if offline
+                self.prefetched_next = { id = nt.id, data = "" }
+            end
+        end
     end
 
-    -- 4. Feed the player as much as its pipe / socket accepts (non-blocking)
+    -- 4. Feed the player as much as its pipe / socket accepts (non-blocking, zero-copy cursor)
+    local pipe_full = false
     if self.connected and handle.mode ~= "ram_file" then
         local iterations = 0
-        while #self.queue > 0 and iterations < 64 do
+        while not self:_queueEmpty() and iterations < 64 do
             iterations = iterations + 1
-            local chunk = self.queue[1]
-            local n, werr = handle:write(chunk)
+            local chunk = self.queue[self.queue_head]
+            local pos = self.queue_head_pos or 1
+            local n, werr
+            if handle.supports_offset_write then
+                n, werr = handle:write(chunk, pos)
+            else
+                local slice = (pos == 1) and chunk or chunk:sub(pos)
+                n, werr = handle:write(slice)
+            end
             if n == nil then
                 if self.eof_sent then
                     break
@@ -1177,20 +1255,30 @@ function Audio:_tick()
                 return self:_fail(werr)
             end
             if n == 0 then
+                pipe_full = true
                 break
             end
             self.sent_offset = self.sent_offset + n
             self.queue_bytes = self.queue_bytes - n
-            if n < #chunk then
-                self.queue[1] = chunk:sub(n + 1)
+            pos = pos + n
+            if pos > #chunk then
+                self.queue[self.queue_head] = nil
+                self.queue_head = self.queue_head + 1
+                self.queue_head_pos = 1
             else
-                table.remove(self.queue, 1)
+                self.queue_head_pos = pos
             end
             if self.state == "buffering" then
                 self.state = "playing"
             end
         end
-        if self.fetch_done and #self.queue == 0 and not self.eof_sent then
+        if self:_queueEmpty() then
+            self.queue = {}
+            self.queue_head = 1
+            self.queue_tail = 0
+            self.queue_head_pos = 1
+        end
+        if self.fetch_done and self:_queueEmpty() and not self.eof_sent then
             handle:finish_input()
             self.eof_sent = true
             if self.state == "buffering" then
@@ -1204,7 +1292,7 @@ function Audio:_tick()
     end
 
     if self.state == "buffering" or self.state == "playing" then
-        self:_schedule(TICK_SECONDS, self._tick_fn)
+        self:_schedule(self:_nextTickDelay(handle, pipe_full), self._tick_fn)
     end
 end
 

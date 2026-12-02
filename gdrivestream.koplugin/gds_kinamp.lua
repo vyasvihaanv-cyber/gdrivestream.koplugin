@@ -566,6 +566,7 @@ function KinAMP.createHttpSession(opts)
 
     local h = {
         mode = "http",
+        supports_offset_write = true,
         oneshot = oneshot,
         url = url,
         url_path = url_path,
@@ -682,15 +683,20 @@ function KinAMP.createHttpSession(opts)
         return nil, "KinAMP closed connection before audio started (" .. tostring(serr) .. ")"
     end
 
-    function h:write(data)
+    function h:write(data, start_pos)
         if not self.client then
             return nil, "KinAMP stream socket is not open"
         end
-        local last, serr, partial = self.client:send(data, 1, #data)
+        local s = start_pos or 1
+        local last, serr, partial = self.client:send(data, s, #data)
         if last then
-            return last
+            return last - s + 1
         elseif serr == "timeout" then
-            return tonumber(partial) or 0
+            local sent_to = tonumber(partial)
+            if not sent_to or sent_to < s then
+                return 0
+            end
+            return sent_to - s + 1
         end
         return nil, "KinAMP stopped reading audio stream (" .. tostring(serr) .. ")"
     end
