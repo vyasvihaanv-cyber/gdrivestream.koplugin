@@ -583,6 +583,10 @@ function RamBuffer.createCappedFileSink(file_path, max_bytes, on_progress)
         return nil, "Cannot open RAM buffer file: " .. tostring(open_err)
     end
 
+    -- Large write buffer: socket chunks are ~8KB; batching them into 256KB writes
+    -- cuts syscalls/flash write amplification during book downloads.
+    pcall(function() fh:setvbuf("full", 262144) end)
+
     local written = 0
     local aborted = false
     local abort_reason = nil

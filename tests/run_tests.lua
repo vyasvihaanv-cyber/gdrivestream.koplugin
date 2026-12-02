@@ -3149,6 +3149,22 @@ GdsNetwork.runWhenOnline(function() ran = ran + 1 end, {
 assert_eq(offline_nm_calls, 1, "delegates to NetworkMgr:runWhenOnline only when genuinely offline")
 end)()
 
+-- TEST 19: buffered download sink + long-download timeout
+print("[TEST 19] Download sink buffering")
+;(function()
+    local path = test_root .. "/sink_buf.bin"
+    local sink, tracker = RamBuffer.createCappedFileSink(path, 0)
+    for _ = 1, 50 do sink(string.rep("x", 8192)) end
+    sink(nil)
+    assert_eq(tracker.getBytesWritten(), 50 * 8192, "buffered sink writes all bytes")
+    local fh = io.open(path, "rb"); local data = fh:read("*a"); fh:close()
+    assert_eq(#data, 50 * 8192, "buffered sink flushed fully on close")
+    os.remove(path)
+    local f = io.open("gdrivestream.koplugin/gds_api.lua", "rb") or io.open(arg[1] .. "/gds_api.lua", "rb")
+    local src = f:read("*a"); f:close()
+    assert_true(src:find("req.stream and 1800", 1, true) ~= nil, "stream total timeout allows large books")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

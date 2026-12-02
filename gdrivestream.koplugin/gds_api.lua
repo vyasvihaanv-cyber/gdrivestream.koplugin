@@ -304,7 +304,7 @@ function DriveAPI:_performHttp(req)
     end
 
     local block_timeout = req.stream and 30 or 15
-    local total_timeout = req.stream and 180 or 30
+    local total_timeout = req.stream and 1800 or 30
     if ok_socketutil and socketutil and socketutil.set_timeout then
         socketutil:set_timeout(block_timeout, total_timeout)
     end
