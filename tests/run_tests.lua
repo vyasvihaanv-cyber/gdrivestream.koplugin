@@ -3348,6 +3348,53 @@ print("[TEST 23] Engine metadata")
     assert_true(io.open(meta.cover_path, "rb") == nil, "cover purged with the RAM buffer")
 end)()
 
+-- TEST 24: deeper next-track RAM prefetch
+print("[TEST 24] Next-track prefetch")
+;(function()
+    local blob = string.rep("a", 700 * 1024)
+    local calls = {}
+    local api = { fetchRange = function(_, tr, off, len)
+        calls[#calls + 1] = { tr.id, off, len }
+        local d = blob:sub(off + 1, off + len)
+        return { data = d, total = #blob, eof = off + len >= #blob }
+    end }
+    local c = Config:new{ settings_path = test_root .. "/settings/prefetch_cfg.lua" }
+    c:set("audio_prefetch_kb", 600)
+    c:set("audio_chunk_kb", 256)
+    local e = Audio:new{ api = api, config = c }
+    e.tracks = { { id = "t1", name = "1.mp3", ext = "mp3" }, { id = "t2", name = "2.mp3", ext = "mp3" } }
+    e.index = 1
+    e:_prefetchNextStep()
+    assert_true(e:_prefetchPending(), "prefetch pending after first chunk")
+    e:_prefetchNextStep()
+    e:_prefetchNextStep()
+    assert_true(not e:_prefetchPending(), "prefetch completes at target size")
+    assert_eq(#calls, 3, "three chunk fetches")
+    assert_eq(calls[2][2], 256 * 1024, "second chunk continues at the right offset")
+    assert_eq(calls[3][3], 600 * 1024 - 512 * 1024, "last chunk trimmed to target")
+    e:_prefetchNextStep()
+    assert_eq(#calls, 3, "no more fetches once complete")
+    local tr = e.tracks[2]
+    assert_true(e:_ensureTrackInfo(tr), "track info from prefetch")
+    assert_eq(#tr._head, 600 * 1024, "prefetched bytes become the track head")
+    assert_eq(tr.size, #blob, "total size taken from prefetch")
+    assert_true(e.prefetched_next == nil, "prefetch consumed")
+    assert_eq(#calls, 3, "no extra network request when starting the prefetched track")
+
+    -- small file ends early on EOF; disabled with 0
+    blob = string.rep("b", 1000)
+    calls = {}
+    e.tracks[2].info_ready = false
+    e.prefetched_next = nil
+    e:_prefetchNextStep()
+    assert_true(not e:_prefetchPending(), "EOF completes prefetch early")
+    c:set("audio_prefetch_kb", 0)
+    e.prefetched_next = nil
+    calls = {}
+    e:_prefetchNextStep()
+    assert_eq(#calls, 0, "prefetch disabled when set to 0")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

@@ -41,6 +41,7 @@ Config.DEFAULTS = {
     -- Audiobook streaming (audio bytes only ever live in RAM / a pipe, never on disk)
     audio_player_cmd = "",          -- "" = auto-detect (ffplay, mpg123, mplayer, sox/play); or custom command reading stdin
     audio_buffer_kb = 2048,         -- Max RAM read-ahead buffer (KB)
+    audio_prefetch_kb = 2048,       -- RAM-only head of the NEXT audio file kept ready (KB, 0 = off)
     audio_chunk_kb = 256,           -- Size of each HTTP Range request (KB)
     audio_skip_seconds = 30,        -- Skip forward/back step
     audio_rewind_seconds = 10,      -- Auto-rewind when resuming a saved position

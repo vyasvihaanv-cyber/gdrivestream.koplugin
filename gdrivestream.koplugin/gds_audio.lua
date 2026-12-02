@@ -1025,6 +1025,69 @@ function Audio:_fail(msg)
     return nil, self.last_error
 end
 
+--- Bytes of the next audio file to keep in RAM (0 disables). Default 2 MB.
+function Audio:_prefetchTarget()
+    local kb = tonumber(self:_cfg("audio_prefetch_kb", 2048)) or 0
+    return math.max(0, math.floor(kb * 1024))
+end
+
+--- True while the next track's head is still being collected (tick faster).
+function Audio:_prefetchPending()
+    local p = self.prefetched_next
+    return p ~= nil and not p.complete
+end
+
+--- Join incremental parts into `data` once the prefetch is done / consumed.
+local function finalizePrefetch(p)
+    if p and p.parts then
+        p.data = table.concat(p.parts)
+        p.parts = nil
+    end
+    return p
+end
+Audio._finalizePrefetch = finalizePrefetch
+
+--- Fetch one more chunk of the NEXT audio file into RAM (called from the tick when the
+-- current file is fully queued). Keeps at most `_prefetchTarget()` bytes; never touches flash.
+function Audio:_prefetchNextStep()
+    local target = self:_prefetchTarget()
+    local nt = self.tracks[self.index + 1]
+    if target <= 0 or not nt or nt.info_ready or KinAMP.FILE_EXTS[tostring(nt.ext or ""):lower()] then
+        return
+    end
+    local p = self.prefetched_next
+    if p and p.id ~= nt.id then
+        self.prefetched_next = nil
+        p = nil
+    end
+    if p and p.complete then
+        return
+    end
+    if not p then
+        p = { id = nt.id, parts = {}, bytes = 0 }
+        self.prefetched_next = p
+    end
+    local want = math.min(self:_chunkBytes(), target - p.bytes)
+    local res = self.api:fetchRange(nt, p.bytes, want)
+    if res and res.data and #res.data > 0 then
+        p.parts[#p.parts + 1] = res.data
+        p.bytes = p.bytes + #res.data
+        p.total = p.total or res.total
+        if res.eof then
+            p.eof = true
+        end
+        if p.eof or p.bytes >= target then
+            p.complete = true
+            finalizePrefetch(p)
+        end
+    else
+        -- Offline / empty: stop here with what we have (do not hammer the network)
+        p.complete = true
+        finalizePrefetch(p)
+        p.data = p.data or ""
+    end
+end
+
 --- Fetch the head of a track once: file size, bitrate/duration estimate, first chunk.
 function Audio:_ensureTrackInfo(track)
     if track.info_ready then
@@ -1032,7 +1095,8 @@ function Audio:_ensureTrackInfo(track)
     end
     local res, err
     if self.prefetched_next and self.prefetched_next.id == track.id then
-        res = self.prefetched_next
+        res = finalizePrefetch(self.prefetched_next)
+        res.data = res.data or ""
         self.prefetched_next = nil
     else
         res, err = self.api:fetchRange(track, 0, self:_chunkBytes())
@@ -1247,6 +1311,9 @@ function Audio:_nextTickDelay(handle, pipe_full)
     if handle and handle.mode == "ram_file" then
         return 1.0
     end
+    if self:_prefetchPending() and self.fetch_done then
+        return 0.5
+    end
     if self.state == "playing" and (pipe_full or self.fetch_done) then
         local buf = self:_bufferBytes()
         if not self.fetch_done and self.queue_bytes >= math.floor(buf / 4) then
@@ -1324,23 +1391,9 @@ function Audio:_tick()
                 return self:_fail("Network problem while streaming: " .. tostring(err))
             end
         end
-    elseif handle.mode ~= "ram_file" and self.connected and self.fetch_done and not self.prefetched_next
+    elseif handle.mode ~= "ram_file" and self.connected and self.fetch_done
         and self.index < #self.tracks and now >= self.next_fetch_at then
-        local nt = self.tracks[self.index + 1]
-        if nt and not KinAMP.FILE_EXTS[tostring(nt.ext or ""):lower()] and not nt.info_ready then
-            local pres = self.api:fetchRange(nt, 0, math.min(self:_chunkBytes(), 131072))
-            if pres and pres.data and #pres.data > 0 then
-                self.prefetched_next = {
-                    id = nt.id,
-                    data = pres.data,
-                    total = pres.total,
-                    eof = pres.eof,
-                }
-            else
-                -- Mark attempted so we do not hammer the network on every tick if offline
-                self.prefetched_next = { id = nt.id, data = "" }
-            end
-        end
+        self:_prefetchNextStep()
     end
 
     -- 4. Feed the player as much as its pipe / socket accepts (non-blocking, zero-copy cursor)
@@ -1643,10 +1696,10 @@ function Audio:skipTrack(delta)
     if target < 1 or target > #self.tracks then
         return nil, delta > 0 and "Already on the last track" or "Already on the first track"
     end
-    self:_teardownStream()
+    self:_teardownStream(delta == 1)
     self.index = target
     self:_saveProgress(true)
-    return self:_startStream(target, { start_byte = 0 })
+    return self:_startStream(target, { start_byte = 0, keep_prefetch = delta == 1 })
 end
 
 function Audio:jumpToTrack(index)
