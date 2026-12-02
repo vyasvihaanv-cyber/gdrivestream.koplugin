@@ -730,6 +730,19 @@ assert_eq(fresh_cfg:get("refresh_token"), "exchanged-rt", "refresh_token stored 
 assert_eq(fresh_cfg:get("access_token"), "exchanged-at", "access_token stored after code exchange")
 assert_true(fresh_cfg:isConfigured(), "config is now ready")
 
+-- Favicon without PIN + Kindle firewall open/close rules
+local fav_st = ws:_handleRequest("GET", "/favicon.ico", {}, "")
+assert_eq(fav_st, "204 No Content", "favicon answered without PIN")
+local dev_mod = package.loaded["device"]
+assert_eq(WebSetup.openKindleFirewall(8765, function() end), false, "no iptables outside Kindle")
+dev_mod.isKindle = function() return true end
+local fw_cmds = {}
+assert_true(WebSetup.openKindleFirewall(8765, function(c) table.insert(fw_cmds, c) end), "opens firewall on Kindle")
+assert_true(fw_cmds[1]:find("dport 8765 -j ACCEPT", 1, true) ~= nil, "iptables INPUT ACCEPT on port 8765")
+assert_true(WebSetup.closeKindleFirewall(8765, function(c) table.insert(fw_cmds, c) end), "closes firewall on Kindle")
+assert_true(fw_cmds[2]:find("-D INPUT -p tcp --dport 8765", 1, true) ~= nil, "iptables INPUT rule removed on stop")
+dev_mod.isKindle = nil
+
 --------------------------------------------------------------------------------
 -- TEST 6: Audiobook streaming (format sniffing, Range fetch, engine, real FIFO)
 --------------------------------------------------------------------------------

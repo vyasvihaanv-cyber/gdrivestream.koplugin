@@ -73,7 +73,7 @@ function WebSetup.detectLanIp()
         end
     end
 
-    local p = io.popen("ip route get 1.1.1.1 2>/dev/null || ifconfig 2>/dev/null", "r")
+    local p = io.popen("PATH=\"$PATH:/sbin:/usr/sbin\" ip route get 1.1.1.1 2>/dev/null || PATH=\"$PATH:/sbin:/usr/sbin\" ifconfig wlan0 2>/dev/null || PATH=\"$PATH:/sbin:/usr/sbin\" ifconfig 2>/dev/null", "r")
     if p then
         local out = p:read("*a") or ""
         p:close()
@@ -93,6 +93,42 @@ function WebSetup.detectLanIp()
         end
     end
     return "127.0.0.1"
+end
+
+function WebSetup.openKindleFirewall(port, exec_fn)
+    local p = math.floor(tonumber(port) or 0)
+    if p <= 0 then
+        return false
+    end
+    local ok_dev, Device = pcall(require, "device")
+    if not (ok_dev and Device and Device.isKindle and Device:isKindle()) then
+        return false
+    end
+    exec_fn = exec_fn or os.execute
+    -- Kindle firmware defaults iptables INPUT policy to DROP, blocking incoming LAN TCP.
+    -- Delete first so repeated opens never leave duplicate rules, then insert at top of INPUT.
+    exec_fn(string.format(
+        "PATH=\"$PATH:/sbin:/usr/sbin\" sh -c 'iptables -D INPUT -p tcp --dport %d -j ACCEPT 2>/dev/null; iptables -I INPUT 1 -p tcp --dport %d -j ACCEPT 2>/dev/null'",
+        p, p
+    ))
+    return true
+end
+
+function WebSetup.closeKindleFirewall(port, exec_fn)
+    local p = math.floor(tonumber(port) or 0)
+    if p <= 0 then
+        return false
+    end
+    local ok_dev, Device = pcall(require, "device")
+    if not (ok_dev and Device and Device.isKindle and Device:isKindle()) then
+        return false
+    end
+    exec_fn = exec_fn or os.execute
+    exec_fn(string.format(
+        "PATH=\"$PATH:/sbin:/usr/sbin\" iptables -D INPUT -p tcp --dport %d -j ACCEPT 2>/dev/null",
+        p
+    ))
+    return true
 end
 
 function WebSetup.generatePin()
@@ -384,6 +420,10 @@ function WebSetup:_handleRequest(method, path, headers, body)
     local route, qs = path:match("^([^%?]+)%??(.*)$")
     local qparams = parseFormUrlEncoded(qs)
 
+    if method == "GET" and route == "/favicon.ico" then
+        return "204 No Content", "image/x-icon", ""
+    end
+
     if qparams.pin ~= self.pin and (headers["x-gds-pin"] or "") ~= self.pin then
         return "403 Forbidden", "text/plain; charset=utf-8", "Invalid or missing setup PIN. Open the exact URL shown on your Kindle."
     end
@@ -506,9 +546,15 @@ function WebSetup:_acceptOnce()
     if not self.running or not self.server then
         return
     end
-    local client = self.server:accept()
-    if client then
-        client:settimeout(2)
+    for _ = 1, 8 do
+        if not self.running or not self.server then
+            break
+        end
+        local client = self.server:accept()
+        if not client then
+            break
+        end
+        client:settimeout(3)
         local req_line = client:receive("*l")
         if req_line then
             local method, path = req_line:match("^(%u+)%s+(%S+)%s+HTTP/")
@@ -566,6 +612,9 @@ function WebSetup:start()
     self.server = server
     self.port = bound_port
     self.running = true
+    if WebSetup.openKindleFirewall(bound_port) then
+        self.firewall_port = bound_port
+    end
 
     local ip = WebSetup.detectLanIp()
     local url = string.format("http://%s:%d/?pin=%s", ip, bound_port, self.pin)
@@ -613,10 +662,13 @@ function WebSetup:start()
         },
     })
 
+    local extra = (ip == "127.0.0.1")
+        and _("\n\nWarning: Could not detect Kindle Wi-Fi IP (got 127.0.0.1). Connect Wi-Fi first and reopen this dialog.")
+        or _("\n\nOn that page you can load client_secret_*.json and sign in directly — or use tools/gdrive_auth.py --push.")
+
     self.dialog = ButtonDialog:new{
         title = _("Wi-Fi Setup Portal running!\n\nOpen this URL on your phone or PC (same Wi-Fi):\n\n")
-            .. url
-            .. _("\n\nOn that page you can load client_secret_*.json and sign in directly — or use tools/gdrive_auth.py --push."),
+            .. url .. extra,
         buttons = buttons,
     }
 
@@ -633,6 +685,10 @@ function WebSetup:stop()
     if self.poll_fn then
         pcall(UIManager.unschedule, UIManager, self.poll_fn)
         self.poll_fn = nil
+    end
+    if self.firewall_port then
+        WebSetup.closeKindleFirewall(self.firewall_port)
+        self.firewall_port = nil
     end
     if self.server then
         pcall(self.server.close, self.server)
