@@ -57,26 +57,33 @@ end
 function NowPlayingScreen:_makeButtonBox(id, label, w, h, font_size, inverted)
     local fg = inverted and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
     local bg = inverted and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE
-    return FrameContainer:new{
-        width = w,
-        height = h,
-        bordersize = (Size and Size.border and Size.border.window) or 2,
+    local bs = (Size and Size.border and Size.border.window) or 2
+    local iw = math.max(8, w - 2 * bs)
+    local ih = math.max(8, h - 2 * bs)
+    local box = FrameContainer:new{
+        width = iw,
+        height = ih,
+        bordersize = bs,
         padding = 0,
         margin = 0,
         radius = 8,
         color = Blitbuffer.COLOR_BLACK,
         background = bg,
         [1] = CenterContainer:new{
-            dimen = Geom:new{ w = w, h = h },
+            dimen = Geom:new{ w = iw, h = ih },
             [1] = TextWidget:new{
                 text = label,
                 face = Font:getFace("smallinfofont", font_size or 17),
-                max_width = math.max(10, w - 8),
+                max_width = math.max(10, iw - 8),
                 fgcolor = fg,
             },
         },
         _action_id = id,
     }
+    if self._button_boxes then
+        table.insert(self._button_boxes, { id = id, box = box })
+    end
+    return box
 end
 
 function NowPlayingScreen:_registerZone(id, x, y, w, h, fn)
@@ -248,6 +255,7 @@ function NowPlayingScreen:_buildLayout()
     local content_w = sw - 2 * pad_x
     self.hit_zones = {}
     self.actions = {}
+    self._button_boxes = {}
 
     local engine = self.engine
     local ui = self.ui_controller
@@ -523,12 +531,17 @@ function NowPlayingScreen:_buildLayout()
         line4_w,
     }
 
-    local fixed_controls_h = row1_h + row2_h + row3_h + self:_scale(72) + bar_h + self:_scale(54)
+    local prog_box_h = bar_h + self:_scale(36)
+    local span1_h = self:_scale(10)
+    local span2_h = self:_scale(18)
+    local span3_h = gap
+    local fixed_controls_h = prog_box_h + span1_h + row1_h + span2_h + row2_h + span3_h + row3_h
     local top_space = math.max(120, sh - header_h - 2 - fixed_controls_h - pad_x)
 
-    local row3_y = sh - pad_x - row3_h
-    local row2_y = row3_y - gap - row2_h
-    local row1_y = row2_y - self:_scale(18) - row1_h
+    local prog_y = header_h + 2 + top_space
+    local row1_y = prog_y + prog_box_h + span1_h
+    local row2_y = row1_y + row1_h + span2_h
+    local row3_y = row2_y + row2_h + span3_h
 
     local x = pad_x
     self:_registerZone("prev_track", x, row1_y, side_w, row1_h, action_fns.prev_track)
@@ -568,7 +581,7 @@ function NowPlayingScreen:_buildLayout()
     local prog_section = VerticalGroup:new{
         align = "center",
         prog_bar,
-        VerticalSpan:new{ width = self:_scale(10) },
+        VerticalSpan:new{ width = span1_h },
         time_summary_w,
     }
 
@@ -612,20 +625,20 @@ function NowPlayingScreen:_buildLayout()
             divider,
             meta_center,
             CenterContainer:new{
-                dimen = Geom:new{ w = sw, h = bar_h + self:_scale(36) },
+                dimen = Geom:new{ w = sw, h = prog_box_h },
                 [1] = prog_section,
             },
-            VerticalSpan:new{ width = self:_scale(10) },
+            VerticalSpan:new{ width = span1_h },
             CenterContainer:new{
                 dimen = Geom:new{ w = sw, h = row1_h },
                 [1] = primary_row,
             },
-            VerticalSpan:new{ width = self:_scale(18) },
+            VerticalSpan:new{ width = span2_h },
             CenterContainer:new{
                 dimen = Geom:new{ w = sw, h = row2_h },
                 [1] = util_row1,
             },
-            VerticalSpan:new{ width = gap },
+            VerticalSpan:new{ width = span3_h },
             CenterContainer:new{
                 dimen = Geom:new{ w = sw, h = row3_h },
                 [1] = util_row2,
@@ -650,6 +663,8 @@ function NowPlayingScreen:init()
     local full = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
     self.ges_events = {
         Tap = { GestureRange:new{ ges = "tap", range = full } },
+        DoubleTap = { GestureRange:new{ ges = "double_tap", range = full } },
+        Hold = { GestureRange:new{ ges = "hold", range = full } },
     }
     self.key_events = {
         Back = { { "Back" } },
@@ -780,6 +795,19 @@ function NowPlayingScreen:onTap(_, ges)
     if not pos then
         return true
     end
+    for _, b in ipairs(self._button_boxes or {}) do
+        local d = b.box and b.box.dimen
+        if d and d.w and d.h and d.w > 0 and d.h > 0 then
+            if pos.x >= d.x - 4 and pos.x <= d.x + d.w + 4
+                and pos.y >= d.y - 4 and pos.y <= d.y + d.h + 4 then
+                local fn = self.actions and self.actions[b.id]
+                if fn then
+                    fn()
+                end
+                return true
+            end
+        end
+    end
     for _, z in ipairs(self.hit_zones or {}) do
         if pos.x >= z.x1 and pos.x <= z.x2 and pos.y >= z.y1 and pos.y <= z.y2 then
             if z.fn then
@@ -789,6 +817,14 @@ function NowPlayingScreen:onTap(_, ges)
         end
     end
     return true
+end
+
+function NowPlayingScreen:onDoubleTap(_, ges)
+    return self:onTap(nil, ges)
+end
+
+function NowPlayingScreen:onHold(_, ges)
+    return self:onTap(nil, ges)
 end
 
 function NowPlayingScreen:onBack()

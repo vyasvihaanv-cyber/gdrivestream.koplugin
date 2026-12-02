@@ -3482,6 +3482,94 @@ print("[TEST 25] Whole-codebase optimizations")
     assert_eq(b_closed, 1, "invalidateFolderCache closes pooled profile API connections")
 end)()
 
+-- TEST 26: NowPlaying & SleepScreen button hitboxes across DPI scaling, dimen & gestures
+print("[TEST 26] NowPlaying & SleepScreen button hitboxes")
+;(function()
+    local NowPlaying = require("gds_now_playing")
+    local AudioSleepScreen = require("gds_sleep_screen")
+
+    -- Scaled 300dpi Kindle screen (scaleBySize ~ 1.875x)
+    local scaled_screen = {
+        getWidth = function() return 1072 end,
+        getHeight = function() return 1448 end,
+        scaleBySize = function(_, n) return math.floor(n * 1.875 + 0.5) end,
+    }
+    local did = {}
+    local mock_eng = {
+        tracks = { { id = "T1", name = "One.mp3", ext = "mp3" }, { id = "T2", name = "Two.mp3", ext = "mp3" } },
+        index = 1,
+        state = "playing",
+        isActive = function() return true end,
+        currentTrack = function(s) return s.tracks[s.index] end,
+        getStatus = function() return { state = "playing", title = "Book", track_name = "One.mp3", track_index = 1, track_count = 2, pos_seconds = 10, total_seconds = 100, vol_ok = true, volume = 80, speed = 1 } end,
+        seekRelative = function(_, d) did.seek = d; return true end,
+        skipTrack = function(_, d) did.skip = d; return true end,
+        pause = function() did.pause = true; return true end,
+        resume = function() did.resume = true; return true end,
+    }
+    local mock_ui = {
+        _act = function(_, fn) fn() end,
+        showVolumeMenu = function() did.vol = true end,
+        showSleepMenu = function() did.sleep = true end,
+        showTrackList = function() did.tracks = true end,
+        showBluetoothMenu = function() did.bt = true end,
+        showBookmarks = function() did.bookmarks = true end,
+        showSettings = function() did.settings = true end,
+        stopAndForget = function() did.stop = true end,
+    }
+    local np = NowPlaying:new{ engine = mock_eng, ui_controller = mock_ui, screen = scaled_screen }
+
+    -- Verify row3 sits strictly within the screen and equals actual bottom of VerticalGroup
+    local zones_by_id = {}
+    for _, z in ipairs(np.hit_zones) do zones_by_id[z.id] = z end
+    local r3 = zones_by_id.bookmarks
+    local r2 = zones_by_id.bluetooth
+    local r1 = zones_by_id.toggle_pause
+    assert_true(r3.y2 < 1448 and r3.y1 > r2.y2, "row3 sits inside screen below row2 at 300dpi")
+    assert_true(r2.y1 > r1.y2, "row2 sits cleanly below row1 at 300dpi")
+
+    -- Tap center of several row1/row2/row3 buttons (including DoubleTap and Hold)
+    np:onTap(nil, { pos = { x = (r1.x1 + r1.x2) / 2, y = (r1.y1 + r1.y2) / 2 } })
+    assert_true(did.pause == true, "toggle_pause top/center works at 300dpi")
+    np:onDoubleTap(nil, { pos = { x = (zones_by_id.seek_fwd.x1 + zones_by_id.seek_fwd.x2) / 2, y = (zones_by_id.seek_fwd.y1 + zones_by_id.seek_fwd.y2) / 2 } })
+    assert_eq(did.seek, 30, "DoubleTap triggers seek_fwd button")
+    np:onHold(nil, { pos = { x = (r2.x1 + r2.x2) / 2, y = (r2.y1 + r2.y2) / 2 } })
+    assert_true(did.bt == true, "Hold triggers bluetooth button")
+    np:onTap(nil, { pos = { x = (zones_by_id.vol_or_speed.x1 + zones_by_id.vol_or_speed.x2) / 2, y = (zones_by_id.vol_or_speed.y1 + zones_by_id.vol_or_speed.y2) / 2 } })
+    assert_true(did.vol == true, "vol button works at 300dpi")
+    np:onTap(nil, { pos = { x = (r3.x1 + r3.x2) / 2, y = (r3.y1 + r3.y2) / 2 } })
+    assert_true(did.bookmarks == true, "bookmarks row3 button works at 300dpi")
+
+    -- Verify rendered box.dimen takes precedence when paintTo populates it
+    for _, b in ipairs(np._button_boxes) do
+        if b.id == "sleep_timer" then
+            b.box.dimen = { x = 500, y = 700, w = 80, h = 60 }
+            break
+        end
+    end
+    np:onTap(nil, { pos = { x = 540, y = 730 } })
+    assert_true(did.sleep == true, "painted widget box.dimen matches tap cleanly")
+    np:close()
+
+    -- SleepScreen corner feedback on out-of-order tap + DoubleTap corner progression
+    local s_clk = 100
+    local ss = AudioSleepScreen:new{
+        screen = scaled_screen,
+        now_fn = function() return s_clk end,
+        on_unlock = function() did.ss_unlocked = true end,
+    }
+    ss:onTap(nil, { pos = { x = 1050, y = 20 } }) -- tap corner 2 first
+    assert_eq(ss.unlock_step, 0, "corner 2 at step 0 does not unlock")
+    assert_true(ss._hint_text and ss._hint_text:find("corner 1", 1, true) ~= nil, "corner 2 at step 0 gives feedback hint")
+    ss:onDoubleTap(nil, { pos = { x = 20, y = 20 } })     -- 1 via DoubleTap
+    assert_eq(ss.unlock_step, 1, "DoubleTap advances corner 1")
+    ss:onHold(nil, { pos = { x = 1050, y = 20 } })        -- 2 via Hold
+    assert_eq(ss.unlock_step, 2, "Hold advances corner 2")
+    ss:onTap(nil, { pos = { x = 1050, y = 1430 } })       -- 3
+    ss:onTap(nil, { pos = { x = 20, y = 1430 } })         -- 4
+    assert_true(ss.unlocked and did.ss_unlocked, "sleep screen unlocks on 1->2->3->4")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

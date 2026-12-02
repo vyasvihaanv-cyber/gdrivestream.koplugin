@@ -92,16 +92,18 @@ function AudioSleepScreen:_scale(n)
 end
 
 function AudioSleepScreen:_makeCornerButton(label, size)
+    local bs = (Size and Size.border and Size.border.window) or 2
+    local inner = math.max(16, size - 2 * bs)
     return FrameContainer:new{
-        width = size,
-        height = size,
-        bordersize = (Size and Size.border and Size.border.window) or 2,
+        width = inner,
+        height = inner,
+        bordersize = bs,
         padding = 0,
         margin = 0,
         color = Blitbuffer.COLOR_BLACK,
         background = Blitbuffer.COLOR_WHITE,
         [1] = CenterContainer:new{
-            dimen = Geom:new{ w = size, h = size },
+            dimen = Geom:new{ w = inner, h = inner },
             [1] = TextWidget:new{
                 text = label,
                 face = Font:getFace("cfont", 22),
@@ -117,9 +119,9 @@ function AudioSleepScreen:init()
     self.screen = self.screen or Screen
     self.sw = self.sw or (self.screen and self.screen.getWidth and self.screen:getWidth()) or 1072
     self.sh = self.sh or (self.screen and self.screen.getHeight and self.screen:getHeight()) or 1448
-    self.btn_size = math.max(52, self:_scale(56))
-    self.hit_w = math.max(self.btn_size + 24, math.floor(self.sw * 0.22))
-    self.hit_h = math.max(self.btn_size + 24, math.floor(self.sh * 0.18))
+    self.btn_size = math.max(60, self:_scale(64))
+    self.hit_w = math.max(self.btn_size + 32, math.floor(self.sw * 0.25))
+    self.hit_h = math.max(self.btn_size + 32, math.floor(self.sh * 0.20))
     self.unlock_step = 0
     self.last_tap_at = 0
     self.fl_was_on = false
@@ -169,16 +171,22 @@ function AudioSleepScreen:init()
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
 
+    local b1 = self:_makeCornerButton("1", self.btn_size)
+    local b2 = self:_makeCornerButton("2", self.btn_size)
+    local b3 = self:_makeCornerButton("3", self.btn_size)
+    local b4 = self:_makeCornerButton("4", self.btn_size)
+    self._corner_boxes = { b1, b2, b3, b4 }
+
     local span_w = math.max(0, self.sw - 2 * self.btn_size)
     local top_row = HorizontalGroup:new{
-        self:_makeCornerButton("1", self.btn_size),
+        b1,
         HorizontalSpan:new{ width = span_w },
-        self:_makeCornerButton("2", self.btn_size),
+        b2,
     }
     local bottom_row = HorizontalGroup:new{
-        self:_makeCornerButton("4", self.btn_size),
+        b4,
         HorizontalSpan:new{ width = span_w },
-        self:_makeCornerButton("3", self.btn_size),
+        b3,
     }
 
     local center_h = math.max(120, self.sh - 2 * self.btn_size)
@@ -223,6 +231,8 @@ function AudioSleepScreen:init()
         dimen = Geom:new{ w = self.sw, h = center_h },
         [1] = center_items,
     }
+    self.center_items = center_items
+    self.center_box = center_box
 
     self.dimen = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
     self[1] = FrameContainer:new{
@@ -727,6 +737,12 @@ function AudioSleepScreen:_setHint(msg)
     if self.hint_widget and self.hint_widget.setText then
         pcall(function() self.hint_widget:setText(msg) end)
     end
+    if self.center_items and self.center_items.resetLayout then
+        pcall(function() self.center_items:resetLayout() end)
+    end
+    if self.center_box and self.center_box.resetLayout then
+        pcall(function() self.center_box:resetLayout() end)
+    end
     if UIManager and UIManager.setDirty then
         UIManager:setDirty(self, "ui")
     end
@@ -761,6 +777,8 @@ function AudioSleepScreen:handleCornerTap(idx)
         self.unlock_step = 0
         self.last_tap_at = 0
         self:_setHint(_("Sequence reset — press Power or tap corners 1 -> 2 -> 3 -> 4."))
+    elseif idx ~= nil then
+        self:_setHint(_("Start at corner 1 (Top-Left), then tap 2 -> 3 -> 4."))
     end
     return false
 end
@@ -768,16 +786,34 @@ end
 function AudioSleepScreen:onTap(_arg, ges)
     local pos = ges and ges.pos
     if pos then
-        local idx = AudioSleepScreen.detectCorner(pos.x, pos.y, self.sw, self.sh, self.hit_w, self.hit_h)
+        local idx = nil
+        local slop = self:_scale(24)
+        for i, box in ipairs(self._corner_boxes or {}) do
+            local d = box and box.dimen
+            if d and d.w and d.h and d.w > 0 and d.h > 0 then
+                if pos.x >= d.x - slop and pos.x <= d.x + d.w + slop
+                    and pos.y >= d.y - slop and pos.y <= d.y + d.h + slop then
+                    idx = i
+                    break
+                end
+            end
+        end
+        if not idx then
+            idx = AudioSleepScreen.detectCorner(pos.x, pos.y, self.sw, self.sh, self.hit_w, self.hit_h)
+        end
         self:handleCornerTap(idx)
     end
     return true
 end
 
-function AudioSleepScreen:onHold() return true end
+function AudioSleepScreen:onHold(_arg, ges)
+    return self:onTap(nil, ges)
+end
 function AudioSleepScreen:onSwipe() return true end
 function AudioSleepScreen:onPan() return true end
-function AudioSleepScreen:onDoubleTap() return true end
+function AudioSleepScreen:onDoubleTap(_arg, ges)
+    return self:onTap(nil, ges)
+end
 function AudioSleepScreen:onTwoFingerTap() return true end
 function AudioSleepScreen:onBack() return true end
 function AudioSleepScreen:onSleepCoverClosed() return true end
