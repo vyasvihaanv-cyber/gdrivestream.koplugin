@@ -185,11 +185,11 @@ end
 
 function Browser:_buildItemLabel(item)
     if item.is_folder then
-        return "📁 " .. item.name .. "/"
+        return "" .. item.name .. "/"
     elseif item.is_gdoc then
-        return "📄 " .. item.name
+        return "" .. item.name
     elseif item.is_audio then
-        return "🎧 " .. item.name
+        return "" .. item.name
     else
         return item.name
     end
@@ -230,7 +230,7 @@ function Browser:_buildItemMandatory(item, dl_ctx)
     end
     local parts = {}
     if item.is_gdoc then
-        table.insert(parts, "GDOC→EPUB")
+        table.insert(parts, "GDOC>EPUB")
     elseif item.ext and item.ext ~= "" then
         table.insert(parts, item.ext:upper())
     end
@@ -251,11 +251,11 @@ function Browser:_buildItemMandatory(item, dl_ctx)
                 found = dl_ctx.files_in_dir[safe_name] == true
             end
             if found then
-                table.insert(parts, _("Downloaded ✓"))
+                table.insert(parts, _("Downloaded +"))
             end
         end
     elseif self:isBookDownloaded(item) then
-        table.insert(parts, _("Downloaded ✓"))
+        table.insert(parts, _("Downloaded +"))
     end
     return table.concat(parts, " · ")
 end
@@ -265,7 +265,7 @@ function Browser:_buildMenuItems()
 
     if self.search_mode then
         table.insert(rows, {
-            text = _("← Back to Folder"),
+            text = _("< Back to Folder"),
             mandatory = _("Exit search"),
             _action = "exit_search",
         })
@@ -277,7 +277,7 @@ function Browser:_buildMenuItems()
         })
     elseif #self.stack == 1 and self.library_mode then
         table.insert(rows, {
-            text = _("← Back to KOReader Library"),
+            text = _("< Back to KOReader Library"),
             mandatory = _("Close"),
             _action = "close_to_library",
         })
@@ -292,7 +292,7 @@ function Browser:_buildMenuItems()
     local top = self.stack[#self.stack]
     if audio_count > 0 and not self.search_mode and top and self.audio_ui then
         table.insert(rows, {
-            text = string.format(_("🎧 Play folder as audiobook (%d%s tracks)"), audio_count,
+            text = string.format(_("Play folder as audiobook (%d%s tracks)"), audio_count,
                 (self.next_page_token and self.next_page_token ~= "") and "+" or ""),
             mandatory = _("Stream"),
             _action = "play_folder_audio",
@@ -643,7 +643,7 @@ function Browser:_onRowHold(row)
                 },
                 {
                     {
-                        text = _("🎧 Play folder as audiobook"),
+                        text = _("Play folder as audiobook"),
                         enabled = self.audio_ui ~= nil,
                         callback = function()
                             UIManager:close(dlg)
@@ -723,7 +723,7 @@ function Browser:_onRowHold(row)
             buttons = {
                 {
                     {
-                        text = _("🎧 Play this track only (stream)"),
+                        text = _("Play this track only (stream)"),
                         callback = function()
                             UIManager:close(dlg)
                             if self.audio_ui.attach then
@@ -784,7 +784,7 @@ function Browser:_onRowHold(row)
         if can_download then
             table.insert(book_buttons, {
                 {
-                    text = is_dl and _("Download Book Again (Saved ✓)") or _("Download Book to Device"),
+                    text = is_dl and _("Download Book Again (Saved +)") or _("Download Book to Device"),
                     callback = function()
                         UIManager:close(dlg)
                         self:downloadBook(item)
@@ -794,7 +794,7 @@ function Browser:_onRowHold(row)
         end
         table.insert(book_buttons, {
             {
-                text = _("📝 Export Highlights & Notes (.md)"),
+                text = _("Export Highlights & Notes (.md)"),
                 callback = function()
                     UIManager:close(dlg)
                     self:exportBookHighlights(item, dl_local_path)
@@ -924,7 +924,7 @@ function Browser:showActionsMenu()
         buttons = {
             {
                 {
-                    text = _("🎧 Now Playing"),
+                    text = _("Now Playing"),
                     enabled = self.audio_ui ~= nil and self.audio_ui.engine:currentTrack() ~= nil,
                     callback = function()
                         UIManager:close(dlg)
@@ -951,14 +951,14 @@ function Browser:showActionsMenu()
             },
             {
                 {
-                    text = _("📥 Download Next 5 Unread Books"),
+                    text = _("Download Next 5 Unread Books"),
                     callback = function()
                         UIManager:close(dlg)
                         self:batchDownloadBooks(5)
                     end,
                 },
                 {
-                    text = _("📥 Download All Ebooks Here"),
+                    text = _("Download All Ebooks Here"),
                     callback = function()
                         UIManager:close(dlg)
                         self:batchDownloadBooks(nil)
@@ -974,7 +974,7 @@ function Browser:showActionsMenu()
                     end,
                 },
                 {
-                    text = _("🔄 Sync Offline Progress"),
+                    text = _("Sync Offline Progress"),
                     callback = function()
                         UIManager:close(dlg)
                         self:syncOfflineProgressNow()
@@ -1017,7 +1017,7 @@ function Browser:showActionsMenu()
                     end,
                 },
                 {
-                    text = _("👥 Drive Profiles…"),
+                    text = _("Drive Profiles…"),
                     callback = function()
                         UIManager:close(dlg)
                         self:showProfilesMenu()
@@ -1078,7 +1078,7 @@ function Browser:showRecentBooks()
         local pct = self.progress and self.progress:getPercentFinished(r.id) or r.percent_finished
         local parts = {}
         if r.is_gdoc then
-            table.insert(parts, "GDOC→EPUB")
+            table.insert(parts, "GDOC>EPUB")
         elseif r.ext and r.ext ~= "" then
             table.insert(parts, r.ext:upper())
         end
@@ -1218,7 +1218,7 @@ function Browser:showSetupMenu()
                     end,
                 },
                 {
-                    text = _("👥 Drive Profiles…"),
+                    text = _("Drive Profiles…"),
                     callback = function()
                         UIManager:close(dlg)
                         self:showProfilesMenu()
@@ -1236,7 +1236,7 @@ function Browser:showSetupMenu()
             },
             {
                 {
-                    text = string.format(_("🔄 Check for Plugin Updates (v%s)…"), self:getUpdater():getInstalledVersion()),
+                    text = string.format(_("Check for Plugin Updates (v%s)…"), self:getUpdater():getInstalledVersion()),
                     callback = function()
                         UIManager:close(dlg)
                         self:checkForUpdates()
@@ -1662,7 +1662,7 @@ function Browser:openFolderPicker(kind, on_picked)
         local top = picker_stack[#picker_stack]
         local rows = {
             {
-                text = _("✓ Select THIS folder: ") .. top.name,
+                text = _("+ Select THIS folder: ") .. top.name,
                 mandatory = _("Confirm"),
                 bold = true,
                 _picker_action = "confirm_current",
@@ -1677,7 +1677,7 @@ function Browser:openFolderPicker(kind, on_picked)
         end
         for _idx, item in ipairs(picker_items) do
             table.insert(rows, {
-                text = "📁 " .. item.name .. "/",
+                text = "" .. item.name .. "/",
                 mandatory = _("Open · Hold to select"),
                 _folder_item = item,
             })
@@ -1893,7 +1893,7 @@ function Browser:showLibraryLocationMenu()
         buttons = {
             {
                 {
-                    text = _("Auto: KOReader Home Folder (Default)") .. (current_mount == "" and " ✓" or ""),
+                    text = _("Auto: KOReader Home Folder (Default)") .. (current_mount == "" and " +" or ""),
                     callback = function()
                         UIManager:close(dlg)
                         self.config:set("library_mount_dir", "")
@@ -2002,7 +2002,7 @@ function Browser:showLibraryFoldersMenu()
         },
         {
             {
-                text = _("📚 Select Books Folder from Drive…"),
+                text = _("Select Books Folder from Drive…"),
                 callback = function()
                     UIManager:close(self._lib_folders_dlg)
                     self:openFolderPicker("books")
@@ -2030,7 +2030,7 @@ function Browser:showLibraryFoldersMenu()
         },
         {
             {
-                text = _("🎧 Select Audiobooks Folder from Drive…"),
+                text = _("Select Audiobooks Folder from Drive…"),
                 callback = function()
                     UIManager:close(self._lib_folders_dlg)
                     self:openFolderPicker("audiobooks")
@@ -2107,7 +2107,7 @@ function Browser:showLibraryEntryDialog(item)
     if kind == "audiobooks" and self.audio_ui and self.audio_ui.engine:currentTrack() then
         table.insert(buttons, {
             {
-                text = _("🎧 Now Playing"),
+                text = _("Now Playing"),
                 callback = function()
                     UIManager:close(self._lib_entry_dlg)
                     self.audio_ui:showNowPlaying()
@@ -2253,7 +2253,7 @@ function Browser:downloadBook(item, overwrite)
 
         local status_msg = InfoMessage:new{
             text = string.format(
-                _("Downloading book to device…\n\n%s\n→ %s"),
+                _("Downloading book to device…\n\n%s\n> %s"),
                 item.name,
                 dest_path
             ),
@@ -2584,10 +2584,10 @@ function Browser:exportBookHighlights(item, local_doc_path)
         table.insert(lines, _("Local file: ") .. res.local_path)
     end
     if res.appdata_synced then
-        table.insert(lines, _("Synced to Drive AppData ✓"))
+        table.insert(lines, _("Synced to Drive AppData +"))
     end
     if res.drive_file then
-        table.insert(lines, _("Uploaded Markdown to Drive folder ✓"))
+        table.insert(lines, _("Uploaded Markdown to Drive folder +"))
     end
     LibraryHook.refreshFileManager()
     UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n"), timeout = 4 })
@@ -2630,7 +2630,7 @@ function Browser:showProfilesMenu()
     local cur_p = self.config:getProfile(cur_id)
     local buttons = {}
     for _, p in ipairs(list) do
-        local badge = p.is_active and "✓ " or ""
+        local badge = p.is_active and "+ " or ""
         local mode_str = (p.auth_mode == Config.AUTH_MODES.API_KEY) and "API Key" or "OAuth"
         local cfg_str = p.is_configured and mode_str or _("Not connected")
         table.insert(buttons, {
@@ -2656,7 +2656,7 @@ function Browser:showProfilesMenu()
     end
     table.insert(buttons, {
         {
-            text = _("➕ Add New Drive Profile / Account…"),
+            text = _("+ Add New Drive Profile / Account…"),
             callback = function()
                 UIManager:close(self._profiles_dlg)
                 local idlg

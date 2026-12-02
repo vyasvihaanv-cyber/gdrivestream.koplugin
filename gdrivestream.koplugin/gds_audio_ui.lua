@@ -290,7 +290,7 @@ function AudioUI:showRecent()
         end
         table.insert(detail, Audio.formatTime(rec.pos_seconds or 0))
         table.insert(items, {
-            text = "🎧 " .. tostring(rec.title or rec.track_name or "Audiobook"),
+            text = "" .. tostring(rec.title or rec.track_name or "Audiobook"),
             mandatory = table.concat(detail, " · "),
             _key = r.key,
             _rec = rec,
@@ -334,12 +334,12 @@ end
 ---------------------------------------------------------------------------
 
 local STATE_LABEL = {
-    buffering = "⏳ Buffering",
-    playing = "▶ Playing",
-    paused = "⏸ Paused",
-    error = "⚠ Stopped (error)",
-    finished = "✔ Finished",
-    idle = "■ Stopped",
+    buffering = "Buffering",
+    playing = "Playing",
+    paused = "Paused",
+    error = "! Stopped (error)",
+    finished = "+ Finished",
+    idle = "Stopped",
 }
 
 function AudioUI:_statusText()
@@ -426,7 +426,7 @@ function AudioUI:showNowPlaying()
         buttons = {
             {
                 {
-                    text = playing and _("⏸ Pause") or _("▶ Play"),
+                    text = playing and _("Pause") or _("Play"),
                     callback = function()
                         self:_act(function()
                             if playing then return engine:pause() end
@@ -435,14 +435,14 @@ function AudioUI:showNowPlaying()
                     end,
                 },
                 {
-                    text = _("🌙 Sleep Screen"),
+                    text = _("Sleep Screen"),
                     callback = function()
                         self:_closePopupDialog()
                         self:showSleepScreen()
                     end,
                 },
                 {
-                    text = _("⏹ Stop"),
+                    text = _("Stop"),
                     callback = function()
                         self:stopAndForget()
                     end,
@@ -644,7 +644,7 @@ function AudioUI:showTrackList()
     local items = {}
     for i, t in ipairs(engine.tracks) do
         table.insert(items, {
-            text = (i == engine.index and "▶ " or "") .. string.format("%d. %s", i, t.name),
+            text = (i == engine.index and "> " or "") .. string.format("%d. %s", i, t.name),
             mandatory = t.size and t.size > 0 and RamBuffer.formatBytes(t.size) or "",
             _index = i,
         })
@@ -775,7 +775,7 @@ function AudioUI:showSettings()
                     end,
                 },
                 {
-                    text = _("🔵 Bluetooth…"),
+                    text = _("Bluetooth…"),
                     callback = function()
                         UIManager:close(dlg)
                         self:showBluetoothMenu()

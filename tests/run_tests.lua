@@ -2843,7 +2843,7 @@ assert_eq(cfg_sync:getDownloadedBook(dl_book_path), nil, "untracked deleted fini
 end)()
 
 --------------------------------------------------------------------------------
--- TEST 15: Batch Offline Ebook Sync & "Downloaded ✓" Badges
+-- TEST 15: Batch Offline Ebook Sync & "Downloaded +" Badges
 --------------------------------------------------------------------------------
 print("[TEST 15] Batch Offline Ebook Sync & Downloaded Badges")
 ;(function()
@@ -2885,8 +2885,8 @@ assert_eq(#downloaded_ids, 3, "downloaded 3 ebooks while strictly skipping audio
 assert_eq(b_browser._last_batch_result.downloaded, 3, "reports 3 ebooks downloaded")
 assert_true(b_browser:isBookDownloaded(b_browser.current_items[1]), "isBookDownloaded returns true for downloaded ebook")
 assert_false(b_browser:isBookDownloaded(b_browser.current_items[2]), "isBookDownloaded returns false for audiobook")
-assert_true(b_browser:_buildItemMandatory(b_browser.current_items[1]):find("Downloaded ✓", 1, true) ~= nil, "shows Downloaded ✓ badge on ebook")
-assert_eq(b_browser:_buildItemMandatory(b_browser.current_items[2]):find("Downloaded ✓", 1, true), nil, "never shows Downloaded badge on audiobook")
+assert_true(b_browser:_buildItemMandatory(b_browser.current_items[1]):find("Downloaded +", 1, true) ~= nil, "shows Downloaded + badge on ebook")
+assert_eq(b_browser:_buildItemMandatory(b_browser.current_items[2]):find("Downloaded +", 1, true), nil, "never shows Downloaded badge on audiobook")
 
 -- Re-running skips already downloaded ebooks cleanly
 local before_dl = #downloaded_ids
@@ -3023,7 +3023,7 @@ local saved_row = nil
 for _, r in ipairs(rows) do
     if r._drive_item and r._drive_item.id == "d1" then saved_row = r end
 end
-assert_true(saved_row ~= nil and saved_row.mandatory:find("Downloaded ✓", 1, true) ~= nil, "_buildMenuItems uses single-pass download lookup context")
+assert_true(saved_row ~= nil and saved_row.mandatory:find("Downloaded +", 1, true) ~= nil, "_buildMenuItems uses single-pass download lookup context")
 
 -- 4. Lazy Updater getter + Browser:close GC step + cache invalidators
 local upd = opt_browser:getUpdater()

@@ -35,12 +35,12 @@ local NowPlayingScreen = InputContainer:extend{
 }
 
 local STATE_LABEL = {
-    buffering = "⏳ Buffering",
-    playing = "▶ Playing",
-    paused = "⏸ Paused",
-    error = "⚠ Stopped (error)",
-    finished = "✔ Finished",
-    idle = "■ Stopped",
+    buffering = "Buffering",
+    playing = "Playing",
+    paused = "Paused",
+    error = "! Stopped (error)",
+    finished = "+ Finished",
+    idle = "Stopped",
 }
 
 function NowPlayingScreen:_scale(n)
@@ -63,7 +63,7 @@ function NowPlayingScreen:_makeButtonBox(id, label, w, h, font_size, inverted)
         bordersize = (Size and Size.border and Size.border.window) or 2,
         padding = 0,
         margin = 0,
-        radius = 6,
+        radius = 8,
         color = Blitbuffer.COLOR_BLACK,
         background = bg,
         [1] = CenterContainer:new{
@@ -110,16 +110,16 @@ function NowPlayingScreen:_computeViewModel(content_w)
         track_str = ""
     end
 
-    local bt_text = _("🎧 Bluetooth: Manage audio output")
+    local bt_text = _("Bluetooth: Manage audio output")
     if ok_bt and Bluetooth then
         local bst = Bluetooth.getStatus(self.bt_opts)
         if bst.supported then
             if bst.connected then
-                bt_text = "🔵 " .. tostring(bst.device_name)
+                bt_text = "" .. tostring(bst.device_name)
             elseif bst.enabled then
-                bt_text = _("🎧 Bluetooth: ON (not connected)")
+                bt_text = _("Bluetooth: ON (not connected)")
             else
-                bt_text = _("⚪ Bluetooth: OFF (tap to connect)")
+                bt_text = _("Bluetooth: OFF (tap to connect)")
             end
         end
     end
@@ -165,9 +165,9 @@ function NowPlayingScreen:_computeViewModel(content_w)
         fill_w = fill_w,
         empty_w = empty_w,
         time_summary = pos_label .. "   ·   " .. (pct_label ~= "" and (pct_label .. "   ·   ") or "") .. tot_label .. "   ·   " .. speed_or_vol,
-        play_label = playing and _("⏸ Pause") or _("▶ Play"),
+        play_label = playing and _("Pause") or _("Play"),
         vol_label = vol_btn,
-        sleep_label = st.sleep_at and _("⏲ Timer On") or _("⏲ Sleep"),
+        sleep_label = st.sleep_at and _("Timer On") or _("Sleep"),
         tracks_label = (st.track_count or 0) > 1 and string.format(_("Tracks (%d)"), st.track_count) or _("Tracks"),
     }
 end
@@ -345,11 +345,11 @@ function NowPlayingScreen:_buildLayout()
         end,
     }
 
-    local header_h = math.max(52, self:_scale(60))
+    local header_h = math.max(64, self:_scale(72))
     local header_btn_w = math.floor(sw * 0.28)
     local header_mid_w = math.max(80, sw - 2 * header_btn_w)
     local top_bar = HorizontalGroup:new{
-        self:_makeButtonBox("back", _("← Back"), header_btn_w, header_h, 16, false),
+        self:_makeButtonBox("back", _("< Back"), header_btn_w, header_h, 20, false),
         CenterContainer:new{
             dimen = Geom:new{ w = header_mid_w, h = header_h },
             [1] = TextWidget:new{
@@ -358,7 +358,7 @@ function NowPlayingScreen:_buildLayout()
                 fgcolor = Blitbuffer.COLOR_BLACK,
             },
         },
-        self:_makeButtonBox("sleep_screen", _("🌙 Sleep"), header_btn_w, header_h, 16, false),
+        self:_makeButtonBox("sleep_screen", _("Sleep"), header_btn_w, header_h, 20, false),
     }
     self:_registerZone("back", 0, 0, header_btn_w, header_h, action_fns.back)
     self:_registerZone("sleep_screen", sw - header_btn_w, 0, header_btn_w, header_h, action_fns.sleep_screen)
@@ -420,34 +420,34 @@ function NowPlayingScreen:_buildLayout()
         }
     end
 
-    local gap = math.max(8, self:_scale(10))
-    local row1_h = math.max(64, self:_scale(74))
-    local row2_h = math.max(50, self:_scale(58))
-    local row3_h = math.max(50, self:_scale(56))
+    local gap = math.max(12, self:_scale(14))
+    local row1_h = math.max(84, self:_scale(98))
+    local row2_h = math.max(68, self:_scale(76))
+    local row3_h = math.max(64, self:_scale(70))
 
     local w5 = math.floor((content_w - 4 * gap) / 5)
     local play_w = math.floor(w5 * 1.25)
     local side_w = math.floor((content_w - 4 * gap - play_w) / 4)
 
-    local play_box = self:_makeButtonBox("toggle_pause", vm.play_label, play_w, row1_h, 19, true)
+    local play_box = self:_makeButtonBox("toggle_pause", vm.play_label, play_w, row1_h, 24, true)
     local primary_row = HorizontalGroup:new{
-        self:_makeButtonBox("prev_track", "⏮", side_w, row1_h, 20, false),
+        self:_makeButtonBox("prev_track", "|<", side_w, row1_h, 24, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("seek_back", "⏪ " .. skip .. "s", side_w, row1_h, 16, false),
+        self:_makeButtonBox("seek_back", "<< " .. skip .. "s", side_w, row1_h, 20, false),
         HorizontalSpan:new{ width = gap },
         play_box,
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("seek_fwd", skip .. "s ⏩", side_w, row1_h, 16, false),
+        self:_makeButtonBox("seek_fwd", skip .. "s >>", side_w, row1_h, 20, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("next_track", "⏭", side_w, row1_h, 20, false),
+        self:_makeButtonBox("next_track", ">|", side_w, row1_h, 24, false),
     }
 
     local w4 = math.floor((content_w - 3 * gap) / 4)
-    local vol_box = self:_makeButtonBox("vol_or_speed", vm.vol_label, w4, row2_h, 15, false)
-    local sleep_box = self:_makeButtonBox("sleep_timer", vm.sleep_label, w4, row2_h, 15, false)
-    local tracks_box = self:_makeButtonBox("tracks", vm.tracks_label, w4, row2_h, 15, false)
+    local vol_box = self:_makeButtonBox("vol_or_speed", vm.vol_label, w4, row2_h, 18, false)
+    local sleep_box = self:_makeButtonBox("sleep_timer", vm.sleep_label, w4, row2_h, 18, false)
+    local tracks_box = self:_makeButtonBox("tracks", vm.tracks_label, w4, row2_h, 18, false)
     local util_row1 = HorizontalGroup:new{
-        self:_makeButtonBox("bluetooth", _("🔵 BT"), w4, row2_h, 15, false),
+        self:_makeButtonBox("bluetooth", _("BT"), w4, row2_h, 18, false),
         HorizontalSpan:new{ width = gap },
         vol_box,
         HorizontalSpan:new{ width = gap },
@@ -458,11 +458,11 @@ function NowPlayingScreen:_buildLayout()
 
     local w3 = math.floor((content_w - 2 * gap) / 3)
     local util_row2 = HorizontalGroup:new{
-        self:_makeButtonBox("refresh", _("🔄 Refresh"), w3, row3_h, 15, false),
+        self:_makeButtonBox("refresh", _("Refresh"), w3, row3_h, 18, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("stop", _("⏹ Stop & Forget"), w3, row3_h, 15, false),
+        self:_makeButtonBox("stop", _("Stop & Forget"), w3, row3_h, 18, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("settings", _("⚙ Settings"), w3, row3_h, 15, false),
+        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 18, false),
     }
 
     local title_w = TextBoxWidget:new{

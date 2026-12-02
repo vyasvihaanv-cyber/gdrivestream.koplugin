@@ -370,7 +370,7 @@ function Bluetooth.showMenu(config, opts)
             local is_cur = st.device_name ~= "" and dev.name == st.device_name
             table.insert(buttons, {
                 {
-                    text = (is_cur and "✓ " or "🎧 ") .. dev.name,
+                    text = (is_cur and "+ " or "") .. dev.name,
                     callback = function()
                         if config then
                             config:set("audio_bt_device", dev.mac)
