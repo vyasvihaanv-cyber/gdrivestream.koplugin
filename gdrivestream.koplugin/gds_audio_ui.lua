@@ -16,10 +16,16 @@ local Screen = Device.screen
 local Audio = require("gds_audio")
 local AudioSleepScreen = require("gds_sleep_screen")
 local KinAMP = require("gds_kinamp")
-local NowPlayingScreen = require("gds_now_playing")
 local RamBuffer = require("gds_ram_buffer")
 
-local ok_bt, Bluetooth = pcall(require, "gds_bluetooth")
+local function getNowPlayingScreenClass()
+    return require("gds_now_playing")
+end
+
+local function getBluetoothMod()
+    local ok, mod = pcall(require, "gds_bluetooth")
+    return ok and mod or nil
+end
 
 local AudioUI = {}
 
@@ -402,6 +408,7 @@ function AudioUI:showNowPlaying()
         self.now_playing_screen:refreshView()
         return self.now_playing_screen
     end
+    local NowPlayingScreen = getNowPlayingScreenClass()
     local np = NowPlayingScreen:new{
         engine = engine,
         ui_controller = self,
@@ -424,7 +431,8 @@ function AudioUI:stopAndForget()
 end
 
 function AudioUI:showBluetoothMenu()
-    if not (ok_bt and Bluetooth) then
+    local Bluetooth = getBluetoothMod()
+    if not Bluetooth then
         UIManager:show(InfoMessage:new{ text = _("Bluetooth helper unavailable.") })
         return nil
     end

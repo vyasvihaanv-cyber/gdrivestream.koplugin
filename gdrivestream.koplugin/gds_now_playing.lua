@@ -88,15 +88,8 @@ function NowPlayingScreen:_registerZone(id, x, y, w, h, fn)
     })
 end
 
-function NowPlayingScreen:_buildLayout()
-    local sw, sh = self.sw, self.sh
-    local pad_x = math.max(18, self:_scale(24))
-    local content_w = sw - 2 * pad_x
-    self.hit_zones = {}
-    self.actions = {}
-
+function NowPlayingScreen:_computeViewModel(content_w)
     local engine = self.engine
-    local ui = self.ui_controller
     local st = engine and engine:getStatus() or {
         state = "idle",
         title = _("Audiobook"),
@@ -107,9 +100,107 @@ function NowPlayingScreen:_buildLayout()
         speed = 1.0,
     }
     local playing = (st.state == "playing" or st.state == "buffering")
+    local title_str = tostring(st.title or st.track_name or _("Audiobook"))
+    local track_prefix = (st.track_count or 0) > 1 and string.format("[%d/%d] ", st.track_index or 1, st.track_count) or ""
+    local track_str = st.track_name and (track_prefix .. tostring(st.track_name)) or ""
+    if track_str == title_str then
+        track_str = ""
+    end
+
+    local bt_text = _("🎧 Bluetooth: Manage audio output")
+    if ok_bt and Bluetooth then
+        local bst = Bluetooth.getStatus(self.bt_opts)
+        if bst.supported then
+            if bst.connected then
+                bt_text = "🔵 " .. tostring(bst.device_name)
+            elseif bst.enabled then
+                bt_text = _("🎧 Bluetooth: ON (not connected)")
+            else
+                bt_text = _("⚪ Bluetooth: OFF (tap to connect)")
+            end
+        end
+    end
+
+    local state_str = (STATE_LABEL[st.state] or tostring(st.state))
+        .. (st.player_name and (" · " .. tostring(st.player_name)) or "")
+    local ram_str = string.format(_("RAM queue: %s · 0 bytes on flash"), RamBuffer.formatBytes(st.buffer_bytes or 0))
+    local extra_notice = st.error or st.notice or ""
+    if st.sleep_at then
+        local rem = math.max(1, math.ceil((st.sleep_at - os.time()) / 60))
+        extra_notice = string.format(_("Sleep timer: %d min left"), rem)
+            .. (extra_notice ~= "" and (" · " .. extra_notice) or "")
+    end
+
+    local pos_s = tonumber(st.pos_seconds) or 0
+    local tot_s = tonumber(st.total_seconds)
+    local ratio = 0
+    if tot_s and tot_s > 0 then
+        ratio = math.max(0, math.min(1, pos_s / tot_s))
+    end
+    local inner_w = math.max(4, content_w - 4)
+    local fill_w = math.max(2, math.floor(inner_w * ratio))
+    local empty_w = math.max(0, inner_w - fill_w)
+
+    local pos_label = Audio.formatTime(pos_s)
+    local tot_label = tot_s and tot_s > 0 and Audio.formatTime(tot_s) or "--:--"
+    local pct_label = tot_s and tot_s > 0 and string.format("%d%%", math.floor(ratio * 100 + 0.5)) or ""
+    local speed_or_vol = st.vol_ok
+        and (st.volume and string.format("Vol %d%%", st.volume) or _("Volume"))
+        or string.format("%.2g×", st.speed or 1)
+    local vol_btn = st.vol_ok
+        and (st.volume and string.format(_("Vol %d%%"), st.volume) or _("Volume"))
+        or string.format(_("Speed %.2g×"), st.speed or 1)
+
+    return {
+        st = st,
+        playing = playing,
+        title_str = title_str,
+        line2_str = track_str ~= "" and track_str or state_str,
+        line3_str = track_str ~= "" and (state_str .. "\n" .. bt_text) or bt_text,
+        line4_str = extra_notice ~= "" and (ram_str .. "\n" .. extra_notice) or ram_str,
+        fill_w = fill_w,
+        empty_w = empty_w,
+        time_summary = pos_label .. "   ·   " .. (pct_label ~= "" and (pct_label .. "   ·   ") or "") .. tot_label .. "   ·   " .. speed_or_vol,
+        play_label = playing and _("⏸ Pause") or _("▶ Play"),
+        vol_label = vol_btn,
+        sleep_label = st.sleep_at and _("⏲ Timer On") or _("⏲ Sleep"),
+        tracks_label = (st.track_count or 0) > 1 and string.format(_("Tracks (%d)"), st.track_count) or _("Tracks"),
+    }
+end
+
+function NowPlayingScreen:_applyViewModel(vm)
+    local w = self._w
+    if not w then
+        return false
+    end
+    self.status_snapshot = vm.st
+    if w.title and w.title.setText then w.title:setText(vm.title_str) end
+    if w.line2 and w.line2.setText then w.line2:setText(vm.line2_str) end
+    if w.line3 and w.line3.setText then w.line3:setText(vm.line3_str) end
+    if w.line4 and w.line4.setText then w.line4:setText(vm.line4_str) end
+    if w.time_summary and w.time_summary.setText then w.time_summary:setText(vm.time_summary) end
+    if w.play_label and w.play_label.setText then w.play_label:setText(vm.play_label) end
+    if w.vol_label and w.vol_label.setText then w.vol_label:setText(vm.vol_label) end
+    if w.sleep_label and w.sleep_label.setText then w.sleep_label:setText(vm.sleep_label) end
+    if w.tracks_label and w.tracks_label.setText then w.tracks_label:setText(vm.tracks_label) end
+    if w.fill_bar then w.fill_bar.width = vm.fill_w end
+    if w.empty_bar then w.empty_bar.width = vm.empty_w end
+    return true
+end
+
+function NowPlayingScreen:_buildLayout()
+    local sw, sh = self.sw, self.sh
+    local pad_x = math.max(18, self:_scale(24))
+    local content_w = sw - 2 * pad_x
+    self.hit_zones = {}
+    self.actions = {}
+
+    local engine = self.engine
+    local ui = self.ui_controller
+    local vm = self:_computeViewModel(content_w)
+    local st = vm.st
     local skip = tonumber(self.config and self.config:get("audio_skip_seconds")) or 30
 
-    -- Wire action handlers cleanly (reused by both touch zones & tests)
     local function doAct(fn)
         if ui and ui._act then
             ui:_act(fn)
@@ -144,8 +235,9 @@ function NowPlayingScreen:_buildLayout()
             doAct(function() return engine:seekRelative(-skip) end)
         end,
         toggle_pause = function()
+            local cur_playing = engine and (engine.state == "playing" or engine.state == "buffering")
             doAct(function()
-                if playing then
+                if cur_playing then
                     return engine:pause()
                 end
                 return engine:resume()
@@ -159,7 +251,8 @@ function NowPlayingScreen:_buildLayout()
         end,
         vol_or_speed = function()
             if ui then
-                if st.vol_ok and ui.showVolumeMenu then
+                local cur_st = engine and engine:getStatus() or st
+                if cur_st.vol_ok and ui.showVolumeMenu then
                     ui:showVolumeMenu()
                 elseif ui.showSpeedMenu then
                     ui:showSpeedMenu()
@@ -172,7 +265,8 @@ function NowPlayingScreen:_buildLayout()
             end
         end,
         tracks = function()
-            if st.track_count and st.track_count > 1 and ui and ui.showTrackList then
+            local cur_tc = engine and engine.tracks and #engine.tracks or 0
+            if cur_tc > 1 and ui and ui.showTrackList then
                 self:close()
                 ui:showTrackList()
             end
@@ -197,7 +291,6 @@ function NowPlayingScreen:_buildLayout()
         end,
     }
 
-    -- 1. Top Header Bar
     local header_h = math.max(52, self:_scale(60))
     local header_btn_w = math.floor(sw * 0.28)
     local header_mid_w = math.max(80, sw - 2 * header_btn_w)
@@ -225,47 +318,16 @@ function NowPlayingScreen:_buildLayout()
         background = Blitbuffer.COLOR_BLACK,
     }
 
-    -- 2. Metadata & Bluetooth Section
-    local title_str = tostring(st.title or st.track_name or _("Audiobook"))
-    local track_prefix = (st.track_count or 0) > 1 and string.format("[%d/%d] ", st.track_index or 1, st.track_count) or ""
-    local track_str = st.track_name and (track_prefix .. tostring(st.track_name)) or ""
-    if track_str == title_str then
-        track_str = ""
-    end
-
-    local bt_text = _("🎧 Bluetooth: Manage audio output")
-    if ok_bt and Bluetooth then
-        local bst = Bluetooth.getStatus(self.bt_opts)
-        if bst.supported then
-            if bst.connected then
-                bt_text = "🔵 " .. tostring(bst.device_name)
-            elseif bst.enabled then
-                bt_text = _("🎧 Bluetooth: ON (not connected)")
-            else
-                bt_text = _("⚪ Bluetooth: OFF (tap to connect)")
-            end
-        end
-    end
-
-    local state_str = (STATE_LABEL[st.state] or tostring(st.state))
-        .. (st.player_name and (" · " .. tostring(st.player_name)) or "")
-    local ram_str = string.format(_("RAM queue: %s · 0 bytes on flash"), RamBuffer.formatBytes(st.buffer_bytes or 0))
-    local extra_notice = st.error or st.notice or ""
-    if st.sleep_at then
-        local rem = math.max(1, math.ceil((st.sleep_at - os.time()) / 60))
-        extra_notice = string.format(_("Sleep timer: %d min left"), rem)
-            .. (extra_notice ~= "" and (" · " .. extra_notice) or "")
-    end
-
-    -- 3. Graphical Progress Bar + Timestamps
-    local pos_s = tonumber(st.pos_seconds) or 0
-    local tot_s = tonumber(st.total_seconds)
-    local ratio = 0
-    if tot_s and tot_s > 0 then
-        ratio = math.max(0, math.min(1, pos_s / tot_s))
-    end
     local bar_h = math.max(14, self:_scale(16))
-    local fill_w = math.max(2, math.floor((content_w - 4) * ratio))
+    local fill_bar = FrameContainer:new{
+        width = vm.fill_w,
+        height = math.max(6, bar_h - 6),
+        bordersize = 0,
+        padding = 0,
+        margin = 0,
+        background = Blitbuffer.COLOR_BLACK,
+    }
+    local empty_bar = HorizontalSpan:new{ width = vm.empty_w }
     local prog_bar = FrameContainer:new{
         width = content_w,
         height = bar_h,
@@ -274,28 +336,9 @@ function NowPlayingScreen:_buildLayout()
         margin = 0,
         color = Blitbuffer.COLOR_BLACK,
         background = Blitbuffer.COLOR_WHITE,
-        [1] = HorizontalGroup:new{
-            FrameContainer:new{
-                width = fill_w,
-                height = math.max(6, bar_h - 6),
-                bordersize = 0,
-                padding = 0,
-                margin = 0,
-                background = Blitbuffer.COLOR_BLACK,
-            },
-            HorizontalSpan:new{ width = math.max(0, (content_w - 4) - fill_w) },
-        },
+        [1] = HorizontalGroup:new{ fill_bar, empty_bar },
     }
 
-    local pos_label = Audio.formatTime(pos_s)
-    local tot_label = tot_s and tot_s > 0 and Audio.formatTime(tot_s) or "--:--"
-    local pct_label = tot_s and tot_s > 0 and string.format("%d%%", math.floor(ratio * 100 + 0.5)) or ""
-    local speed_or_vol = st.vol_ok
-        and (st.volume and string.format("Vol %d%%", st.volume) or _("Volume"))
-        or string.format("%.2g×", st.speed or 1)
-    local time_summary = pos_label .. "   ·   " .. (pct_label ~= "" and (pct_label .. "   ·   ") or "") .. tot_label .. "   ·   " .. speed_or_vol
-
-    -- 4. Control Buttons Geometry (Bottom Half of Screen)
     local gap = math.max(8, self:_scale(10))
     local row1_h = math.max(64, self:_scale(74))
     local row2_h = math.max(50, self:_scale(58))
@@ -305,12 +348,13 @@ function NowPlayingScreen:_buildLayout()
     local play_w = math.floor(w5 * 1.25)
     local side_w = math.floor((content_w - 4 * gap - play_w) / 4)
 
+    local play_box = self:_makeButtonBox("toggle_pause", vm.play_label, play_w, row1_h, 19, true)
     local primary_row = HorizontalGroup:new{
         self:_makeButtonBox("prev_track", "⏮", side_w, row1_h, 20, false),
         HorizontalSpan:new{ width = gap },
         self:_makeButtonBox("seek_back", "⏪ " .. skip .. "s", side_w, row1_h, 16, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("toggle_pause", playing and _("⏸ Pause") or _("▶ Play"), play_w, row1_h, 19, true),
+        play_box,
         HorizontalSpan:new{ width = gap },
         self:_makeButtonBox("seek_fwd", skip .. "s ⏩", side_w, row1_h, 16, false),
         HorizontalSpan:new{ width = gap },
@@ -318,17 +362,17 @@ function NowPlayingScreen:_buildLayout()
     }
 
     local w4 = math.floor((content_w - 3 * gap) / 4)
-    local vol_label = st.vol_ok
-        and (st.volume and string.format(_("Vol %d%%"), st.volume) or _("Volume"))
-        or string.format(_("Speed %.2g×"), st.speed or 1)
+    local vol_box = self:_makeButtonBox("vol_or_speed", vm.vol_label, w4, row2_h, 15, false)
+    local sleep_box = self:_makeButtonBox("sleep_timer", vm.sleep_label, w4, row2_h, 15, false)
+    local tracks_box = self:_makeButtonBox("tracks", vm.tracks_label, w4, row2_h, 15, false)
     local util_row1 = HorizontalGroup:new{
         self:_makeButtonBox("bluetooth", _("🔵 BT"), w4, row2_h, 15, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("vol_or_speed", vol_label, w4, row2_h, 15, false),
+        vol_box,
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("sleep_timer", st.sleep_at and _("⏲ Timer On") or _("⏲ Sleep"), w4, row2_h, 15, false),
+        sleep_box,
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("tracks", st.track_count > 1 and string.format(_("Tracks (%d)"), st.track_count) or _("Tracks"), w4, row2_h, 15, false),
+        tracks_box,
     }
 
     local w3 = math.floor((content_w - 2 * gap) / 3)
@@ -340,45 +384,54 @@ function NowPlayingScreen:_buildLayout()
         self:_makeButtonBox("settings", _("⚙ Settings"), w3, row3_h, 15, false),
     }
 
+    local title_w = TextBoxWidget:new{
+        text = vm.title_str,
+        face = Font:getFace("tfont", 25),
+        width = content_w,
+        alignment = "center",
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+    local line2_w = TextBoxWidget:new{
+        text = vm.line2_str,
+        face = Font:getFace("smallinfofont", 18),
+        width = content_w,
+        alignment = "center",
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+    local line3_w = TextBoxWidget:new{
+        text = vm.line3_str,
+        face = Font:getFace("smallinfofont", 16),
+        width = content_w,
+        alignment = "center",
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+    local line4_w = TextBoxWidget:new{
+        text = vm.line4_str,
+        face = Font:getFace("smallinfofont", 14),
+        width = content_w,
+        alignment = "center",
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+    local time_summary_w = TextWidget:new{
+        text = vm.time_summary,
+        face = Font:getFace("smallinfofont", 16),
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+
     local meta_group = VerticalGroup:new{
         align = "center",
-        TextBoxWidget:new{
-            text = title_str,
-            face = Font:getFace("tfont", 25),
-            width = content_w,
-            alignment = "center",
-            fgcolor = Blitbuffer.COLOR_BLACK,
-        },
+        title_w,
         VerticalSpan:new{ width = self:_scale(10) },
-        TextBoxWidget:new{
-            text = track_str ~= "" and track_str or state_str,
-            face = Font:getFace("smallinfofont", 18),
-            width = content_w,
-            alignment = "center",
-            fgcolor = Blitbuffer.COLOR_BLACK,
-        },
+        line2_w,
         VerticalSpan:new{ width = self:_scale(14) },
-        TextBoxWidget:new{
-            text = track_str ~= "" and (state_str .. "\n" .. bt_text) or bt_text,
-            face = Font:getFace("smallinfofont", 16),
-            width = content_w,
-            alignment = "center",
-            fgcolor = Blitbuffer.COLOR_BLACK,
-        },
+        line3_w,
         VerticalSpan:new{ width = self:_scale(8) },
-        TextBoxWidget:new{
-            text = extra_notice ~= "" and (ram_str .. "\n" .. extra_notice) or ram_str,
-            face = Font:getFace("smallinfofont", 14),
-            width = content_w,
-            alignment = "center",
-            fgcolor = Blitbuffer.COLOR_BLACK,
-        },
+        line4_w,
     }
 
     local fixed_controls_h = row1_h + row2_h + row3_h + self:_scale(72) + bar_h + self:_scale(54)
     local top_space = math.max(120, sh - header_h - 2 - fixed_controls_h - pad_x)
 
-    -- Compute exact Y positions of bottom control rows for reliable tap hit-testing
     local row3_y = sh - pad_x - row3_h
     local row2_y = row3_y - gap - row2_h
     local row1_y = row2_y - self:_scale(18) - row1_h
@@ -409,10 +462,22 @@ function NowPlayingScreen:_buildLayout()
     self:_registerZone("stop", x, row3_y, w3, row3_h, action_fns.stop)
     x = x + w3 + gap
     self:_registerZone("settings", x, row3_y, w3, row3_h, action_fns.settings)
-
-    -- Allow tapping upper-middle Bluetooth status area directly as well
     self:_registerZone("bluetooth_banner", pad_x, header_h + 10, content_w, math.floor(top_space * 0.85), action_fns.bluetooth)
 
+    self._w = {
+        content_w = content_w,
+        title = title_w,
+        line2 = line2_w,
+        line3 = line3_w,
+        line4 = line4_w,
+        time_summary = time_summary_w,
+        fill_bar = fill_bar,
+        empty_bar = empty_bar,
+        play_label = play_box[1][1],
+        vol_label = vol_box[1][1],
+        sleep_label = sleep_box[1][1],
+        tracks_label = tracks_box[1][1],
+    }
     self.status_snapshot = st
     self[1] = FrameContainer:new{
         width = sw,
@@ -434,11 +499,7 @@ function NowPlayingScreen:_buildLayout()
                     align = "center",
                     prog_bar,
                     VerticalSpan:new{ width = self:_scale(10) },
-                    TextWidget:new{
-                        text = time_summary,
-                        face = Font:getFace("smallinfofont", 16),
-                        fgcolor = Blitbuffer.COLOR_BLACK,
-                    },
+                    time_summary_w,
                 },
             },
             VerticalSpan:new{ width = self:_scale(10) },
@@ -504,7 +565,12 @@ function NowPlayingScreen:refreshView()
     if self._closed then
         return
     end
-    self:_buildLayout()
+    if self._w then
+        local vm = self:_computeViewModel(self._w.content_w)
+        self:_applyViewModel(vm)
+    else
+        self:_buildLayout()
+    end
     if UIManager.setDirty then
         pcall(function() UIManager:setDirty(self, "ui") end)
     end

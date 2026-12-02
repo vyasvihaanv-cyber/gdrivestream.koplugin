@@ -637,7 +637,7 @@ function Config:syncActiveToProfile(optional_name)
     if type(profiles) ~= "table" then
         profiles = {}
     end
-    local existing = type(profiles[aid]) == "table" and profiles[aid] or {}
+    local existing = type(profiles[aid]) == "table" and profiles[aid] or nil
     local updated = copyProfileFieldsFromConfig(self, existing)
     updated.id = aid
     local clean_name = Config.trim(optional_name or "")
@@ -645,6 +645,26 @@ function Config:syncActiveToProfile(optional_name)
         updated.name = clean_name
     elseif not updated.name or Config.trim(updated.name) == "" then
         updated.name = (aid == "default") and "Default Drive" or aid
+    end
+    if existing then
+        local changed = false
+        for k, v in pairs(updated) do
+            if existing[k] ~= v then
+                changed = true
+                break
+            end
+        end
+        if not changed then
+            for k, v in pairs(existing) do
+                if updated[k] ~= v then
+                    changed = true
+                    break
+                end
+            end
+        end
+        if not changed then
+            return existing
+        end
     end
     profiles[aid] = updated
     self:set("profiles", profiles, true)

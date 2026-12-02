@@ -269,20 +269,34 @@ Audio.PLAYERS = {
     },
     {
         name = "gstreamer", bin = "gst-launch-1.0", speed_ok = false, ss_ok = false,
-        probe = function(path)
-            local p = io.popen("PATH=\"$PATH:" .. EXTRA_PATH .. "\" gst-inspect-1.0 decodebin >/dev/null 2>&1 && echo ok", "r")
-            if not p then return false end
-            local out = trim(p:read("*a"))
-            p:close()
-            if out ~= "ok" then return false end
-            local sink_p = io.popen("PATH=\"$PATH:" .. EXTRA_PATH .. "\" gst-inspect-1.0 mixersink >/dev/null 2>&1 && echo mixer", "r")
-            local has_mixer = false
-            if sink_p then
-                has_mixer = trim(sink_p:read("*a")) == "mixer"
-                sink_p:close()
+        probe = (function()
+            local _gst_probe_cache = {}
+            return function(path)
+                local key = tostring(path or "")
+                local cached = _gst_probe_cache[key]
+                if cached ~= nil then
+                    if cached == false then
+                        return false
+                    end
+                    return cached[1], cached[2]
+                end
+                local cmd = "PATH=\"$PATH:" .. EXTRA_PATH .. "\" sh -c 'gst-inspect-1.0 decodebin >/dev/null 2>&1 && { gst-inspect-1.0 mixersink >/dev/null 2>&1 && echo mixer || echo auto; }' 2>/dev/null"
+                local p = io.popen(cmd, "r")
+                if not p then
+                    _gst_probe_cache[key] = false
+                    return false
+                end
+                local out = trim(p:read("*a"))
+                p:close()
+                if out ~= "mixer" and out ~= "auto" then
+                    _gst_probe_cache[key] = false
+                    return false
+                end
+                local sink = (out == "mixer") and "mixersink" or "autoaudiosink"
+                _gst_probe_cache[key] = { true, sink }
+                return true, sink
             end
-            return true, has_mixer and "mixersink" or "autoaudiosink"
-        end,
+        end)(),
         build = function(o)
             local sink = o.gst_sink or "autoaudiosink"
             return shellQuote(o.bin) .. " -q fdsrc fd=0 ! decodebin ! audioconvert ! audioresample ! " .. sink
@@ -290,20 +304,29 @@ Audio.PLAYERS = {
     },
 }
 
+local _which_cache = {}
+
 --- Locate an executable via `command -v` (extra Kindle-ish dirs appended to PATH).
 function Audio.defaultWhich(name)
     if not name:match("^[%w_%.%-]+$") then
         return nil
     end
+    local cached = _which_cache[name]
+    if cached ~= nil then
+        return cached ~= false and cached or nil
+    end
     local p = io.popen("PATH=\"$PATH:" .. EXTRA_PATH .. "\" command -v " .. name .. " 2>/dev/null", "r")
     if not p then
+        _which_cache[name] = false
         return nil
     end
     local out = trim(p:read("*a"))
     p:close()
     if out ~= "" and out:sub(1, 1) == "/" then
+        _which_cache[name] = out
         return out
     end
+    _which_cache[name] = false
     return nil
 end
 
@@ -963,6 +986,7 @@ function Audio:_teardownStream(keep_prefetch)
     self.connected = false
     self.eof_sent = false
     self.fetch_done = false
+    collectgarbage("step", 200)
 end
 
 function Audio:_allowStandby()

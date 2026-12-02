@@ -183,15 +183,24 @@ local function expandCandidateDir(d, list, seen, data_dir)
 end
 
 local _plugin_dir = nil
+local _install_cache = nil
 
 function KinAMP.setPluginDir(dir)
     if type(dir) == "string" and dir ~= "" then
-        _plugin_dir = dir:gsub("/+$", "")
+        local clean = dir:gsub("/+$", "")
+        if clean ~= _plugin_dir then
+            _plugin_dir = clean
+            _install_cache = nil
+        end
     end
 end
 
 function KinAMP.getPluginDir()
     return _plugin_dir
+end
+
+function KinAMP.invalidateInstallCache()
+    _install_cache = nil
 end
 
 --- Search built-in plugin bin/, standard, KUAL, KOReader, and nested locations for KinAMP.
@@ -200,6 +209,10 @@ end
 -- Returns descriptor { launcher, dir, binary, mode ("daemon"|"oneshot"), cmd_fn } or nil, diag.
 function KinAMP.findInstall(opts)
     opts = opts or {}
+    local use_cache = (not opts.dirs) and (not opts.file_exists_fn) and (not opts.dir_exists_fn) and (not opts.plugin_dir)
+    if use_cache and _install_cache and _install_cache.launcher and fileExists(_install_cache.launcher) then
+        return _install_cache, {}
+    end
     local exists_file = opts.file_exists_fn or fileExists
     local exists_dir = opts.dir_exists_fn or dirExists
     local candidates = {}
@@ -300,11 +313,15 @@ function KinAMP.findInstall(opts)
                         and hasMinimalBinary(dir)
                     if not hardcoded_missing then
                         local is_v2 = (script == "startkinamp_koreader.sh") and not body:find("--daemon", 1, true)
-                        return {
+                        local info = {
                             launcher = full,
                             dir = dir,
                             mode = is_v2 and "oneshot" or "daemon",
-                        }, diag
+                        }
+                        if use_cache then
+                            _install_cache = info
+                        end
+                        return info, diag
                     end
                 end
             end
@@ -330,13 +347,17 @@ function KinAMP.findInstall(opts)
                             pick = { bin = "KinAMP-minimal", lib = "libs_hf" }
                         end
                     end
-                    return {
+                    local info = {
                         launcher = dir .. "/" .. pick.bin,
                         dir = dir,
                         binary = pick.bin,
                         libdir = pick.lib,
                         mode = "daemon",
-                    }, diag
+                    }
+                    if use_cache then
+                        _install_cache = info
+                    end
+                    return info, diag
                 end
             end
 
@@ -1133,6 +1154,7 @@ function KinAMP.installBuiltinEngine(plugin_dir, opts)
     end
 
     KinAMP.setPluginDir(pdir)
+    KinAMP.invalidateInstallCache()
     local found = KinAMP.findInstall({ dirs = { dest_bin } })
     if not found then
         return nil, "Audio engine copied to " .. dest_bin .. " but could not be verified"

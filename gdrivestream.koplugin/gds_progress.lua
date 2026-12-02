@@ -84,7 +84,7 @@ function ProgressStore:getLocalPath(file_id)
     return self.store_dir .. "/" .. safeFileId(file_id) .. ".lua"
 end
 
-function ProgressStore:loadLocal(file_id)
+function ProgressStore:_openLocalRaw(file_id)
     if not file_id or file_id == "" then
         return nil
     end
@@ -96,7 +96,12 @@ function ProgressStore:loadLocal(file_id)
     if not ok or not ls or type(ls.data) ~= "table" then
         return nil
     end
-    return deepCopy(ls.data)
+    return ls.data
+end
+
+function ProgressStore:loadLocal(file_id)
+    local data = self:_openLocalRaw(file_id)
+    return data and deepCopy(data) or nil
 end
 
 function ProgressStore:saveLocal(file_id, snapshot)
@@ -137,7 +142,7 @@ function ProgressStore:getPercentFinished(file_id)
     if cached ~= nil then
         return cached ~= false and cached or nil
     end
-    local snap = self:loadLocal(file_id)
+    local snap = self:_openLocalRaw(file_id)
     local pct = (snap and type(snap.doc_state) == "table" and tonumber(snap.doc_state.percent_finished)) or nil
     self.percent_cache[key] = pct or false
     return pct

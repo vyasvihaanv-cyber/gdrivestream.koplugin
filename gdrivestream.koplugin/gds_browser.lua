@@ -21,12 +21,11 @@ local Config = require("gds_config")
 local DriveAPI = require("gds_api")
 local LibraryHook = require("gds_library_hook")
 local RamBuffer = require("gds_ram_buffer")
-local Updater = require("gds_updater")
-local WebSetup = require("gds_web_setup")
 
 local Browser = {}
 
 local FOLDER_CACHE_TTL = 300 -- seconds (in RAM only; cleared on Refresh or Settings change)
+local FOLDER_CACHE_MAX_ENTRIES = 12 -- cap cached folder listings in RAM
 
 function Browser:new(opts)
     local o = {
@@ -106,6 +105,38 @@ function Browser:invalidateFolderCache()
     self._profile_apis = {}
 end
 
+function Browser:_cacheFolder(cache_key, entry)
+    if not self.folder_cache or not cache_key or not entry then
+        return
+    end
+    entry.cached_at = entry.cached_at or os.time()
+    entry._seq = (self._cache_seq or 0) + 1
+    self._cache_seq = entry._seq
+    self.folder_cache[cache_key] = entry
+    local count = 0
+    local oldest_k, oldest_seq = nil, nil
+    for k, v in pairs(self.folder_cache) do
+        count = count + 1
+        local seq = type(v) == "table" and (v._seq or v.cached_at or 0) or 0
+        if oldest_seq == nil or seq < oldest_seq then
+            oldest_seq = seq
+            oldest_k = k
+        end
+    end
+    while count > FOLDER_CACHE_MAX_ENTRIES and oldest_k ~= nil do
+        self.folder_cache[oldest_k] = nil
+        count = count - 1
+        oldest_k, oldest_seq = nil, nil
+        for k, v in pairs(self.folder_cache) do
+            local seq = type(v) == "table" and (v._seq or v.cached_at or 0) or 0
+            if oldest_seq == nil or seq < oldest_seq then
+                oldest_seq = seq
+                oldest_k = k
+            end
+        end
+    end
+end
+
 function Browser:_folderCacheKey(folder_id)
     local sort_by = self.config and self.config:get("sort_by") or "name"
     local show_all = self.config and self.config:get("show_all_files") == true and "1" or "0"
@@ -131,6 +162,7 @@ function Browser:close()
         self.menu = nil
         UIManager:close(m)
     end
+    collectgarbage("step", 200)
 end
 
 function Browser:_formatBreadcrumb()
@@ -163,7 +195,36 @@ function Browser:_buildItemLabel(item)
     end
 end
 
-function Browser:_buildItemMandatory(item)
+function Browser:_buildDownloadLookupContext()
+    local dir = self:getDownloadDir()
+    local tracked = self.config and self.config:get("downloaded_books") or {}
+    local tracked_by_id = {}
+    if type(tracked) == "table" then
+        for p, rec in pairs(tracked) do
+            if type(rec) == "table" and rec.file_id then
+                tracked_by_id[rec.file_id] = p
+            end
+        end
+    end
+    local files_in_dir = {}
+    if dir and dir ~= "" and lfs.attributes(dir, "mode") == "directory" then
+        local ok, iter, dobj = pcall(lfs.dir, dir)
+        if ok and iter then
+            for entry in iter, dobj do
+                if entry ~= "." and entry ~= ".." then
+                    files_in_dir[entry] = true
+                end
+            end
+        end
+    end
+    return {
+        dir = dir,
+        tracked_by_id = tracked_by_id,
+        files_in_dir = files_in_dir,
+    }
+end
+
+function Browser:_buildItemMandatory(item, dl_ctx)
     if item.is_folder then
         return _("Folder")
     end
@@ -180,7 +241,20 @@ function Browser:_buildItemMandatory(item)
     if pct and pct > 0 then
         table.insert(parts, string.format("%d%%", math.floor(pct * 100 + 0.5)))
     end
-    if self:isBookDownloaded(item) then
+    if dl_ctx then
+        if DriveAPI.isDownloadableBook(item) then
+            local tp = dl_ctx.tracked_by_id[item.id]
+            local found = (tp ~= nil and lfs.attributes(tp, "mode") == "file")
+            if not found then
+                local fallback_ext = item.is_gdoc and "epub" or item.ext
+                local safe_name = RamBuffer.sanitizeFilename(item.name, fallback_ext)
+                found = dl_ctx.files_in_dir[safe_name] == true
+            end
+            if found then
+                table.insert(parts, _("Downloaded ✓"))
+            end
+        end
+    elseif self:isBookDownloaded(item) then
         table.insert(parts, _("Downloaded ✓"))
     end
     return table.concat(parts, " · ")
@@ -225,10 +299,11 @@ function Browser:_buildMenuItems()
         })
     end
 
+    local dl_ctx = self:_buildDownloadLookupContext()
     for _, item in ipairs(self.current_items) do
         table.insert(rows, {
             text = self:_buildItemLabel(item),
-            mandatory = self:_buildItemMandatory(item),
+            mandatory = self:_buildItemMandatory(item, dl_ctx),
             _drive_item = item,
         })
     end
@@ -401,11 +476,11 @@ function Browser:loadCurrentFolder(append_next_page, force_refresh)
             end
             self.next_page_token = res.next_page_token
             if self.folder_cache then
-                self.folder_cache[cache_key] = {
+                self:_cacheFolder(cache_key, {
                     items = self.current_items,
                     next_page_token = self.next_page_token,
                     cached_at = os.time(),
-                }
+                })
             end
             self:_refreshMenuWidget()
         end
@@ -1206,6 +1281,7 @@ function Browser:launchWebSetup()
         if self.web_setup then
             self.web_setup:stop()
         end
+        local WebSetup = require("gds_web_setup")
         self.web_setup = WebSetup:new(self.config, function()
             self.web_setup = nil
             self.stack = {}
@@ -1681,11 +1757,11 @@ function Browser:openFolderPicker(kind, on_picked)
                 picker_next_token = res.next_page_token
                 if browser.folder_cache then
                     local ckey = "sub|" .. tostring(top.id) .. "|" .. tostring(browser.config:get("auth_mode") or "oauth")
-                    browser.folder_cache[ckey] = {
+                    browser:_cacheFolder(ckey, {
                         items = picker_items,
                         next_page_token = picker_next_token,
                         cached_at = os.time(),
-                    }
+                    })
                 end
                 refreshPickerMenu()
             end
@@ -2254,6 +2330,7 @@ end
 
 function Browser:getUpdater()
     if not self.updater then
+        local Updater = require("gds_updater")
         self.updater = Updater:new{
             config = self.config,
             api = self.api,

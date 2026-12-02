@@ -35,14 +35,34 @@ local function defaultExec(cmd)
     return rc == 0 or rc == true
 end
 
+local _supported_cache = nil
+local _paired_cache = nil
+local _paired_cached_at = 0
+local _status_cache = nil
+local _status_cached_at = 0
+
+function Bluetooth.invalidateCache()
+    _status_cache = nil
+    _status_cached_at = 0
+    _paired_cache = nil
+    _paired_cached_at = 0
+end
+
 function Bluetooth.isSupported(opts)
     opts = opts or {}
     if opts.supported ~= nil then
         return opts.supported == true
     end
+    if not opts.capture_fn and _supported_cache ~= nil then
+        return _supported_cache
+    end
     local capture = opts.capture_fn or defaultRunCapture
     local p = capture("command -v lipc-get-prop")
-    return type(p) == "string" and trim(p) ~= ""
+    local ok = type(p) == "string" and trim(p) ~= ""
+    if not opts.capture_fn then
+        _supported_cache = ok
+    end
+    return ok
 end
 
 function Bluetooth.parsePairedList(raw)
@@ -78,22 +98,59 @@ function Bluetooth.getStatus(opts)
             paired = {},
         }
     end
+    local now = os.time()
+    local use_cache = (not opts.capture_fn) and (not opts.no_cache) and (not opts.refresh_paired)
+    if use_cache and _status_cache and (now - _status_cached_at) < 3 then
+        return _status_cache
+    end
+
     local capture = opts.capture_fn or defaultRunCapture
-    local state_raw = trim(capture("lipc-get-prop com.lab126.btfd BTstate") or "")
+    local state_raw, dev_raw
+    if not opts.capture_fn then
+        -- Single shell fork instead of separate calls for BTstate and BTconnectedDevName
+        local combined = capture("lipc-get-prop com.lab126.btfd BTstate; printf '\\n---\\n'; lipc-get-prop com.lab126.btfd BTconnectedDevName") or ""
+        local part1, part2 = combined:match("^(.-)\n%-%-%-\n(.*)$")
+        if part1 then
+            state_raw = trim(part1)
+            dev_raw = trim(part2)
+        else
+            state_raw = trim(capture("lipc-get-prop com.lab126.btfd BTstate") or "")
+            dev_raw = trim(capture("lipc-get-prop com.lab126.btfd BTconnectedDevName") or "")
+        end
+    else
+        state_raw = trim(capture("lipc-get-prop com.lab126.btfd BTstate") or "")
+        dev_raw = trim(capture("lipc-get-prop com.lab126.btfd BTconnectedDevName") or "")
+    end
+
     local enabled = (tonumber(state_raw) or 0) > 0
-    local dev_raw = trim(capture("lipc-get-prop com.lab126.btfd BTconnectedDevName") or "")
     if dev_raw == "none" or dev_raw == "(null)" or dev_raw == "null" then
         dev_raw = ""
     end
-    local paired_raw = capture("lipc-get-prop com.lab126.btfd ListPaired") or ""
-    local paired = Bluetooth.parsePairedList(paired_raw)
-    return {
+
+    local paired
+    if not opts.capture_fn and not opts.refresh_paired and _paired_cache and (now - _paired_cached_at) < 60 then
+        paired = _paired_cache
+    else
+        local paired_raw = capture("lipc-get-prop com.lab126.btfd ListPaired") or ""
+        paired = Bluetooth.parsePairedList(paired_raw)
+        if not opts.capture_fn then
+            _paired_cache = paired
+            _paired_cached_at = now
+        end
+    end
+
+    local st = {
         supported = true,
         enabled = enabled,
         connected = dev_raw ~= "",
         device_name = dev_raw,
         paired = paired,
     }
+    if not opts.capture_fn then
+        _status_cache = st
+        _status_cached_at = now
+    end
+    return st
 end
 
 function Bluetooth.setEnabled(on, opts)
@@ -101,6 +158,7 @@ function Bluetooth.setEnabled(on, opts)
     if not Bluetooth.isSupported(opts) then
         return false, "Kindle Bluetooth service is unavailable on this device"
     end
+    Bluetooth.invalidateCache()
     local exec = opts.exec_fn or defaultExec
     local val = on and "1:1" or "0:1"
     local ok = exec("lipc-set-prop -s com.lab126.btfd BTenable " .. val)
@@ -114,6 +172,7 @@ function Bluetooth.connect(target_mac, opts)
     end
     local exec = opts.exec_fn or defaultExec
     local st = Bluetooth.getStatus(opts)
+    Bluetooth.invalidateCache()
     if not st.enabled then
         Bluetooth.setEnabled(true, opts)
     end
@@ -137,11 +196,12 @@ function Bluetooth.disconnect(target_mac, opts)
         return false
     end
     local exec = opts.exec_fn or defaultExec
+    local st = Bluetooth.getStatus(opts)
+    Bluetooth.invalidateCache()
     local mac = trim(target_mac or "")
     if mac ~= "" then
         return exec("lipc-set-prop -s com.lab126.btfd Disconnect " .. shellQuote(mac))
     end
-    local st = Bluetooth.getStatus(opts)
     if st.paired and st.paired[1] then
         return exec("lipc-set-prop -s com.lab126.btfd Disconnect " .. shellQuote(st.paired[1].mac))
     end

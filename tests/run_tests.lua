@@ -2702,8 +2702,15 @@ local np = NowPlayingScreen:new{
 }
 assert_true(np.covers_fullscreen == true, "NowPlayingScreen covers fullscreen")
 assert_true(#np.hit_zones >= 12, "registers tap hit zones for fullscreen controls")
+local play_ref = np._w and np._w.play_label
+local fill_ref = np._w and np._w.fill_bar
+assert_true(play_ref ~= nil and fill_ref ~= nil, "NowPlayingScreen caches mutable widget refs for in-place refresh")
 assert_true(np:triggerAction("toggle_pause"), "triggers play/pause from fullscreen page")
 assert_eq(mock_audio.state, "paused", "fullscreen Pause button pauses playback")
+np:refreshView()
+assert_eq(np._w.play_label, play_ref, "refreshView reuses play_label widget in-place instead of reallocating layout")
+assert_eq(np._w.fill_bar, fill_ref, "refreshView reuses fill_bar widget in-place")
+assert_true(play_ref.text:find("Play", 1, true) ~= nil, "play_label text updates in-place to Play when paused")
 assert_true(np:triggerAction("sleep_screen"), "triggers sleep screen from fullscreen page")
 assert_true(slept, "Sleep button launches AudioSleepScreen")
 assert_true(np:onBack(), "hardware Back closes fullscreen page cleanly without stopping audio")
@@ -2934,6 +2941,80 @@ assert_true(auth_modes_seen[#auth_modes_seen]:find("AIzaSharedAudioKey", 1, true
 prof_browser.stack = {}
 prof_browser:open()
 assert_eq(prof_browser.active_profile_id, nil, "Browser:open resets temporary Library profile override")
+end)()
+
+--------------------------------------------------------------------------------
+-- TEST 17: v1.5.1 RAM & Latency Optimizations (Cache Caps, Dirty Check, Lazy Load)
+--------------------------------------------------------------------------------
+print("[TEST 17] v1.5.1 RAM & Latency Optimizations")
+;(function()
+local Browser = require("gds_browser")
+local Bluetooth = require("gds_bluetooth")
+local KinAMP = require("gds_kinamp")
+
+-- 1. Folder cache LRU-style eviction caps entries at <= 12
+local cfg_opt = Config:new{ settings_path = test_root .. "/settings/opt_test.lua" }
+cfg_opt:applyCredentialsTable({
+    auth_mode = "api_key",
+    api_key = "AIzaOptKey",
+    root_folder_id = "opt_root",
+    root_folder_name = "OptRoot",
+})
+local opt_browser = Browser:new{ config = cfg_opt, api = {} }
+for i = 1, 20 do
+    opt_browser:_cacheFolder("k_" .. tostring(i), {
+        items = { { id = "f" .. i, name = "Book" .. i .. ".epub", ext = "epub" } },
+        next_page_token = nil,
+    })
+end
+local cache_count = 0
+for _ in pairs(opt_browser.folder_cache) do
+    cache_count = cache_count + 1
+end
+assert_eq(cache_count, 12, "folder_cache caps resident entries to 12 folders")
+assert_eq(opt_browser.folder_cache["k_1"], nil, "evicts oldest cached folder entry")
+assert_true(opt_browser.folder_cache["k_20"] ~= nil, "retains most recently cached folder entry")
+
+-- 2. Config:syncActiveToProfile skips redundant flush when profile fields are unchanged
+local flush_calls = 0
+local orig_flush = cfg_opt.flush
+cfg_opt.flush = function(self, ...)
+    flush_calls = flush_calls + 1
+    return orig_flush(self, ...)
+end
+cfg_opt:syncActiveToProfile()
+local after_first = flush_calls
+cfg_opt:syncActiveToProfile()
+cfg_opt:getProfile()
+cfg_opt:listProfiles()
+assert_eq(flush_calls, after_first, "syncActiveToProfile/getProfile/listProfiles skip redundant disk flush when unchanged")
+cfg_opt.flush = orig_flush
+
+-- 3. Single-pass download lookup context inside _buildMenuItems
+local dl_ctx_dir = test_root .. "/dl_ctx"
+os.execute("mkdir -p '" .. dl_ctx_dir .. "'")
+local dfh = assert(io.open(dl_ctx_dir .. "/AlreadySaved.epub", "wb"))
+dfh:write("bookbytes")
+dfh:close()
+cfg_opt:set("download_dir", dl_ctx_dir)
+opt_browser.current_items = {
+    { id = "d1", name = "AlreadySaved.epub", ext = "epub", size = 100 },
+    { id = "d2", name = "NotSaved.epub", ext = "epub", size = 100 },
+    { id = "d3", name = "Audio.mp3", ext = "mp3", size = 100, is_audio = true },
+}
+local rows = opt_browser:_buildMenuItems()
+local saved_row = nil
+for _, r in ipairs(rows) do
+    if r._drive_item and r._drive_item.id == "d1" then saved_row = r end
+end
+assert_true(saved_row ~= nil and saved_row.mandatory:find("Downloaded ✓", 1, true) ~= nil, "_buildMenuItems uses single-pass download lookup context")
+
+-- 4. Lazy Updater getter + Browser:close GC step + cache invalidators
+local upd = opt_browser:getUpdater()
+assert_true(upd ~= nil and type(upd.getInstalledVersion) == "function", "lazy Browser:getUpdater() constructs Updater on demand")
+Bluetooth.invalidateCache()
+KinAMP.invalidateInstallCache()
+opt_browser:close()
 end)()
 
 -- Clean up all test files
