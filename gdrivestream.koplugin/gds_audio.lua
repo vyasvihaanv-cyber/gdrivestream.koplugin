@@ -285,6 +285,19 @@ function Audio.defaultWhich(name)
     return nil
 end
 
+local function kinampDiagMessage(dir, diag)
+    if type(diag) == "table" and diag.plugin_only_dir then
+        return "Found kinamp.koplugin UI at " .. diag.plugin_only_dir
+            .. " (Lua frontend only — no KinAMP-minimal binary). Unzip full kinamp.zip so KinAMP/ is at /mnt/us/KinAMP (or /mnt/us/koreader/kinamp)."
+    end
+    if type(diag) == "table" and diag.gui_only_dir then
+        return "Found GUI-only KinAMP at " .. diag.gui_only_dir
+            .. " (no KinAMP-minimal daemon binary). Install KinAMP 3.0+."
+    end
+    return "No KinAMP player binary found at " .. tostring(dir)
+        .. " (missing KinAMP-minimal / startkinamp_koreader.sh). Unzip full kinamp.zip so KinAMP/ is at /mnt/us/KinAMP."
+end
+
 --- Choose a player for `ext`. Returns spec or nil, error.
 function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
     ext = tostring(ext or ""):lower()
@@ -302,18 +315,41 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
     end
 
     local kinamp_dir_override = custom_cmd:match("^[Kk][Ii][Nn][Aa][Mm][Pp]:(.+)$")
-    if not kinamp_dir_override and custom_cmd:sub(1, 1) == "/" and not custom_cmd:find("%s") then
-        local found = KinAMP.findInstall({ dirs = { custom_cmd } })
-        if found then
-            kinamp_dir_override = found.dir
+    if kinamp_dir_override then
+        local dir = trim(kinamp_dir_override)
+        local found, diag = KinAMP.findInstall({ dirs = { dir } })
+        if not found then
+            return nil, kinampDiagMessage(dir, diag)
         end
-    end
-
-    if custom_cmd:lower() == "kinamp" or kinamp_dir_override then
         if not KinAMP.supportsExt(ext) then
             return nil, "KinAMP does not support ." .. ext .. " streams (use MP3, OGG, FLAC, WAV, AAC, or M4B/M4A)."
         end
-        return makeKinampSpec(kinamp_dir_override and trim(kinamp_dir_override) or nil)
+        return makeKinampSpec(found.dir)
+    end
+
+    if custom_cmd:sub(1, 1) == "/" and not custom_cmd:find("%s") then
+        local found, diag = KinAMP.findInstall({ dirs = { custom_cmd } })
+        if found then
+            if not KinAMP.supportsExt(ext) then
+                return nil, "KinAMP does not support ." .. ext .. " streams (use MP3, OGG, FLAC, WAV, AAC, or M4B/M4A)."
+            end
+            return makeKinampSpec(found.dir)
+        end
+        local is_dir = ok_lfs and lfs and lfs.attributes and (
+            lfs.attributes(custom_cmd, "mode") == "directory"
+            or lfs.attributes("/mnt/us" .. custom_cmd, "mode") == "directory"
+        )
+        if is_dir or (type(diag) == "table" and (diag.plugin_only_dir or diag.gui_only_dir))
+            or custom_cmd:lower():match("%.koplugin/?$") or custom_cmd:lower():find("kinamp", 1, true) then
+            return nil, kinampDiagMessage(custom_cmd, diag)
+        end
+    end
+
+    if custom_cmd:lower() == "kinamp" then
+        if not KinAMP.supportsExt(ext) then
+            return nil, "KinAMP does not support ." .. ext .. " streams (use MP3, OGG, FLAC, WAV, AAC, or M4B/M4A)."
+        end
+        return makeKinampSpec(nil)
     end
 
     if custom_cmd ~= "" then
@@ -334,8 +370,12 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
 
     -- Auto-detect: prefer KinAMP when installed/running on Kindle, except for formats
     -- KinAMP cannot decode (e.g. .opus), where CLI players still get a chance.
-    if kinamp_opts ~= false and KinAMP.supportsExt(ext) and KinAMP.isAvailable(kinamp_opts) then
-        return makeKinampSpec()
+    local k_ok, k_where, k_dir, k_extra
+    if kinamp_opts ~= false then
+        k_ok, k_where, k_dir, k_extra = KinAMP.isAvailable(kinamp_opts)
+        if KinAMP.supportsExt(ext) and k_ok then
+            return makeKinampSpec()
+        end
     end
 
     which_fn = which_fn or Audio.defaultWhich
@@ -351,8 +391,11 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
         end
     end
 
-    if ext == "opus" and kinamp_opts ~= false and KinAMP.isAvailable(kinamp_opts) then
+    if ext == "opus" and k_ok then
         return nil, "KinAMP cannot decode .opus streams. Convert to MP3/OGG/AAC, or install mplayer/ffplay."
+    end
+    if type(k_extra) == "table" and (k_extra.plugin_only_dir or k_extra.gui_only_dir) then
+        return nil, kinampDiagMessage(k_extra.plugin_only_dir or k_extra.gui_only_dir, k_extra)
     end
     return nil, "No audio player found (looked for KinAMP, mpg123, mplayer, sox/play, ffplay). "
         .. "Install KinAMP or another player on your jailbroken Kindle, or set a custom command in Audiobook Settings."

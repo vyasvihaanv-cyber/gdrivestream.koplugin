@@ -1205,6 +1205,38 @@ local found_gui, gui_diag = KinAMP.findInstall({ dirs = { k_gui_dir } })
 assert_eq(found_gui, nil, "GUI-only dir not treated as minimal daemon")
 assert_eq(gui_diag.gui_only_dir, k_gui_dir, "reports GUI-only dir in diagnostics")
 
+-- Plugin-only kinamp.koplugin directory (Lua frontend without KinAMP-minimal)
+local k_plug_dir = test_root .. "/plugins/kinamp.koplugin"
+os.execute("mkdir -p '" .. k_plug_dir .. "'")
+local pf = assert(io.open(k_plug_dir .. "/kinamp_config.lua", "w"))
+pf:write("return {}\n")
+pf:close()
+local found_plug, plug_diag = KinAMP.findInstall({ dirs = { k_plug_dir } })
+assert_eq(found_plug, nil, "plugin-only kinamp.koplugin not treated as player")
+assert_eq(plug_diag.plugin_only_dir, k_plug_dir, "reports plugin_only_dir in diagnostics")
+
+-- If user manually placed KinAMP-minimal inside kinamp.koplugin/kinamp, detect it
+-- (and bypass startkinamp_koreader.sh if it hardcodes missing /mnt/us/KinAMP)
+os.execute("mkdir -p '" .. k_plug_dir .. "/kinamp'")
+local psf = assert(io.open(k_plug_dir .. "/kinamp/startkinamp_koreader.sh", "w"))
+psf:write("#!/bin/sh\nKINAMP_DIR=/mnt/us/KinAMP\ncd \"$KINAMP_DIR\"\n./KinAMP-minimal --daemon \"$@\"\n")
+psf:close()
+local pbf = assert(io.open(k_plug_dir .. "/kinamp/KinAMP-minimal", "w"))
+pbf:write("ELF")
+pbf:close()
+local found_in_plug = KinAMP.findInstall({
+    dirs = { k_plug_dir },
+    dir_exists_fn = function(d)
+        return d == k_plug_dir or d == (k_plug_dir .. "/kinamp")
+    end,
+    file_exists_fn = function(f)
+        return f == (k_plug_dir .. "/kinamp/startkinamp_koreader.sh")
+            or f == (k_plug_dir .. "/kinamp/KinAMP-minimal")
+    end,
+})
+assert_eq(found_in_plug.binary, "KinAMP-minimal", "falls back to local KinAMP-minimal when script hardcodes missing /mnt/us/KinAMP")
+assert_eq(found_in_plug.dir, k_plug_dir .. "/kinamp", "detects nested kinamp folder inside kinamp.koplugin")
+
 local k_rdir = test_root .. "/kinamp_rt"
 os.execute("mkdir -p '" .. k_rdir .. "'")
 local sf = assert(io.open(k_rdir .. "/kinamp_status", "w"))
@@ -1224,6 +1256,14 @@ assert_true(sp_k1.vol_ok, "KinAMP supports volume")
 local sp_kdir = Audio.selectPlayer(k_root, "mp3", which_only(), false)
 assert_eq(sp_kdir.name, "kinamp", "direct KinAMP folder path accepted in player setting")
 assert_eq(sp_kdir.kinamp_dirs[1], k_root, "preserves custom KinAMP folder path")
+local k_plug_only2 = test_root .. "/only_ui/kinamp.koplugin"
+os.execute("mkdir -p '" .. k_plug_only2 .. "'")
+local pf2 = assert(io.open(k_plug_only2 .. "/kinamp_config.lua", "w"))
+pf2:write("return {}\n")
+pf2:close()
+local sp_kplug, sp_kplug_err = Audio.selectPlayer(k_plug_only2, "mp3", which_only(), false)
+assert_eq(sp_kplug, nil, "kinamp.koplugin path without binary does not fall back to custom shell cmd")
+assert_true(sp_kplug_err:find("KinAMP-minimal", 1, true) ~= nil, "explains missing KinAMP-minimal binary")
 local sp_k2 = Audio.selectPlayer("", "opus", which_only("mplayer"), fake_kopts)
 assert_eq(sp_k2.name, "mplayer", "falls back to mplayer for .opus")
 local sp_k3, sp_k3_err = Audio.selectPlayer("kinamp", "opus", which_only(), fake_kopts)

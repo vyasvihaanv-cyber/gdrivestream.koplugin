@@ -149,12 +149,36 @@ local function scanMatchingDirs(parent, list, seen)
     for entry in iter, dobj do
         if entry ~= "." and entry ~= ".." and entry:lower():find("kinamp", 1, true) then
             local full = parent:gsub("/+$", "") .. "/" .. entry
-            if dirExists(full) and not entry:lower():match("%.koplugin$") then
+            if dirExists(full) then
                 addUnique(list, seen, full)
                 addUnique(list, seen, full .. "/KinAMP")
                 addUnique(list, seen, full .. "/kinamp")
             end
         end
+    end
+end
+
+local function expandCandidateDir(d, list, seen, data_dir)
+    if type(d) ~= "string" then
+        return
+    end
+    local clean = trim(d):gsub("/+$", "")
+    if clean == "" then
+        return
+    end
+    addUnique(list, seen, clean)
+    if clean:sub(1, 1) == "/" and not clean:match("^/mnt/") then
+        addUnique(list, seen, "/mnt/us" .. clean)
+        addUnique(list, seen, "/mnt/onboard" .. clean)
+        if clean:match("^/koreader/?") and data_dir and data_dir ~= "." then
+            addUnique(list, seen, data_dir .. clean:sub(#"/koreader" + 1))
+        end
+    end
+    addUnique(list, seen, clean .. "/KinAMP")
+    addUnique(list, seen, clean .. "/kinamp")
+    if clean:sub(1, 1) == "/" and not clean:match("^/mnt/") then
+        addUnique(list, seen, "/mnt/us" .. clean .. "/KinAMP")
+        addUnique(list, seen, "/mnt/us" .. clean .. "/kinamp")
     end
 end
 
@@ -169,22 +193,35 @@ function KinAMP.findInstall(opts)
     local candidates = {}
     local seen = {}
 
+    local data_dir = nil
+    if ok_ds and DataStorage and DataStorage.getDataDir then
+        local ok, dd = pcall(function() return DataStorage:getDataDir() end)
+        if ok and dd and dd ~= "" then
+            data_dir = dd:gsub("/+$", "")
+        end
+    end
+
     if opts.dirs then
         for _, d in ipairs(opts.dirs) do
-            addUnique(candidates, seen, d)
+            expandCandidateDir(d, candidates, seen, data_dir)
         end
     else
         local env_dir = trim(os.getenv("KINAMP_DIR") or "")
         if env_dir ~= "" then
-            addUnique(candidates, seen, env_dir)
+            expandCandidateDir(env_dir, candidates, seen, data_dir)
         end
-        local data_dir = nil
-        if ok_ds and DataStorage and DataStorage.getDataDir then
-            local ok, dd = pcall(function() return DataStorage:getDataDir() end)
-            if ok and dd and dd ~= "" then
-                data_dir = dd:gsub("/+$", "")
-                addUnique(candidates, seen, data_dir .. "/kinamp")
-                addUnique(candidates, seen, data_dir .. "/KinAMP")
+        if data_dir and data_dir ~= "" then
+            addUnique(candidates, seen, data_dir .. "/kinamp")
+            addUnique(candidates, seen, data_dir .. "/KinAMP")
+            addUnique(candidates, seen, data_dir .. "/plugins/kinamp.koplugin")
+            addUnique(candidates, seen, data_dir .. "/plugins/kinamp.koplugin/kinamp")
+            addUnique(candidates, seen, data_dir .. "/plugins/kinamp.koplugin/KinAMP")
+            if data_dir ~= "." then
+                local parent = data_dir:match("^(.+)/[^/]+$")
+                if parent then
+                    addUnique(candidates, seen, parent .. "/KinAMP")
+                    addUnique(candidates, seen, parent .. "/kinamp")
+                end
             end
         end
         for _, fixed in ipairs({
@@ -192,6 +229,9 @@ function KinAMP.findInstall(opts)
             "/mnt/us/kinamp",
             "/mnt/us/koreader/kinamp",
             "/mnt/us/koreader/KinAMP",
+            "/mnt/us/koreader/plugins/kinamp.koplugin",
+            "/mnt/us/koreader/plugins/kinamp.koplugin/kinamp",
+            "/mnt/us/koreader/plugins/kinamp.koplugin/KinAMP",
             "/mnt/us/extensions/KinAMP",
             "/mnt/us/extensions/kinamp",
             "/mnt/us/apps/KinAMP",
@@ -202,12 +242,29 @@ function KinAMP.findInstall(opts)
         end
         scanMatchingDirs("/mnt/us", candidates, seen)
         scanMatchingDirs("/mnt/us/extensions", candidates, seen)
+        scanMatchingDirs("/mnt/us/koreader/plugins", candidates, seen)
         if data_dir and data_dir ~= "." then
             scanMatchingDirs(data_dir, candidates, seen)
+            scanMatchingDirs(data_dir .. "/plugins", candidates, seen)
         end
     end
 
-    local diag = { checked = candidates, gui_only_dir = nil }
+    local diag = { checked = candidates, gui_only_dir = nil, plugin_only_dir = nil }
+
+    local minimal_bins = {
+        { bin = "KinAMP-minimal-gst",   lib = "libs_hf" },
+        { bin = "KinAMP-minimal",       lib = "libs_hf" },
+        { bin = "KinAMP-minimal-pw2",   lib = "libs_pw2" },
+        { bin = "KinAMP-minimal-armel", lib = "libs_pw2" },
+    }
+    local function hasMinimalBinary(d)
+        for _, b in ipairs(minimal_bins) do
+            if exists_file(d .. "/" .. b.bin) then
+                return true
+            end
+        end
+        return false
+    end
 
     for _, dir in ipairs(candidates) do
         if exists_dir(dir) then
@@ -215,23 +272,24 @@ function KinAMP.findInstall(opts)
                 local full = dir .. "/" .. script
                 if exists_file(full) then
                     local body = readSmallFile(full) or ""
-                    local is_v2 = (script == "startkinamp_koreader.sh") and not body:find("--daemon", 1, true)
-                    return {
-                        launcher = full,
-                        dir = dir,
-                        mode = is_v2 and "oneshot" or "daemon",
-                    }, diag
+                    local hardcoded_missing = (script == "startkinamp_koreader.sh")
+                        and body:find("KINAMP_DIR=/mnt/us/KinAMP", 1, true)
+                        and dir ~= "/mnt/us/KinAMP"
+                        and not exists_dir("/mnt/us/KinAMP")
+                        and hasMinimalBinary(dir)
+                    if not hardcoded_missing then
+                        local is_v2 = (script == "startkinamp_koreader.sh") and not body:find("--daemon", 1, true)
+                        return {
+                            launcher = full,
+                            dir = dir,
+                            mode = is_v2 and "oneshot" or "daemon",
+                        }, diag
+                    end
                 end
             end
 
-            -- Fallback: no startkinamp_koreader.sh, check for KinAMP-minimal* binary directly
-            local bins = {
-                { bin = "KinAMP-minimal-gst", lib = "libs_hf" },
-                { bin = "KinAMP-minimal",     lib = "libs_hf" },
-                { bin = "KinAMP-minimal-pw2", lib = "libs_pw2" },
-                { bin = "KinAMP-minimal-armel", lib = "libs_pw2" },
-            }
-            for _, b in ipairs(bins) do
+            -- Fallback: no usable launcher script, check for KinAMP-minimal* binary directly
+            for _, b in ipairs(minimal_bins) do
                 local bpath = dir .. "/" .. b.bin
                 if exists_file(bpath) then
                     -- Prefer matching armhf vs soft-float when both binaries sit side by side
@@ -241,6 +299,15 @@ function KinAMP.findInstall(opts)
                         pick = { bin = "KinAMP-minimal-pw2", lib = "libs_pw2" }
                     elseif not is_hf and exists_file(dir .. "/KinAMP-minimal-armel") then
                         pick = { bin = "KinAMP-minimal-armel", lib = "libs_pw2" }
+                    elseif pick.bin == "KinAMP-minimal-gst" and exists_file(dir .. "/KinAMP-minimal") then
+                        local has_gst010 = exists_file("/usr/lib/libgstreamer-0.10.so.0")
+                            or exists_file("/lib/libgstreamer-0.10.so.0")
+                        local has_gst10 = exists_file("/usr/lib/libgstreamer-1.0.so.0")
+                            or exists_file("/lib/libgstreamer-1.0.so.0")
+                            or exists_file("/usr/lib/arm-linux-gnueabihf/libgstreamer-1.0.so.0")
+                        if has_gst010 and not has_gst10 then
+                            pick = { bin = "KinAMP-minimal", lib = "libs_hf" }
+                        end
                     end
                     return {
                         launcher = dir .. "/" .. pick.bin,
@@ -252,8 +319,13 @@ function KinAMP.findInstall(opts)
                 end
             end
 
-            if exists_file(dir .. "/startkinamp.sh") or exists_file(dir .. "/KinAMP") or exists_file(dir .. "/KinAMP-pw2") then
+            if exists_file(dir .. "/startkinamp.sh") or exists_file(dir .. "/KinAMP")
+                or exists_file(dir .. "/KinAMP-pw2") or exists_file(dir .. "/KinAMP-gst")
+                or exists_file(dir .. "/KinAMP-armel") then
                 diag.gui_only_dir = diag.gui_only_dir or dir
+            end
+            if exists_file(dir .. "/kinamp_config.lua") or exists_file(dir .. "/kinamp_backend.lua") then
+                diag.plugin_only_dir = diag.plugin_only_dir or dir
             end
         end
     end

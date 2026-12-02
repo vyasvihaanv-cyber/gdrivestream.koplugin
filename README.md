@@ -108,7 +108,7 @@ KOReader has no audio decoder or speaker driver, and Kindles have no internal sp
 
 1. A **jailbroken Kindle** with Wi-Fi enabled while listening.
 2. **Bluetooth headphones or speaker** paired and connected (Kindle audio is Bluetooth-only).
-3. **[KinAMP](https://github.com/kbarni/KinAMP)** installed (recommended — `/mnt/us/KinAMP/` or `koreader/kinamp/`), **or** a stdin-capable command-line player (`mpg123`, `mplayer`, `sox`/`play`, or `ffplay` in `PATH`, `/mnt/us/bin`, `/opt/bin`, or `/mnt/us/koreader/bin`).
+3. **[KinAMP](https://github.com/kbarni/KinAMP)** installed (recommended — unzip `kinamp.zip` to your Kindle's USB root so `/mnt/us/KinAMP/` or `koreader/kinamp/` contains `KinAMP-minimal` and `startkinamp_koreader.sh`; note that `koreader/plugins/kinamp.koplugin` alone only contains the KOReader UI without the audio binary), **or** a stdin-capable command-line player (`mpg123`, `mplayer`, `sox`/`play`, or `ffplay` in `PATH`, `/mnt/us/bin`, `/opt/bin`, or `/mnt/us/koreader/bin`).
    - *Note about [LARKPlayer](https://github.com/kbarni/LARKPlayer):* LARK is a standalone GTK2 app with no background daemon, command FIFO, or HTTP stream support, so KOReader cannot drive LARK directly without saving audio files to flash. If you have both KinAMP and LARK installed, this plugin uses **KinAMP** inside KOReader.
 
 #### Verify Detection First

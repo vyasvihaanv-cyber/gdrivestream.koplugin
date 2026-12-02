@@ -576,10 +576,12 @@ function AudioUI:showAudioCheck()
         end
     else
         local diag = type(k_extra) == "table" and k_extra or nil
-        if diag and diag.gui_only_dir then
+        if diag and diag.plugin_only_dir then
+            k_desc = string.format(_("plugin UI only at %s (no KinAMP-minimal binary; unzip full kinamp.zip so KinAMP/ is at /mnt/us/KinAMP)"), diag.plugin_only_dir)
+        elseif diag and diag.gui_only_dir then
             k_desc = string.format(_("GUI only at %s (no KinAMP-minimal; install KinAMP 3.0+)"), diag.gui_only_dir)
         else
-            k_desc = _("not found (checked /mnt/us/KinAMP, koreader/kinamp, /mnt/us/extensions/KinAMP)")
+            k_desc = _("not found (checked /mnt/us/KinAMP, koreader/kinamp, extensions/KinAMP, plugins/kinamp.koplugin)")
         end
     end
     table.insert(lines, "KinAMP: " .. k_desc)
@@ -594,9 +596,10 @@ function AudioUI:showAudioCheck()
     end
     local custom = (self.config:get("audio_player_cmd") or "")
     if custom ~= "" then
-        table.insert(lines, _("Player setting: ") .. custom)
+        local sp, sp_err = Audio.selectPlayer(custom, "mp3")
+        table.insert(lines, _("Player setting: ") .. custom .. (sp and (" -> " .. sp.name) or (" (" .. (sp_err or "invalid") .. ")")))
     elseif not any then
-        table.insert(lines, _("\nIf KinAMP is in another folder, tap Player in Audiobook Settings and enter its folder path (e.g. /mnt/us/MyFolder/KinAMP)."))
+        table.insert(lines, _("\nNote: kinamp.koplugin alone only has the UI — you also need the KinAMP/ folder (KinAMP-minimal) from kinamp.zip at /mnt/us/KinAMP (or /mnt/us/koreader/kinamp)."))
     end
     table.insert(lines, _("\nKindle audio is Bluetooth-only. KinAMP streams MP3/OGG/FLAC/WAV/AAC via loopback HTTP with zero disk writes (LARK has no daemon, so KOReader uses KinAMP)."))
     UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n") })
