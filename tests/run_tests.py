@@ -101,6 +101,7 @@ def test_packaging():
         "gdrivestream.koplugin/main.lua",
         "gdrivestream.koplugin/gds_config.lua",
         "gdrivestream.koplugin/gds_volume_slider.lua",
+        "gdrivestream.koplugin/gds_tags.lua",
         "gdrivestream.koplugin/gds_ram_buffer.lua",
         "gdrivestream.koplugin/gds_api.lua",
         "gdrivestream.koplugin/gds_progress.lua",

@@ -168,7 +168,7 @@ function NowPlayingScreen:_computeViewModel(content_w)
         play_label = playing and _("Pause") or _("Play"),
         vol_label = vol_btn,
         sleep_label = (st.sleep_at or st.sleep_track) and _("Timer On") or _("Sleep"),
-        tracks_label = (st.track_count or 0) > 1 and string.format(_("Tracks (%d)"), st.track_count) or _("Tracks"),
+        tracks_label = (st.track_count or 0) > 1 and string.format(_("Tracks (%d)"), st.track_count) or _("Chapters"),
     }
 end
 
@@ -320,7 +320,7 @@ function NowPlayingScreen:_buildLayout()
         end,
         tracks = function()
             local cur_tc = engine and engine.tracks and #engine.tracks or 0
-            if cur_tc > 1 and ui and ui.showTrackList then
+            if cur_tc >= 1 and ui and ui.showTrackList then
                 self:close()
                 ui:showTrackList()
             end
@@ -507,8 +507,13 @@ function NowPlayingScreen:_buildLayout()
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
 
+    local cover_holder = VerticalGroup:new{
+        align = "center",
+        VerticalSpan:new{ width = 0 },
+    }
     local meta_group = VerticalGroup:new{
         align = "center",
+        cover_holder,
         title_w,
         VerticalSpan:new{ width = self:_scale(10) },
         line2_w,
@@ -555,6 +560,11 @@ function NowPlayingScreen:_buildLayout()
     self:_registerZone("settings", x, row3_y, w3, row3_h, action_fns.settings)
     self:_registerZone("bluetooth_banner", pad_x, header_h + 10, content_w, math.floor(top_space * 0.85), action_fns.bluetooth)
 
+    local meta_center = CenterContainer:new{
+        dimen = Geom:new{ w = sw, h = top_space },
+        [1] = meta_group,
+    }
+
     local prog_section = VerticalGroup:new{
         align = "center",
         prog_bar,
@@ -585,6 +595,11 @@ function NowPlayingScreen:_buildLayout()
         tracks_label = tracks_box[1][1],
     }
     self.status_snapshot = st
+    self._w.cover_holder = cover_holder
+    self._w.meta_center = meta_center
+    self._w.top_space = top_space
+    self._cover_path = nil
+    self._cover_widget = nil
     self[1] = FrameContainer:new{
         width = sw,
         height = sh,
@@ -595,10 +610,7 @@ function NowPlayingScreen:_buildLayout()
         [1] = VerticalGroup:new{
             top_bar,
             divider,
-            CenterContainer:new{
-                dimen = Geom:new{ w = sw, h = top_space },
-                [1] = meta_group,
-            },
+            meta_center,
             CenterContainer:new{
                 dimen = Geom:new{ w = sw, h = bar_h + self:_scale(36) },
                 [1] = prog_section,
@@ -649,15 +661,92 @@ function NowPlayingScreen:_onRefreshTick()
         return
     end
     self:refreshView()
+    self:_maybeLoadCover()
     if self.engine and self.engine:isActive() and UIManager.scheduleIn then
         UIManager:scheduleIn(5, self._refresh_fn)
     end
+end
+
+--- Show (or clear) the embedded cover art above the title when space allows.
+function NowPlayingScreen:updateCover()
+    local w = self._w
+    if self._closed or not w or not w.cover_holder or not self.engine then
+        return
+    end
+    local path = self.engine.getCoverPath and self.engine:getCoverPath() or nil
+    if path == self._cover_path then
+        return
+    end
+    local holder = w.cover_holder
+    if self._cover_widget and self._cover_widget.free then
+        pcall(function() self._cover_widget:free() end)
+    end
+    self._cover_widget = nil
+    self._cover_path = nil
+    holder[1] = VerticalSpan:new{ width = 0 }
+    holder[2] = nil
+    if path then
+        local ok_img, ImageWidget = pcall(require, "ui/widget/imagewidget")
+        if ok_img and ImageWidget then
+            local used = 0
+            if w.meta_group and w.meta_group.getSize then
+                local ok_sz, sz = pcall(function() return w.meta_group:getSize() end)
+                used = ok_sz and sz and sz.h or 0
+            end
+            local avail = (w.top_space or 0) - used - self:_scale(24)
+            local side = math.min(avail, math.floor(w.content_w * 0.7), self:_scale(460))
+            if side >= self:_scale(110) then
+                local ok_new, img = pcall(function()
+                    return ImageWidget:new{
+                        file = path,
+                        width = side,
+                        height = side,
+                        scale_factor = 0,
+                        file_do_cache = false,
+                    }
+                end)
+                if ok_new and img then
+                    holder[1] = img
+                    holder[2] = VerticalSpan:new{ width = self:_scale(12) }
+                    self._cover_widget = img
+                    self._cover_path = path
+                end
+            end
+        end
+    end
+    resetWidgetLayout(holder)
+    resetWidgetLayout(w.meta_group)
+    resetWidgetLayout(w.meta_center)
+    if UIManager.setDirty then
+        pcall(function() UIManager:setDirty(self, "ui") end)
+    end
+end
+
+--- Read tags for the current track once (network, small) and then show its cover.
+function NowPlayingScreen:_maybeLoadCover()
+    local engine = self.engine
+    local track = engine and engine.currentTrack and engine:currentTrack()
+    if self._closed or not track or not engine.loadTrackMeta then
+        return
+    end
+    if self._cover_checked_id == track.id then
+        return
+    end
+    self._cover_checked_id = track.id
+    if not track.meta then
+        pcall(function() engine:loadTrackMeta(track) end)
+    end
+    self:updateCover()
 end
 
 function NowPlayingScreen:onShow()
     if not self._closed and self.engine and self.engine:isActive() and UIManager.scheduleIn then
         UIManager:unschedule(self._refresh_fn)
         UIManager:scheduleIn(5, self._refresh_fn)
+    end
+    if not self._closed and UIManager.scheduleIn then
+        self._cover_fn = self._cover_fn or function() self:_maybeLoadCover() end
+        UIManager:scheduleIn(1.0, self._cover_fn)
     end
     return true
 end
@@ -714,6 +803,9 @@ function NowPlayingScreen:close()
     self._closed = true
     if UIManager.unschedule then
         pcall(function() UIManager:unschedule(self._refresh_fn) end)
+        if self._cover_fn then
+            pcall(function() UIManager:unschedule(self._cover_fn) end)
+        end
     end
     if self.ui_controller and self.ui_controller.now_playing_screen == self then
         self.ui_controller.now_playing_screen = nil
@@ -723,6 +815,13 @@ end
 
 function NowPlayingScreen:onCloseWidget()
     self._closed = true
+    if self._cover_widget and self._cover_widget.free then
+        pcall(function() self._cover_widget:free() end)
+        self._cover_widget = nil
+    end
+    if self._cover_fn and UIManager.unschedule then
+        pcall(function() UIManager:unschedule(self._cover_fn) end)
+    end
     if UIManager.unschedule then
         pcall(function() UIManager:unschedule(self._refresh_fn) end)
     end

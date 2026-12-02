@@ -15,6 +15,7 @@
 local logger = require("logger")
 local KinAMP = require("gds_kinamp")
 local RamBuffer = require("gds_ram_buffer")
+local Tags = require("gds_tags")
 
 local ok_bt, Bluetooth = pcall(require, "gds_bluetooth")
 local ok_bit, bit = pcall(require, "bit")
@@ -1694,6 +1695,97 @@ function Audio:jumpToBookmark(bm)
     self.index = bm.track_index
     self:_saveProgress(true)
     return self:_startStream(bm.track_index, { start_seconds = tonumber(bm.pos_seconds) or 0 })
+end
+
+---------------------------------------------------------------------------
+-- Embedded metadata: chapters and cover art (read lazily, cached on the track)
+---------------------------------------------------------------------------
+
+--- Read chapters + cover for `track` (defaults to the current one). Memory/RAM only.
+-- Returns track.meta = { chapters = {...}, cover_path = string|nil }.
+function Audio:loadTrackMeta(track)
+    track = track or self:currentTrack()
+    if not track then
+        return nil
+    end
+    if track.meta then
+        return track.meta
+    end
+    local ext = tostring(track.ext or ""):lower()
+    local meta = { chapters = {} }
+    if Tags.CHAPTER_EXTS[ext] and self.api and self.api.fetchRange then
+        local api = self.api
+        local function fetch(off, len)
+            local res = api:fetchRange(track, off, len)
+            return res and res.data or nil
+        end
+        local ok, out = pcall(Tags.load, ext, track._head, track.size, fetch)
+        if ok and type(out) == "table" then
+            meta.chapters = out.chapters or {}
+            if out.cover and out.cover.data then
+                local dir = self:_audioDir()
+                if dir then
+                    local suffix = out.cover.mime == "image/png" and ".png" or ".jpg"
+                    local safe = tostring(track.id or "t"):gsub("[^%w_%-]", "")
+                    local path = dir .. "/cover_" .. safe .. suffix
+                    local fh = io.open(path, "wb")
+                    if fh then
+                        fh:write(out.cover.data)
+                        fh:close()
+                        meta.cover_path = path
+                    end
+                end
+            end
+        end
+    end
+    track.meta = meta
+    return meta
+end
+
+function Audio:getChapters()
+    local track = self:currentTrack()
+    if not track or not track.meta then
+        return {}
+    end
+    return track.meta.chapters or {}
+end
+
+function Audio:getCoverPath()
+    local track = self:currentTrack()
+    local p = track and track.meta and track.meta.cover_path
+    if p and ok_lfs and lfs and not lfs.attributes(p) then
+        return nil
+    end
+    return p
+end
+
+function Audio:currentChapterIndex()
+    return Tags.chapterAt(self:getChapters(), self:getPositionSeconds())
+end
+
+--- Jump to the previous/next chapter (delta = -1 / +1). Previous restarts the
+-- current chapter first when more than 5 s into it.
+function Audio:skipChapter(delta)
+    local chapters = self:getChapters()
+    if #chapters == 0 then
+        return nil, "No chapters in this file"
+    end
+    local pos = self:getPositionSeconds()
+    local idx = Tags.chapterAt(chapters, pos) or 1
+    local target
+    if delta < 0 then
+        if pos - chapters[idx].start > 5 or idx == 1 then
+            target = idx
+        else
+            target = idx - 1
+        end
+    else
+        target = idx + 1
+    end
+    if target > #chapters then
+        return nil, "Already in the last chapter"
+    end
+    return self:seekTo(chapters[target].start)
 end
 
 function Audio:getVolume()

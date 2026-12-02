@@ -3239,6 +3239,115 @@ print("[TEST 21] Bookmarks / smart rewind / sleep end-of-track")
     package.loaded["gds_volume_slider"] = nil
 end)()
 
+-- TEST 22: tag reader (ID3 chapters/cover, MP4 chpl/covr) and chapter navigation
+print("[TEST 22] Tags: chapters + cover art")
+;(function()
+    local Tags = require("gds_tags")
+    local function be32(n) return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) end
+    local function ss32(n) return string.char(math.floor(n / 2097152) % 128, math.floor(n / 16384) % 128, math.floor(n / 128) % 128, n % 128) end
+    local jpeg = "\255\216\255\224" .. string.rep("J", 40)
+
+    -- ID3v2.4 with TIT2, APIC and two CHAP frames (one UTF-16 title)
+    local function frame(id, body) return id .. ss32(#body) .. "\0\0" .. body end
+    local apic = "\0image/jpeg\0\3cover\0" .. jpeg
+    local function chap(eid, start_ms, title_payload)
+        local sub = frame("TIT2", title_payload)
+        return frame("CHAP", eid .. "\0" .. be32(start_ms) .. be32(start_ms + 1000) .. be32(0xFFFFFFFF) .. be32(0xFFFFFFFF) .. sub)
+    end
+    local utf16 = "\1\255\254" .. "C\0h\0 \0" .. "2\0"
+    local frames = frame("TIT2", "\3My Book") .. frame("APIC", apic)
+        .. chap("c2", 60000, utf16) .. chap("c1", 0, "\3Intro")
+    local tag = "ID3\4\0\0" .. ss32(#frames) .. frames
+    local parsed = Tags.parseId3(tag .. string.rep("\0", 20))
+    assert_true(parsed ~= nil, "id3 parsed")
+    assert_eq(parsed.title, "My Book", "id3 title")
+    assert_true(parsed.cover and parsed.cover.mime == "image/jpeg" and parsed.cover.data == jpeg, "id3 cover extracted")
+    assert_eq(#parsed.chapters, 2, "id3 chapters found")
+    assert_eq(parsed.chapters[1].title, "Intro", "chapters sorted by start")
+    assert_eq(parsed.chapters[2].title, "Ch 2", "utf-16 chapter title decoded")
+    assert_eq(parsed.chapters[2].start, 60, "chapter start in seconds")
+    assert_eq(Tags.id3TagSize(tag), #tag, "id3 tag size")
+
+    -- Tags.load fetches the remainder when the head is shorter than the tag
+    local whole = tag .. string.rep("\0", 50)
+    local fetches = 0
+    local out = Tags.load("mp3", whole:sub(1, 30), #whole, function(off, len) fetches = fetches + 1; return whole:sub(off + 1, off + len) end)
+    assert_eq(#out.chapters, 2, "load() completes truncated head")
+    assert_true(fetches >= 1, "load() fetched more of the tag")
+
+    -- MP4: ftyp, mdat, moov(udta(chpl + meta(ilst(covr(data)))))
+    local function box(typ, body) return be32(8 + #body) .. typ .. body end
+    local function chpl_entry(sec, title) return be32(0) .. be32(sec * 10000000) .. string.char(#title) .. title end
+    -- start is 8 bytes (hi, lo) in 100ns units
+    local function entry(sec, title)
+        local v = sec * 10000000
+        return be32(math.floor(v / 4294967296)) .. be32(v % 4294967296) .. string.char(#title) .. title
+    end
+    local chpl = box("chpl", "\1\0\0\0" .. "\0\0\0\0" .. string.char(2) .. entry(0, "Start") .. entry(90, "Part Two"))
+    local covr = box("covr", box("data", be32(13) .. be32(0) .. jpeg))
+    local meta = box("meta", "\0\0\0\0" .. box("ilst", covr))
+    local moov = box("moov", box("udta", chpl .. meta))
+    local file = box("ftyp", "M4B \0\0\0\0") .. box("mdat", string.rep("A", 500)) .. moov
+    local mp4 = Tags.load("m4b", nil, #file, function(off, len) return file:sub(off + 1, off + len) end)
+    assert_eq(#mp4.chapters, 2, "mp4 chapters found past mdat")
+    assert_eq(mp4.chapters[2].title, "Part Two", "mp4 chapter title")
+    assert_eq(mp4.chapters[2].start, 90, "mp4 chapter start seconds")
+    assert_true(mp4.cover and mp4.cover.data == jpeg, "mp4 cover extracted")
+
+    -- garbage never crashes
+    local junk = Tags.load("mp3", "not an id3 tag at all", 21, function() return nil end)
+    assert_eq(#junk.chapters, 0, "junk head yields no chapters")
+    assert_true(Tags.load("m4b", nil, 10, function() return nil end).cover == nil, "unreadable mp4 yields nothing")
+
+    local chs = { { start = 0 }, { start = 60 }, { start = 120 } }
+    assert_eq(Tags.chapterAt(chs, 0), 1, "chapterAt start")
+    assert_eq(Tags.chapterAt(chs, 61), 2, "chapterAt middle")
+    assert_eq(Tags.chapterAt(chs, 9999), 3, "chapterAt end")
+    assert_true(Tags.chapterAt({}, 5) == nil, "chapterAt empty")
+end)()
+
+-- TEST 23: engine chapter/cover loading and chapter skipping
+print("[TEST 23] Engine metadata")
+;(function()
+    local function ss32(n) return string.char(math.floor(n / 2097152) % 128, math.floor(n / 16384) % 128, math.floor(n / 128) % 128, n % 128) end
+    local function be32(n) return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) end
+    local function frame(id, body) return id .. ss32(#body) .. "\0\0" .. body end
+    local function chap(eid, ms, title)
+        return frame("CHAP", eid .. "\0" .. be32(ms) .. be32(ms + 1) .. be32(0) .. be32(0) .. frame("TIT2", "\3" .. title))
+    end
+    local jpeg = "\255\216\255\224" .. string.rep("J", 40)
+    local frames = frame("APIC", "\0image/jpeg\0\3c\0" .. jpeg) .. chap("a", 0, "One") .. chap("b", 100000, "Two") .. chap("c", 200000, "Three")
+    local file = "ID3\4\0\0" .. ss32(#frames) .. frames .. string.rep("\0", 64)
+    local api = { fetchRange = function(_, _, off, len)
+        return { data = file:sub(off + 1, off + len), total = #file, eof = true }
+    end }
+    local e = Audio:new{ api = api, config = Config:new{ settings_path = test_root .. "/settings/meta_cfg.lua" } }
+    e.tracks = { { id = "meta1", name = "Book.mp3", ext = "mp3", size = #file } }
+    e.index = 1
+    local meta = e:loadTrackMeta()
+    assert_eq(#meta.chapters, 3, "engine loads chapters")
+    assert_true(meta.cover_path ~= nil and io.open(meta.cover_path, "rb") ~= nil, "cover written to RAM dir")
+    assert_true(meta.cover_path:find("gdrivestream", 1, true) ~= nil, "cover lives in the plugin RAM dir")
+    assert_true(e:loadTrackMeta() == meta, "metadata cached on the track")
+    e.getPositionSeconds = function() return 130 end
+    e.isActive = function() return true end
+    e.canSeek = function() return true end
+    local target
+    e.seekTo = function(_, sec) target = sec; return true end
+    e:skipChapter(1)
+    assert_eq(target, 200, "next chapter seeks to its start")
+    e:skipChapter(-1)
+    assert_eq(target, 100, "previous chapter restarts current when >5s in")
+    e.getPositionSeconds = function() return 101 end
+    e:skipChapter(-1)
+    assert_eq(target, 0, "previous chapter goes back when near the start")
+    e.getPositionSeconds = function() return 250 end
+    local ok = e:skipChapter(1)
+    assert_true(ok == nil, "no chapter after the last")
+    RamBuffer.purgeAll()
+    assert_true(io.open(meta.cover_path, "rb") == nil, "cover purged with the RAM buffer")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

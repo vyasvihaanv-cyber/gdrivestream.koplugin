@@ -184,8 +184,34 @@ function AudioSleepScreen:init()
     local center_h = math.max(120, self.sh - 2 * self.btn_size)
     local center_items = VerticalGroup:new{
         align = "center",
-        self.title_widget,
     }
+    -- Cover art (already cached in RAM by Now Playing); sized to leave room for the text.
+    local cover_path = nil
+    if self.engine and self.engine.getCoverPath then
+        local ok_c, p = pcall(function() return self.engine:getCoverPath() end)
+        cover_path = ok_c and p or nil
+    end
+    if cover_path then
+        local ok_img, ImageWidget = pcall(require, "ui/widget/imagewidget")
+        if ok_img and ImageWidget then
+            local side = math.min(math.floor(center_h * 0.5), math.floor(self.sw * 0.7))
+            local ok_new, img = pcall(function()
+                return ImageWidget:new{
+                    file = cover_path,
+                    width = side,
+                    height = side,
+                    scale_factor = 0,
+                    file_do_cache = false,
+                }
+            end)
+            if ok_new and img then
+                self._cover_widget = img
+                table.insert(center_items, img)
+                table.insert(center_items, VerticalSpan:new{ width = self:_scale(18) })
+            end
+        end
+    end
+    table.insert(center_items, self.title_widget)
     if status_line ~= "" then
         table.insert(center_items, VerticalSpan:new{ width = self:_scale(14) })
         table.insert(center_items, self.subtitle_widget)
@@ -815,6 +841,10 @@ function AudioSleepScreen:unlock()
 end
 
 function AudioSleepScreen:onCloseWidget()
+    if self._cover_widget and self._cover_widget.free then
+        pcall(function() self._cover_widget:free() end)
+        self._cover_widget = nil
+    end
     if UIManager and UIManager.unschedule then
         pcall(function() UIManager:unschedule(self._keepalive_fn) end)
         pcall(function() UIManager:unschedule(self._evdev_poll_fn) end)

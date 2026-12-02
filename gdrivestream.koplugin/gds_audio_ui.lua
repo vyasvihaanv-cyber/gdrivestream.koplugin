@@ -778,9 +778,72 @@ function AudioUI:showBookmarks()
     UIManager:show(menu)
 end
 
+--- Chapter list for the current track (reads ID3 CHAP / MP4 chpl tags on first use).
+function AudioUI:showChapters()
+    self:_closePopupDialog()
+    local engine = self.engine
+    if not engine:currentTrack() then
+        UIManager:show(InfoMessage:new{ text = _("Nothing is playing.") })
+        return
+    end
+    local function show()
+        local chapters = engine:getChapters()
+        if #chapters == 0 then
+            UIManager:show(InfoMessage:new{
+                text = _("No chapters found in this file."),
+                timeout = 3,
+            })
+            return
+        end
+        local cur = engine:currentChapterIndex()
+        local items = {}
+        for i, ch in ipairs(chapters) do
+            local title = (ch.title and ch.title ~= "") and ch.title or string.format(_("Chapter %d"), i)
+            table.insert(items, {
+                text = (i == cur and "> " or "") .. string.format("%d. %s", i, title),
+                mandatory = AudioUI.fmtClock(ch.start),
+                _start = ch.start,
+            })
+        end
+        local menu
+        menu = Menu:new{
+            title = _("Chapters"),
+            item_table = items,
+            is_borderless = true,
+            is_popout = false,
+            width = Screen:getWidth(),
+            height = Screen:getHeight(),
+            onMenuSelect = function(_menu, row)
+                if row and row._start then
+                    UIManager:close(menu)
+                    self:_act(function() return engine:seekTo(row._start) end)
+                end
+            end,
+        }
+        UIManager:show(menu)
+    end
+    local track = engine:currentTrack()
+    if track.meta then
+        show()
+        return
+    end
+    local msg = InfoMessage:new{ text = _("Reading chapters…") }
+    UIManager:show(msg)
+    UIManager:nextTick(function()
+        pcall(function() engine:loadTrackMeta(track) end)
+        UIManager:close(msg)
+        show()
+    end)
+end
+
 function AudioUI:showTrackList()
     local engine = self.engine
-    local items = {}
+    if #engine.tracks <= 1 then
+        return self:showChapters()
+    end
+    local items = {
+        { text = _("Chapters of current track…"), _chapters = true },
+    }
     for i, t in ipairs(engine.tracks) do
         table.insert(items, {
             text = (i == engine.index and "> " or "") .. string.format("%d. %s", i, t.name),
@@ -797,7 +860,10 @@ function AudioUI:showTrackList()
         width = Screen:getWidth(),
         height = Screen:getHeight(),
         onMenuSelect = function(_menu, row)
-            if row and row._index then
+            if row and row._chapters then
+                UIManager:close(menu)
+                self:showChapters()
+            elseif row and row._index then
                 UIManager:close(menu)
                 self:_act(function() return engine:jumpToTrack(row._index) end)
             end
