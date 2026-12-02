@@ -1,133 +1,199 @@
 # Google Drive Stream (`gdrivestream.koplugin`) for KOReader
 
-Stream books directly from your **Google Drive** (entire Drive or a specific folder) on your **Kindle** (and Kobo / PocketBook / Linux KOReader) **without downloading anything to device storage**.
+Link your **Google Drive** (entire My Drive or a single folder) to **KOReader** on Kindle (plus Kobo, PocketBook, and Linux) and **stream ebooks and audiobooks without downloading files to device storage**.
+
+> **Honest status note:** All modules are verified by an automated LuaJIT + Python test suite using mocks and Linux loopback/FIFO tests (`python3 tests/run_tests.py`), **not yet on physical Kindle hardware**. UI rendering, Bluetooth routing, and KinAMP interaction on a real device may need minor tweaks.
 
 ---
 
 ## How "Zero Storage Download" Works
 
-KOReader's native reading engines (`crengine` for EPUB/MOBI/AZW3/FB2/TXT and `MuPDF` for PDF/CBZ) require a POSIX file path to render a book. To guarantee **zero book files ever touch your Kindle's flash storage (`/mnt/us`)**:
-
-1. **Verified Kernel RAM (`tmpfs`) Only**: The plugin inspects `/proc/mounts` and streams books exclusively into a verified RAM-backed `tmpfs` mount (`/tmp/gdrivestream_ram/`). In **Strict RAM-Only Mode** (on by default), it refuses to write to flash storage.
-2. **Pre-Flight RAM Safety Cap**: Before streaming, it checks free space on `/tmp` and enforces a configurable RAM cap (default `24 MB` with `4 MB` free headroom) plus a live byte-counting sink so large files never crash or OOM your Kindle.
-3. **Single-Active-Book Budget & Instant Auto-Purge**:
-   - Opening a new book immediately wipes any prior book from RAM.
-   - Closing the book immediately wipes it from `/tmp` **and** scrubs the ephemeral `/tmp` path from KOReader's Read History.
-   - Exiting KOReader (and optionally putting the Kindle to sleep) wipes the entire RAM buffer, and rebooting clears `tmpfs` automatically.
-4. **Tiny Reading Progress (Optional)**: Book files are never stored on disk, while your reading position, bookmarks, and highlights (~1–4 KB) are preserved by Google Drive File ID (with optional sync to Drive's hidden `appDataFolder`, or disable **Remember Progress** for 100% stateless reading).
+- **Ebooks & Google Docs (`/tmp` kernel RAM `tmpfs` only):** KOReader's engines (`crengine`, `MuPDF`, `DjVuLibre`) require a POSIX file path. Before streaming a book, the plugin checks `/proc/mounts` to confirm `/tmp` (or `/dev/shm`) is RAM-backed `tmpfs` and enforces a strict byte cap (`24 MB` default, `4 MB` free headroom). Opening a new book replaces the old one, and closing the book, exiting KOReader, or tapping **Purge RAM Buffer Now** deletes it from RAM and scrubs the `/tmp` path from KOReader's Read History. Flash storage (`/mnt/us`) never holds book files.
+- **Audiobooks (KinAMP loopback HTTP / RAM FIFO — zero temp files):** Audio files are too big for `/tmp` RAM, so they are pulled in `256 KB` HTTP `Range` chunks into a `2 MB` in-memory queue and streamed over a `127.0.0.1` loopback socket to **[KinAMP](https://github.com/kbarni/KinAMP)** (or a FIFO pipe to a CLI stdin player). Even a 500 MB audiobook writes **0 bytes** to flash or `/tmp` *(exception: small `.m4b`/`.m4a` chapters in KinAMP; see Step 4)*.
+- **Tiny optional state only:** When enabled, only Drive-ID-keyed metadata (~1–4 KB of reading position, bookmarks, highlights, and audiobook timestamps) is saved in `koreader/settings/` (and optionally synced to Drive's hidden `appDataFolder`).
 
 ---
 
-## Features
+## Capabilities Summary
 
-- **Link Entire Drive or Any Specific Folder**: Paste a Google Drive folder URL, raw Folder ID, or long-press any folder in the browser and tap **Pin as Linked Root Folder**.
-- **Two Connection Modes**:
-  - **Private Google Drive (OAuth 2.0)** with automatic access-token refresh (`drive.readonly` — strictly read-only!).
-  - **Link-Shared Folder (API Key)** — zero OAuth login required for any folder shared as *"Anyone with the link → Viewer"*.
-- **Built-in Wi-Fi Setup Portal + QR Code**: Tap **Connect via Phone / PC Browser (Wi-Fi + QR)** on your Kindle, scan the QR code on your phone or PC, and paste your folder link & credentials wirelessly—zero typing on e-ink.
-- **Stream Google Docs as EPUBs**: Native Google Docs in your Drive are exported on the fly as EPUBs straight into RAM.
-- **Supports Shortcuts, Shared Drives, Search, Pagination & Recently Streamed** (1-tap resume).
-- **Gesture / Quick-Action Ready**: Registers `Google Drive Stream: Browse` and `Google Drive Stream: Purge RAM Buffer` in KOReader's `Dispatcher` (works with Gesture Manager and UI plugins like Paperos/AeraOS).
-
-- **🎧 Audiobook Streaming** (v1.1–v1.2): play MP3 / OGG / FLAC / WAV / AAC / M4B straight from Drive with **no audio file ever stored on device flash** — native **[KinAMP](https://github.com/kbarni/KinAMP)** loopback streaming (or CLI stdin players) — see [Audiobooks](#audiobooks-streaming-v11v12).
+| Area | Capabilities |
+|---|---|
+| **Drive Access** | Private Drive via **OAuth 2.0 PKCE** (`drive.readonly`, automatic token refresh) or **API Key** for any *"Anyone with the link → Viewer"* shared folder; supports shortcuts, Shared Drives, pagination, search, sorting by Name or Modified Date, and **Pin as Linked Root Folder**. |
+| **Setup** | Built-in **PIN-protected Wi-Fi Portal + QR Code** (`http://<ip>:8765/?pin=...`), **Quick Paste** / `--push` from computer, USB import of `gdrivestream_auth.json`, or on-device dialogs. |
+| **Ebooks** | Streams 21+ formats (`EPUB`, `PDF`, `CBZ`, `CBR`, `FB2`, `MOBI`, `AZW3`, `DJVU`, `TXT`, etc.) + exports native **Google Docs to EPUB** on the fly; preserves bookmarks/annotations per Drive File ID; **Recently Streamed Books** for 1-tap re-stream. |
+| **Audiobooks** | Auto-detects **KinAMP** (`MP3`, `OGG`, `FLAC`, `WAV`, `AAC` over loopback HTTP; small `M4B`/`M4A` in verified RAM `tmpfs`) or stdin CLI players (`mpg123`, `mplayer`, `sox`/`play`, `ffplay`, custom commands); folder playlists in natural track order; **Now Playing** controls (play/pause, ±30 s skip, next/prev track, track picker, KinAMP volume / CLI speed, sleep timer); resume with rewind; **Recent Audiobooks**; keeps playing while you read. |
+| **Gestures** | Registers 6 actions in KOReader's **Dispatcher**: Browse, Purge RAM Buffer, Audiobook Play/Pause, Skip Back, Skip Forward, Now Playing. |
 
 ---
 
-## Installation on Kindle (KOReader)
+## Step-by-Step Guide
 
-### Option A: Direct ZIP Install (Recommended)
-1. Download [`gdrivestream.koplugin.zip`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/gdrivestream.koplugin.zip) from this repo (or from the [Releases](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/releases) page).
-2. Extract it so you have the folder **`gdrivestream.koplugin/`** containing `_meta.lua`, `main.lua`, and `gds_*.lua`.
-3. Copy **`gdrivestream.koplugin`** into your KOReader plugins directory:
+### Step 1: Install the Plugin
+
+1. Download [`gdrivestream.koplugin.zip`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/gdrivestream.koplugin.zip) (or the full [`GDriveStream-release.zip`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/GDriveStream-release.zip) if you also want the `tools/gdrive_auth.py` OAuth helper script).
+   *(Alternatively, on KOReader AppStore / Storefront, install from `https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin`.)*
+2. Unzip it so you have a single folder named **`gdrivestream.koplugin/`** containing `_meta.lua`, `main.lua`, and `gds_*.lua`.
+3. Copy **`gdrivestream.koplugin/`** into KOReader's `plugins/` folder:
    - **Kindle:** `/mnt/us/koreader/plugins/gdrivestream.koplugin/`
    - **Kobo:** `/mnt/onboard/.adds/koreader/plugins/gdrivestream.koplugin/`
    - **PocketBook:** `/mnt/ext1/applications/koreader/plugins/gdrivestream.koplugin/`
-4. Restart KOReader and open **Tools → Google Drive Stream**.
-
-### Option B: KOReader AppStore / Storefront
-Install from URL: `https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin` and restart KOReader.
+   - **Linux / Desktop:** `~/.config/koreader/plugins/gdrivestream.koplugin/`
+4. Restart KOReader. You will see **Tools → Google Drive Stream**.
 
 ---
 
-## Connecting Your Google Drive
+### Step 2: Connect Your Google Drive
 
-### Method 1: Private Google Drive or Private Folder (OAuth 2.0)
+Choose **Method A** (private Drive — recommended) or **Method B** (quick API key for a link-shared folder).
 
-Google's TV/Device OAuth flow does not allow reading existing Drive files, so you authorize once on a computer and send the refresh token to your Kindle:
+#### Method A: Private Google Drive or Private Folder (OAuth 2.0)
 
-1. In [Google Cloud Console](https://console.cloud.google.com/):
-   - Create a project and enable **Google Drive API**.
-   - Go to **APIs & Services → OAuth consent screen**, choose **External** (Testing mode), and add your Google account email under **Test users**.
-   - Go to **Credentials → Create Credentials → OAuth client ID → Desktop app**, then download the `client_secret_*.json` file.
-2. On your Kindle, open **Tools → Google Drive Stream → Connect via Phone / PC Browser (Wi-Fi + QR)** to get the one-time local URL (e.g. `http://192.168.1.42:8765/?pin=123456`).
-3. On your computer (Python 3, zero `pip install` needed), run:
-   ```bash
-   python3 tools/gdrive_auth.py \
-     --client-secret-file client_secret.json \
-     --folder "https://drive.google.com/drive/folders/YOUR_FOLDER_ID" \
-     --push "http://192.168.1.42:8765/?pin=123456"
-   ```
-   *(Omit `--folder` to link your entire My Drive; omit `--push` to save `gdrivestream_auth.json` and either paste it in the browser portal or copy it to `koreader/settings/gdrivestream_auth.json` and tap **Import gdrivestream_auth.json**.)*
+Google's TV/Device OAuth flow does not permit reading existing Drive files, so you authorize once on your computer (Python 3 standard library only — no `pip install` needed) and send the refresh token to your Kindle.
 
-### Method 2: Link-Shared Folder Only (No OAuth)
+1. **Create OAuth credentials in Google Cloud Console (one-time, free):**
+   1. Open [Google Cloud Console](https://console.cloud.google.com/) and create (or select) a project.
+   2. Go to **APIs & Services → Library**, search for **Google Drive API**, and click **Enable**.
+   3. Go to **APIs & Services → OAuth consent screen**:
+      - Select **External** → fill app name & support email.
+      - Under **Test users**, add your own Google account email (required while the app is in Testing mode).
+   4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
+      - Choose **Desktop app**, click **Create**, and download the `client_secret_*.json` file.
+2. **Start the Wi-Fi Setup Portal on your Kindle:**
+   1. Make sure Kindle Wi-Fi is on and on the same network as your computer.
+   2. In KOReader, open **Tools → Google Drive Stream → Connect via Phone / PC Browser (Wi-Fi + QR)**.
+   3. Note the URL displayed (e.g. `http://192.168.1.42:8765/?pin=123456`). Keep this screen open.
+3. **Authorize on your computer and push wirelessly:**
+   - Link **entire My Drive**:
+     ```bash
+     python3 tools/gdrive_auth.py \
+       --client-secret-file client_secret.json \
+       --push "http://192.168.1.42:8765/?pin=123456"
+     ```
+   - Link **a single folder only** (add `--folder`):
+     ```bash
+     python3 tools/gdrive_auth.py \
+       --client-secret-file client_secret.json \
+       --folder "https://drive.google.com/drive/folders/YOUR_FOLDER_ID" \
+       --push "http://192.168.1.42:8765/?pin=123456"
+     ```
+   - *(Optional)* Add `--sync-progress` to also request `drive.appdata` scope if you want reading progress synced across devices via Google Drive's hidden app folder.
+   - Approve access in the browser window that opens. The script writes `gdrivestream_auth.json` locally and pushes the credentials over Wi-Fi straight to your Kindle, which immediately opens your Drive folder.
+   - **No Wi-Fi push / USB alternative:** Omit `--push`, copy the generated `gdrivestream_auth.json` to `koreader/settings/gdrivestream_auth.json` (or `koreader/` or inside `gdrivestream.koplugin/`), then on Kindle tap **Tools → Google Drive Stream → Setup & Settings… → Import gdrivestream_auth.json from Device**.
 
-If you prefer not to run OAuth:
-1. Share a Google Drive folder as **Anyone with the link → Viewer** and copy its URL.
-2. Create a free API Key in Google Cloud Console (with **Google Drive API** enabled).
-3. On your Kindle, tap **Tools → Google Drive Stream → Connect via Phone / PC Browser (Wi-Fi + QR)**, select **Link-Shared Folder (API Key)**, paste the folder URL + API key, and click **Save to Kindle**.
+#### Method B: Link-Shared Public Folder Only (API Key — No OAuth)
+
+1. In Google Drive on your phone or PC, right-click the folder you want → **Share** → **General access: Anyone with the link (Viewer)**, and copy the folder link.
+2. In [Google Cloud Console](https://console.cloud.google.com/), enable **Google Drive API** on a project and create an **API Key** under **Credentials → Create Credentials → API key** (copy `AIza...`).
+3. On your Kindle, open **Tools → Google Drive Stream → Connect via Phone / PC Browser (Wi-Fi + QR)**, scan/open the URL on your phone or PC, switch **Connection Mode** to **Link-Shared Folder (API Key)**, paste the folder URL + API key, and click **Save to Kindle** (or enter them directly on-device via **Setup & Settings… → Shared Folder Mode (API Key)**).
 
 ---
 
-## Audiobooks (streaming, v1.1–v1.2)
+### Step 3: Browse & Stream Ebooks (Zero Flash Storage)
 
-Audio is **never saved to device storage**. The plugin pulls the file from Drive in small HTTP `Range` chunks (default 256 KB) into a bounded in-memory read-ahead buffer (default 2 MB) and streams it to the player with **zero flash writes**:
+1. Open **Tools → Google Drive Stream → Browse Google Drive (Stream)**.
+2. **Navigate:** Tap folders to open them, tap `.. (Parent Folder)` to go up, or tap the top-left hamburger icon (`≡`) for the **Actions Menu** (*Recently Streamed Books*, *Search Google Drive*, *Go to Linked Root Folder*, *Refresh*, *Purge RAM Buffer Now*, *Settings & Connection…*).
+3. **Pin a folder:** Long-press any folder and choose **Pin as Linked Root Folder** to make it your home folder (you can also paste a new folder link anytime under **Setup & Settings… → Link Specific Folder URL / ID**).
+4. **Open a book:** Tap any supported ebook (or Google Doc — exported as EPUB automatically).
+   - The plugin verifies `/tmp` is `tmpfs` and checks free space against your **Max RAM Stream Cap** (default `24 MB`).
+   - It streams the book straight into `/tmp/gdrivestream_ram/<id>/`, restores any saved progress/bookmarks, and opens KOReader's reader.
+   - Long-press a book for **Book Details** or **Clear Saved Reading Progress**.
+5. **Close a book:** When you close the book, KOReader's Read History entry and the `/tmp` file are automatically wiped while your reading position & bookmarks remain saved by Drive File ID.
+6. **Resume later:** Tap **Tools → Google Drive Stream → Recently Streamed Books** for a 1-tap list of your last 25 streamed books.
 
-- **With [KinAMP](https://github.com/kbarni/KinAMP) (Recommended on Kindle — auto-detected)**:
-  - Runs or attaches to `KinAMP-minimal --idle` (`startkinamp_koreader.sh`) via `/tmp/kinamp_cmd` and streams **MP3, OGG, FLAC, WAV, AAC** straight over a local `127.0.0.1` loopback HTTP socket — **zero temporary files**, even for huge multi-hour audiobooks, with volume control and KinAMP's GStreamer `mixersink` Bluetooth output + keepalive.
-  - **M4B / M4A with KinAMP**: KinAMP's MP4 decoder requires a seekable path, so small `.m4b`/`.m4a` files that fit inside the verified `/tmp` RAM `tmpfs` cap (`max_ram_mb`) are streamed strictly into RAM and auto-purged on stop; larger `.m4b` files are refused before downloading (convert to MP3/OGG/AAC or split chapters to stream with zero RAM limit).
-- **With CLI stdin players** (`mpg123`, `mplayer`, `sox`/`play`, `ffplay` or a custom command): streams through a named pipe (FIFO) in `/tmp` RAM `tmpfs` (kernel pipe memory only).
-- **What about [LARKPlayer](https://github.com/kbarni/LARKPlayer)?** LARK is a standalone GTK2 app with no background daemon, command FIFO, or HTTP streaming support, so KOReader cannot drive LARK directly without writing files to disk. On a Kindle that has both installed, this plugin uses **KinAMP** inside KOReader.
+---
 
-- **Tap an audio file** in a folder to play that folder as a playlist from that track, or use **🎧 Play folder as audiobook** (top of any folder with audio, or long-press a folder). Single files from search results play on their own.
-- **Now Playing** dialog: play/pause, ±30 s skip (configurable), previous/next track, track list, volume (KinAMP) or speed (CLI players), sleep timer, *Stop & forget RAM*. Playback keeps going while you browse or read.
-- **Resume**: positions are saved every minute and on pause/stop/suspend/exit, then offered the next time you open the book (with a small auto-rewind).
-- **Gestures**: `Audiobook Play/Pause`, `Skip Back`, `Skip Forward`, `Now Playing` are registered with KOReader's Dispatcher.
+### Step 4: Stream Audiobooks (KinAMP Recommended on Kindle)
 
-### What you need (important)
+#### Prerequisites
 
-KOReader has **no audio decoder or sound output of its own**, and Kindles have no speaker, so this feature needs:
+KOReader has no audio decoder or speaker driver, and Kindles have no internal speaker, so audiobook streaming requires:
 
-1. A **jailbroken Kindle** with KOReader (and Wi-Fi on while playing).
-2. **Bluetooth headphones/speaker** paired and routed for audio. Kindle audio output is Bluetooth-only; pairing is done outside this plugin (stock Bluetooth settings or KinAMP's Bluetooth menu — if Bluetooth disconnects after 20 min idle, connect via KinAMP's Bluetooth dialog once per session so `ensureBTconnection` is armed).
-3. **[KinAMP](https://github.com/kbarni/KinAMP)** installed in `/mnt/us/KinAMP` or `koreader/kinamp/` (auto-detected first), **or** a stdin-capable CLI player (`mpg123`, `mplayer`, `sox`/`play`, `ffplay`) on `PATH` / `/mnt/us/bin` / `/opt/bin` / `/mnt/us/koreader/bin`. Use **Audiobook Settings → Check player & RAM** to verify what was found, or type `kinamp` / a custom command (placeholders `{ext}`, `{speed}`, `{ss}`).
+1. A **jailbroken Kindle** with Wi-Fi enabled while listening.
+2. **Bluetooth headphones or speaker** paired and connected (Kindle audio is Bluetooth-only).
+3. **[KinAMP](https://github.com/kbarni/KinAMP)** installed (recommended — `/mnt/us/KinAMP/` or `koreader/kinamp/`), **or** a stdin-capable command-line player (`mpg123`, `mplayer`, `sox`/`play`, or `ffplay` in `PATH`, `/mnt/us/bin`, `/opt/bin`, or `/mnt/us/koreader/bin`).
+   - *Note about [LARKPlayer](https://github.com/kbarni/LARKPlayer):* LARK is a standalone GTK2 app with no background daemon, command FIFO, or HTTP stream support, so KOReader cannot drive LARK directly without saving audio files to flash. If you have both KinAMP and LARK installed, this plugin uses **KinAMP** inside KOReader.
 
-### Format & feature notes
+#### Verify Detection First
 
-| Format | Seek / resume | Notes |
+1. Open **Tools → Google Drive Stream → Audiobook Settings… → Check player & RAM**.
+2. Confirm **`RAM dir: /tmp/gdrivestream_ram (tmpfs, RAM-backed)`** and **`KinAMP: /mnt/us/KinAMP/startkinamp_koreader.sh`** (or `running`, or a CLI player).
+3. *(Tip for 20-minute Bluetooth drops on Kindle)*: If your headphones disconnect after 20 minutes idle, connect them once per session via KinAMP's Bluetooth menu (`kinamp.koplugin`) so `ensureBTconnection` is armed. Also set KOReader's auto-suspend timeout higher (or disable it while listening) because putting the Kindle to sleep disconnects Wi-Fi and pauses/stops streaming.
+
+#### Start Listening
+
+1. Connect your Bluetooth headphones, then open **Tools → Google Drive Stream → Browse Google Drive (Stream)** and navigate to an audiobook file or folder (audio rows show `🎧`).
+2. Start playback using any of these:
+   - **Tap **🎧 Play folder as audiobook**** at the top of any folder containing audio files (plays all tracks in natural order as one playlist).
+   - **Tap any audio file** inside a folder (loads that folder's playlist starting from that track).
+   - **Long-press any folder** → **🎧 Play folder as audiobook** (plays without opening the folder first).
+   - **Long-press a track** → **🎧 Play this track only (stream)** or **Play folder from here**.
+   - Tap an audio file from **Search Google Drive** to stream that single track.
+3. If you've listened before, you'll be prompted to **Resume** (with a configurable 10 s rewind) or **Start from the beginning**.
+4. You can tap **Close** on the **Now Playing** dialog and read ebooks or browse KOReader normally while the audiobook continues playing in the background. Re-open **Now Playing** anytime from **Tools → Google Drive Stream → Audiobook: Now Playing**, the browser's `≡` menu, or a gesture.
+
+#### Now Playing Controls & Audiobook Settings
+
+- **Now Playing buttons:** `⏮` (previous track), `⏪ 30s`, `⏸ Pause` / `▶ Play`, `30s ⏩`, `⏭` (next track), **Vol %** (with KinAMP) or **Speed ×** (with `mplayer`/`sox`/`ffplay`), **Sleep timer** (15–90 min), **Tracks…**, **Refresh**, **Stop & forget RAM** (saves position and stops player), **Close** (keeps playing in background).
+- **Audiobook Settings…:** Check player & RAM, override player command (leave empty for auto-detect, enter `kinamp` to force KinAMP, or enter a custom stdin command with `{ext}`, `{speed}`, `{ss}`), RAM read-ahead (`512–8192 KB`), Skip step (`10–60 s`), Resume rewind (`0–30 s`), Fallback bitrate (`32–192 kbps`).
+
+#### Format Behavior
+
+| Format | With KinAMP (Auto-Detected) | With CLI Players (`mpg123`/`mplayer`/`sox`/`ffplay`) |
 |---|---|---|
-| MP3, AAC (ADTS), OGG | exact-ish (byte offset from bitrate, or KinAMP clock) | recommended; VBR MP3 with a Xing header gives accurate times |
-| FLAC, WAV | restarts from start over HTTP (exact via `mplayer`/`sox`) | streams unlimited size over HTTP in KinAMP |
-| M4B / M4A | **KinAMP**: exact `seek` if size ≤ RAM `tmpfs` limit; **CLI**: `mplayer`/`sox` | KinAMP cannot HTTP-stream MP4 containers; oversized M4B files are blocked safely before download |
-| Opus | skipped cleanly by KinAMP → falls back to `mplayer`/`ffplay` | |
+| **MP3, AAC (ADTS), OGG** | Streams unlimited size over `127.0.0.1` HTTP (zero temp files). Seek/resume uses Range byte offset + KinAMP clock. | Streams via `/tmp` RAM FIFO (zero temp files). Seek/resume uses Range byte offset. |
+| **FLAC, WAV** | Streams unlimited size over `127.0.0.1` HTTP (no mid-file HTTP seek; plays from start). | Streams via `/tmp` RAM FIFO (`mplayer`/`sox` can skip to timestamp). |
+| **M4B / M4A** | KinAMP's MP4 decoder requires a seekable path, so tracks ≤ **Max RAM Stream Cap** stream into `/tmp` RAM `tmpfs` (exact `seek` & duration, auto-purged on stop); larger `.m4b` files are refused cleanly before downloading. | Streams via FIFO (`mplayer`/`sox` can skip to timestamp if fast-start; otherwise starts at 0:00). |
+| **Opus** | KinAMP does not decode Opus — automatically falls back to `mplayer`/`ffplay` if installed. | Supported by `mplayer` / `ffplay`. |
 
-- Playback speed needs `mplayer`, `sox`, or `ffplay` (`KinAMP` and `mpg123` do not change speed, and instead KinAMP exposes Volume control in Now Playing).
-- Time display uses KinAMP's decoded clock when available, or `file size ÷ bitrate` (read from MP3/M4B/WAV header, else *Fallback bitrate*).
-- The device sleeping drops Wi-Fi, so playback stops (position is saved) on suspend. Raise KOReader's auto-suspend timeout if you listen with the screen idle.
-- Strict RAM-Only mode applies: with no verified `tmpfs`, audio refuses to start.
-- **Not verified on real hardware yet**: KinAMP loopback streaming, M4B RAM mode, and the core engine are covered by automated tests (including a real FIFO + child-process test on Linux), but KinAMP/Bluetooth/KOReader UI behaviour on an actual Kindle has not been hardware-tested. Please report issues.
+---
+
+### Step 5: Bind Touch Gestures (Optional)
+
+In KOReader, go to **⚙ Settings → Taps and gestures → Gesture manager** (or QuickMenu) and bind any of these 6 actions:
+
+- `Google Drive Stream: Browse`
+- `Google Drive Stream: Purge RAM Buffer`
+- `Google Drive Stream: Audiobook Play/Pause`
+- `Google Drive Stream: Audiobook Skip Back`
+- `Google Drive Stream: Audiobook Skip Forward`
+- `Google Drive Stream: Audiobook Now Playing`
+
+---
+
+## Settings Reference & Troubleshooting
+
+### RAM & Streaming Preferences (**Tools → Google Drive Stream → Setup & Settings… → RAM & Streaming Preferences…**)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| **Strict RAM-Only (`/tmp` `tmpfs`)** | `ON` | Refuses to stream books or M4B files unless `/tmp` or `/dev/shm` is verified `tmpfs`/`ramfs` in `/proc/mounts`. Keep `ON` to guarantee zero flash writes. |
+| **Max RAM Stream Cap** | `24 MB` | Maximum size for a single streamed ebook (or RAM-buffered `.m4b` track). Safe values: `16–24 MB` on 256–512 MB Kindles, `32–64 MB` on newer Kindles. |
+| **Remember Progress & Bookmarks** | `ON` | Stores compact reading state keyed by Drive File ID in `koreader/settings/gdrivestream_progress/`. Turn `OFF` for stateless reading. |
+| **Sync Progress to Drive AppData** | `OFF` | Syncs ebook reading progress to Drive's hidden `appDataFolder` (requires OAuth authorized with `--sync-progress`). |
+| **Reopen Drive Browser on Close** | `ON` | Reopens the Drive browser right after closing a streamed book. |
+| **Sort By / Show All Files** | `Name` / `OFF` | Sort folders/files by Name or Modified Time; toggle showing unsupported file types. |
+| **Purge RAM on Device Sleep** | `OFF` | Automatically purges `/tmp/gdrivestream_ram/` whenever the Kindle goes to sleep. |
+
+### Common Issues
+
+- **"File exceeds safe RAM stream limit (24 MB)":** Large PDFs/EPUBs/M4Bs won't fit safely in Kindle `/tmp` RAM. Either raise **Max RAM Stream Cap** slightly if your `/tmp` has free space, or for audiobooks convert M4B → MP3/OGG/AAC (which streams at unlimited size over HTTP with KinAMP).
+- **"Access blocked / Error 403: access_denied" during OAuth:** Add your Google account email under **OAuth consent screen → Test users** in Google Cloud Console.
+- **No sound or KinAMP starts silently:** Make sure Bluetooth headphones are connected *before* hitting play, and confirm `KinAMP` is detected under **Audiobook Settings → Check player & RAM**.
+- **Audio stops when screen sleeps:** Kindles drop Wi-Fi on sleep, so `onSuspend` stops playback and saves your position cleanly. Increase KOReader's auto-suspend timeout while listening.
 
 ---
 
 ## Supported Formats
 
-`EPUB`, `PDF`, `CBZ`, `CBR`, `FB2` / `FB2.ZIP`, `MOBI`, `AZW`, `AZW3`, `PRC`, `DJVU`, `TXT`, `RTF`, `DOC`, `DOCX`, `HTML`, `MD`, `XPS`, `CHM`, `PDB`, plus **Google Docs** (exported to EPUB on the fly). **Audio** (streamed, see above): `MP3`, `M4B`, `M4A`, `AAC`, `OGG`, `OGA`, `OPUS`, `FLAC`, `WAV`.
+- **Ebooks & Documents (RAM `tmpfs`):** `EPUB`, `PDF`, `CBZ`, `CBR`, `FB2` / `FB2.ZIP`, `MOBI`, `AZW`, `AZW3`, `PRC`, `DJVU`, `TXT`, `RTF`, `DOC`, `DOCX`, `HTML`, `HTM`, `MD`, `XPS`, `CHM`, `PDB`, `ZIP`, plus **Google Docs** (exported to EPUB on the fly).
+- **Audiobooks (Streamed):** `MP3`, `M4B`, `M4A`, `AAC`, `OGG`, `OGA`, `OPUS`, `FLAC`, `WAV`.
 
 ---
 
 ## Development & Testing
 
 ```bash
-python3 tests/run_tests.py
+python3 tests/run_tests.py       # compiles all Lua modules, runs LuaJIT tests 1-7 + Python tests + ZIP check
 python3 scripts/package_plugin.py
 ```
 
