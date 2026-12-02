@@ -3084,6 +3084,71 @@ package.preload["ui/widget/linewidget"] = nil
 package.preload["ui/widget/progresswidget"] = nil
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 18: Accurate Kindle/Linux Wi-Fi Detection (GdsNetwork)
+--------------------------------------------------------------------------------
+print("[TEST 18] Accurate Kindle/Linux Wi-Fi Detection (GdsNetwork)")
+;(function()
+local GdsNetwork = require("gds_network")
+local offline_nm_calls = 0
+local false_offline_nm = {
+    isConnected = function() return false end,
+    isOnline = function() return false end,
+    runWhenOnline = function(_, fn)
+        offline_nm_calls = offline_nm_calls + 1
+    end,
+}
+
+-- 1. When KOReader's DNS-based NetworkMgr:isOnline() falsely returns false, UDP route IP detects Wi-Fi cleanly
+local ran = 0
+GdsNetwork.runWhenOnline(function() ran = ran + 1 end, {
+    network_mgr = false_offline_nm,
+    socket = {
+        udp4 = function()
+            return {
+                settimeout = function() end,
+                setpeername = function() end,
+                getsockname = function() return "192.168.1.42" end,
+                close = function() end,
+            }
+        end,
+    },
+    sys_net_dir = false,
+    device = { isKindle = function() return false end },
+})
+assert_eq(ran, 1, "runs immediately via UDP route IP even when NetworkMgr:isOnline() is false")
+assert_eq(offline_nm_calls, 0, "does not falsely prompt user to turn on Wi-Fi")
+
+-- 2. Sysfs interface operstate=="up" detects active Wi-Fi even if UDP socket probe fails (e.g. LAN-only)
+local net_files = { ["/sys/class/net/wlan0/operstate"] = "up\n" }
+assert_true(GdsNetwork.isOnline({
+    network_mgr = false_offline_nm,
+    socket = false,
+    interfaces = { "wlan0" },
+    read_fn = function(p) return net_files[p] end,
+    device = { isKindle = function() return false end },
+}), "detects active wlan0 operstate=up")
+
+-- 3. Kindle LIPC wifid cmState==CONNECTED detects OS-managed Wi-Fi cleanly
+assert_true(GdsNetwork.isOnline({
+    network_mgr = false_offline_nm,
+    socket = false,
+    sys_net_dir = false,
+    device = { isKindle = function() return true end },
+    capture_fn = function() return "CONNECTED\n" end,
+}), "detects Kindle wifid LIPC CONNECTED state")
+
+-- 4. Truly offline delegates to NetworkMgr:runWhenOnline so user gets Wi-Fi prompt
+GdsNetwork.runWhenOnline(function() ran = ran + 1 end, {
+    network_mgr = false_offline_nm,
+    socket = false,
+    sys_net_dir = false,
+    device = { isKindle = function() return true end },
+    capture_fn = function() return "DISCONNECTED\n" end,
+})
+assert_eq(offline_nm_calls, 1, "delegates to NetworkMgr:runWhenOnline only when genuinely offline")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

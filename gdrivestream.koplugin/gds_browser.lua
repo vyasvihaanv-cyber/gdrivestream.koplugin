@@ -9,7 +9,7 @@ local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local Menu = require("ui/widget/menu")
 local MultiInputDialog = require("ui/widget/multiinputdialog")
-local NetworkMgr = require("ui/network/manager")
+local GdsNetwork = require("gds_network")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
@@ -368,13 +368,7 @@ function Browser:_refreshMenuWidget()
 end
 
 function Browser:_runOnline(fn)
-    if NetworkMgr and NetworkMgr.isOnline and NetworkMgr:isOnline() then
-        fn()
-    elseif NetworkMgr and NetworkMgr.runWhenOnline then
-        NetworkMgr:runWhenOnline(fn)
-    else
-        fn()
-    end
+    GdsNetwork.runWhenOnline(fn)
 end
 
 --- Entry point when the user opens Google Drive Stream.
@@ -1867,7 +1861,7 @@ function Browser:promptLibraryFolderLink(kind)
                         local folder_name = (parsed == "root") and "My Drive"
                             or (norm_kind == "audiobooks" and "Google Drive Audiobooks" or "Google Drive Books")
                         if parsed ~= "root" and self.api and self.config:isConfigured()
-                            and (not NetworkMgr or not NetworkMgr.isOnline or NetworkMgr:isOnline()) then
+                            and GdsNetwork.isOnline() then
                             local meta = self.api:getFileMetadata(parsed)
                             if meta and meta.name and meta.name ~= "" then
                                 folder_name = meta.name

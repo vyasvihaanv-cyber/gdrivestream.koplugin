@@ -58,36 +58,46 @@ local function htmlEscape(s)
         :gsub('"', "&quot;")
 end
 
+local function isUsableLanIp(ip)
+    return type(ip) == "string"
+        and ip:match("^%d+%.%d+%.%d+%.%d+$") ~= nil
+        and ip ~= "0.0.0.0"
+        and not ip:match("^127%.")
+        and not ip:match("^169%.254%.")
+end
+
 function WebSetup.detectLanIp()
     if ok_socket and socket and (socket.udp4 or socket.udp) then
-        local ok, ip = pcall(function()
-            local udp = socket.udp4 and socket.udp4() or socket.udp()
-            udp:settimeout(1)
-            udp:setpeername("8.8.8.8", 80)
-            local local_ip = udp:getsockname()
-            udp:close()
-            return local_ip
-        end)
-        if ok and type(ip) == "string" and ip ~= "" and ip ~= "0.0.0.0" and ip ~= "127.0.0.1" then
-            return ip
+        for _, host in ipairs({ "1.1.1.1", "8.8.8.8" }) do
+            local ok, ip = pcall(function()
+                local udp = socket.udp4 and socket.udp4() or socket.udp()
+                udp:settimeout(0)
+                udp:setpeername(host, 80)
+                local local_ip = udp:getsockname()
+                udp:close()
+                return local_ip
+            end)
+            if ok and isUsableLanIp(ip) then
+                return ip
+            end
         end
     end
 
-    local p = io.popen("PATH=\"$PATH:/sbin:/usr/sbin\" ip route get 1.1.1.1 2>/dev/null || PATH=\"$PATH:/sbin:/usr/sbin\" ifconfig wlan0 2>/dev/null || PATH=\"$PATH:/sbin:/usr/sbin\" ifconfig 2>/dev/null", "r")
+    local p = io.popen("PATH=\"$PATH:/sbin:/usr/sbin\"; ip route get 1.1.1.1 2>/dev/null; ip -4 addr show 2>/dev/null; ifconfig -a 2>/dev/null || ifconfig 2>/dev/null", "r")
     if p then
         local out = p:read("*a") or ""
         p:close()
         local src = out:match("src%s+(%d+%.%d+%.%d+%.%d+)")
-        if src and src ~= "127.0.0.1" then
+        if isUsableLanIp(src) then
             return src
         end
         for ip in out:gmatch("inet%s+addr:(%d+%.%d+%.%d+%.%d+)") do
-            if ip ~= "127.0.0.1" then
+            if isUsableLanIp(ip) then
                 return ip
             end
         end
         for ip in out:gmatch("inet%s+(%d+%.%d+%.%d+%.%d+)") do
-            if ip ~= "127.0.0.1" then
+            if isUsableLanIp(ip) then
                 return ip
             end
         end

@@ -7,7 +7,7 @@ local Device = require("device")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local Menu = require("ui/widget/menu")
-local NetworkMgr = require("ui/network/manager")
+local GdsNetwork = require("gds_network")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 
@@ -86,11 +86,7 @@ function AudioUI:attach(config, api, progress)
 end
 
 function AudioUI:_runOnline(fn)
-    if NetworkMgr and NetworkMgr.runWhenOnline then
-        NetworkMgr:runWhenOnline(fn)
-    else
-        fn()
-    end
+    GdsNetwork.runWhenOnline(fn)
 end
 
 function AudioUI:_closeDialog()
@@ -162,7 +158,7 @@ function AudioUI:_playWithResume(tracks, start_index, popts, explicit_track)
     local rec = self.config:getAudioProgress(popts.key)
     if self.progress and self.progress.fetchAudioProgress
         and self.config:get("sync_progress_to_drive")
-        and (not NetworkMgr or not NetworkMgr.isOnline or NetworkMgr:isOnline()) then
+        and GdsNetwork.isOnline() then
         local fetched = self.progress:fetchAudioProgress(popts.key, rec)
         if fetched then
             rec = fetched
