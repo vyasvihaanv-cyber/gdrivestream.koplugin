@@ -1233,7 +1233,12 @@ function Audio:_nextTickDelay(handle, pipe_full)
         return 1.0
     end
     if self.state == "playing" and (pipe_full or self.fetch_done) then
-        if self.fetch_done or self.queue_bytes >= math.floor(self:_bufferBytes() / 2) then
+        local buf = self:_bufferBytes()
+        if not self.fetch_done and self.queue_bytes >= math.floor(buf / 4) then
+            -- Player pipe holds ~1MB (minutes of audio) and the queue is deep: wake rarely.
+            return 2.0
+        end
+        if self.fetch_done or self.queue_bytes >= math.floor(buf / 2) then
             return 1.0
         end
         return 0.5

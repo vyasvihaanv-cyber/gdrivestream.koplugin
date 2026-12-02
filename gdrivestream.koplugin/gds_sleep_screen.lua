@@ -595,7 +595,11 @@ function AudioSleepScreen:_pollPowerKeyTick()
     if not ffi or not self.evdev_fds or #self.evdev_fds == 0 then
         return
     end
-    local buf = ffi.new("char[512]")
+    local buf = self._evdev_buf
+    if not buf then
+        buf = ffi.new("char[512]")
+        self._evdev_buf = buf
+    end
     local ptr_bytes = ffi.sizeof("long")
     for _, fd in ipairs(self.evdev_fds) do
         while true do
@@ -612,7 +616,7 @@ function AudioSleepScreen:_pollPowerKeyTick()
         end
     end
     if not self.unlocked and UIManager and UIManager.scheduleIn then
-        UIManager:scheduleIn(0.2, self._evdev_poll_fn)
+        UIManager:scheduleIn(0.4, self._evdev_poll_fn)
     end
 end
 
@@ -675,7 +679,7 @@ function AudioSleepScreen:onShow()
     self:_hookIntoSS()
     self:_openPowerKeyWatcher()
     if #self.evdev_fds > 0 and UIManager and UIManager.scheduleIn then
-        UIManager:scheduleIn(0.2, self._evdev_poll_fn)
+        UIManager:scheduleIn(0.4, self._evdev_poll_fn)
     end
     local powerd = self:_getPowerD()
     if powerd and powerd.resetT1Timeout and UIManager and UIManager.scheduleIn then
