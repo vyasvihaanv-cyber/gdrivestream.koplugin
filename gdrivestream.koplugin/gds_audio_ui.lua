@@ -13,6 +13,7 @@ local _ = require("gettext")
 local Screen = Device.screen
 
 local Audio = require("gds_audio")
+local KinAMP = require("gds_kinamp")
 local RamBuffer = require("gds_ram_buffer")
 
 local AudioUI = {}
@@ -294,7 +295,12 @@ function AudioUI:_statusText()
     if st.total_seconds then
         t = t .. " / " .. Audio.formatTime(st.total_seconds)
     end
-    table.insert(lines, t .. string.format("  ·  %.2g×", st.speed or 1))
+    if st.vol_ok then
+        local v = st.volume and string.format("  ·  Vol %d%%", st.volume) or ""
+        table.insert(lines, t .. v)
+    else
+        table.insert(lines, t .. string.format("  ·  %.2g×", st.speed or 1))
+    end
     table.insert(lines, string.format(_("RAM buffer: %s  (no disk writes)"), RamBuffer.formatBytes(st.buffer_bytes or 0)))
     if st.sleep_at then
         table.insert(lines, string.format(_("Sleep in %d min"), math.max(1, math.ceil((st.sleep_at - os.time()) / 60))))
@@ -368,7 +374,12 @@ function AudioUI:showNowPlaying()
                 },
             },
             {
-                {
+                st.vol_ok and {
+                    text = st.volume and string.format(_("Vol %d%%"), st.volume) or _("Volume"),
+                    callback = function()
+                        self:showVolumeMenu()
+                    end,
+                } or {
                     text = string.format(_("Speed %.2g×"), st.speed or 1),
                     callback = function()
                         self:showSpeedMenu()
@@ -415,6 +426,44 @@ function AudioUI:showNowPlaying()
                     end,
                 },
             },
+        },
+    }
+    self.dialog = dlg
+    UIManager:show(dlg)
+end
+
+function AudioUI:showVolumeMenu()
+    self:_closeDialog()
+    local engine = self.engine
+    local cur = engine:getVolume() or 100
+    local presets = {}
+    for _i, pct in ipairs({ 25, 50, 75, 90, 100 }) do
+        table.insert(presets, {
+            text = tostring(pct) .. "%",
+            callback = function()
+                self:_act(function() return engine:setVolume(pct) end)
+            end,
+        })
+    end
+    local dlg
+    dlg = ButtonDialog:new{
+        title = string.format(_("KinAMP Volume (%d%%)"), cur),
+        buttons = {
+            {
+                {
+                    text = "-10%",
+                    callback = function()
+                        self:_act(function() return engine:setVolume(math.max(0, cur - 10)) end)
+                    end,
+                },
+                {
+                    text = "+10%",
+                    callback = function()
+                        self:_act(function() return engine:setVolume(math.min(100, cur + 10)) end)
+                    end,
+                },
+            },
+            presets,
         },
     }
     self.dialog = dlg
@@ -514,7 +563,20 @@ function AudioUI:showAudioCheck()
     local base, is_ram, fs = RamBuffer.getBaseDir(self.config:get("strict_ram_only") ~= false)
     table.insert(lines, base and string.format(_("RAM dir: %s (%s%s)"), base, fs or "?", is_ram and ", RAM-backed" or "")
         or _("RAM dir: none (strict RAM-only blocks audio)"))
-    local any = false
+    local k_ok, k_where = KinAMP.isAvailable()
+    local k_running = KinAMP.isRunning()
+    local k_desc
+    if k_ok then
+        k_desc = (k_where == "running" and _("running")) or k_where
+        if k_running and k_where ~= "running" then
+            k_desc = k_desc .. _(" (running)")
+        end
+    else
+        k_desc = _("not found")
+    end
+    table.insert(lines, "KinAMP: " .. k_desc)
+
+    local any = k_ok
     for _i, p in ipairs(Audio.PLAYERS) do
         local path = Audio.defaultWhich(p.bin)
         if path then
@@ -524,19 +586,19 @@ function AudioUI:showAudioCheck()
     end
     local custom = (self.config:get("audio_player_cmd") or "")
     if custom ~= "" then
-        table.insert(lines, _("Custom command: ") .. custom)
+        table.insert(lines, _("Player setting: ") .. custom)
     elseif not any then
-        table.insert(lines, _("\nNo player found. Install mpg123, mplayer or sox on your jailbroken Kindle, or set a custom command."))
+        table.insert(lines, _("\nNo player found. Install KinAMP (recommended for Kindle) or mpg123/mplayer/sox, or set a custom command."))
     end
-    table.insert(lines, _("\nAudio plays through Bluetooth only. Pair headphones before starting."))
+    table.insert(lines, _("\nKindle audio is Bluetooth-only. KinAMP streams MP3/OGG/FLAC/WAV/AAC via loopback HTTP with zero disk writes (LARK is a standalone app with no daemon, so KOReader uses KinAMP)."))
     UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n") })
 end
 
 function AudioUI:promptPlayerCmd()
     local dlg
     dlg = InputDialog:new{
-        title = _("Custom audio player command"),
-        description = _("Must read audio from stdin. Placeholders: {ext} {speed} {ss}.\nExample: mpg123 -q -\nLeave empty to auto-detect."),
+        title = _("Audio player override"),
+        description = _("Leave empty to auto-detect (KinAMP first).\nType 'kinamp' to require KinAMP, or a custom stdin command (placeholders: {ext} {speed} {ss})."),
         input = self.config:get("audio_player_cmd") or "",
         buttons = {
             {

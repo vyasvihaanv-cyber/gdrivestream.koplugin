@@ -29,7 +29,7 @@ KOReader's native reading engines (`crengine` for EPUB/MOBI/AZW3/FB2/TXT and `Mu
 - **Supports Shortcuts, Shared Drives, Search, Pagination & Recently Streamed** (1-tap resume).
 - **Gesture / Quick-Action Ready**: Registers `Google Drive Stream: Browse` and `Google Drive Stream: Purge RAM Buffer` in KOReader's `Dispatcher` (works with Gesture Manager and UI plugins like Paperos/AeraOS).
 
-- **🎧 Audiobook Streaming** (v1.1): play MP3 / M4B / M4A / AAC / OGG / Opus / FLAC / WAV straight from Drive with **no audio file ever stored** — see [Audiobooks](#audiobooks-streaming-v11).
+- **🎧 Audiobook Streaming** (v1.1–v1.2): play MP3 / OGG / FLAC / WAV / AAC / M4B straight from Drive with **no audio file ever stored on device flash** — native **[KinAMP](https://github.com/kbarni/KinAMP)** loopback streaming (or CLI stdin players) — see [Audiobooks](#audiobooks-streaming-v11v12).
 
 ---
 
@@ -78,12 +78,18 @@ If you prefer not to run OAuth:
 
 ---
 
-## Audiobooks (streaming, v1.1)
+## Audiobooks (streaming, v1.1–v1.2)
 
-Audio is **never saved**. The plugin pulls the file from Drive in small HTTP `Range` chunks (default 256 KB) into a bounded in-memory read-ahead buffer (default 2 MB) and feeds it to an external player's `stdin` through a **named pipe in the RAM `tmpfs`** (a FIFO has no data blocks; bytes only pass through kernel pipe memory). A whole 500 MB audiobook therefore uses a couple of MB of RAM and zero flash writes. Only a few numbers (track, position, speed) are remembered per audiobook.
+Audio is **never saved to device storage**. The plugin pulls the file from Drive in small HTTP `Range` chunks (default 256 KB) into a bounded in-memory read-ahead buffer (default 2 MB) and streams it to the player with **zero flash writes**:
+
+- **With [KinAMP](https://github.com/kbarni/KinAMP) (Recommended on Kindle — auto-detected)**:
+  - Runs or attaches to `KinAMP-minimal --idle` (`startkinamp_koreader.sh`) via `/tmp/kinamp_cmd` and streams **MP3, OGG, FLAC, WAV, AAC** straight over a local `127.0.0.1` loopback HTTP socket — **zero temporary files**, even for huge multi-hour audiobooks, with volume control and KinAMP's GStreamer `mixersink` Bluetooth output + keepalive.
+  - **M4B / M4A with KinAMP**: KinAMP's MP4 decoder requires a seekable path, so small `.m4b`/`.m4a` files that fit inside the verified `/tmp` RAM `tmpfs` cap (`max_ram_mb`) are streamed strictly into RAM and auto-purged on stop; larger `.m4b` files are refused before downloading (convert to MP3/OGG/AAC or split chapters to stream with zero RAM limit).
+- **With CLI stdin players** (`mpg123`, `mplayer`, `sox`/`play`, `ffplay` or a custom command): streams through a named pipe (FIFO) in `/tmp` RAM `tmpfs` (kernel pipe memory only).
+- **What about [LARKPlayer](https://github.com/kbarni/LARKPlayer)?** LARK is a standalone GTK2 app with no background daemon, command FIFO, or HTTP streaming support, so KOReader cannot drive LARK directly without writing files to disk. On a Kindle that has both installed, this plugin uses **KinAMP** inside KOReader.
 
 - **Tap an audio file** in a folder to play that folder as a playlist from that track, or use **🎧 Play folder as audiobook** (top of any folder with audio, or long-press a folder). Single files from search results play on their own.
-- **Now Playing** dialog: play/pause, ±30 s skip (configurable), previous/next track, track list, speed, sleep timer, *Stop & forget RAM*. Playback keeps going while you browse or read.
+- **Now Playing** dialog: play/pause, ±30 s skip (configurable), previous/next track, track list, volume (KinAMP) or speed (CLI players), sleep timer, *Stop & forget RAM*. Playback keeps going while you browse or read.
 - **Resume**: positions are saved every minute and on pause/stop/suspend/exit, then offered the next time you open the book (with a small auto-rewind).
 - **Gestures**: `Audiobook Play/Pause`, `Skip Back`, `Skip Forward`, `Now Playing` are registered with KOReader's Dispatcher.
 
@@ -92,21 +98,23 @@ Audio is **never saved**. The plugin pulls the file from Drive in small HTTP `Ra
 KOReader has **no audio decoder or sound output of its own**, and Kindles have no speaker, so this feature needs:
 
 1. A **jailbroken Kindle** with KOReader (and Wi-Fi on while playing).
-2. **Bluetooth headphones/speaker** paired and routed for audio. Kindle audio output is Bluetooth-only; pairing is done outside this plugin (e.g. the stock Bluetooth settings or Kindle BT tooling) and stock Bluetooth and some BT add-ons cannot run at the same time.
-3. A **command-line player that can read audio from stdin**, e.g. `mpg123` (MP3 only, lightest), `mplayer`, `sox`/`play`, or `ffplay`. The plugin auto-detects them (`PATH` plus `/usr/local/bin`, `/mnt/us/bin`, `/opt/bin`, `/mnt/us/koreader/bin`) in that order. Use **Audiobook Settings → Check player & RAM** to see what was found, or set a **custom command** (placeholders `{ext}`, `{speed}`, `{ss}`), e.g. `mpg123 -q -`.
+2. **Bluetooth headphones/speaker** paired and routed for audio. Kindle audio output is Bluetooth-only; pairing is done outside this plugin (stock Bluetooth settings or KinAMP's Bluetooth menu — if Bluetooth disconnects after 20 min idle, connect via KinAMP's Bluetooth dialog once per session so `ensureBTconnection` is armed).
+3. **[KinAMP](https://github.com/kbarni/KinAMP)** installed in `/mnt/us/KinAMP` or `koreader/kinamp/` (auto-detected first), **or** a stdin-capable CLI player (`mpg123`, `mplayer`, `sox`/`play`, `ffplay`) on `PATH` / `/mnt/us/bin` / `/opt/bin` / `/mnt/us/koreader/bin`. Use **Audiobook Settings → Check player & RAM** to verify what was found, or type `kinamp` / a custom command (placeholders `{ext}`, `{speed}`, `{ss}`).
 
 ### Format & feature notes
 
 | Format | Seek / resume | Notes |
 |---|---|---|
-| MP3, AAC (ADTS), OGG/Opus | exact-ish (byte offset from the detected bitrate) | recommended; VBR MP3 with a Xing header gives accurate times |
-| M4B / M4A / FLAC / WAV | only with `mplayer` or `sox` (they decode-and-discard up to the target, which costs bandwidth, not storage) | M4B must be "fast-start" (moov atom at the front) to play from a pipe. With other players it starts from the beginning |
+| MP3, AAC (ADTS), OGG | exact-ish (byte offset from bitrate, or KinAMP clock) | recommended; VBR MP3 with a Xing header gives accurate times |
+| FLAC, WAV | restarts from start over HTTP (exact via `mplayer`/`sox`) | streams unlimited size over HTTP in KinAMP |
+| M4B / M4A | **KinAMP**: exact `seek` if size ≤ RAM `tmpfs` limit; **CLI**: `mplayer`/`sox` | KinAMP cannot HTTP-stream MP4 containers; oversized M4B files are blocked safely before download |
+| Opus | skipped cleanly by KinAMP → falls back to `mplayer`/`ffplay` | |
 
-- Speed needs a player that supports it (`mplayer`, `sox`, `ffplay`; not `mpg123`). Changing speed restarts the stream at the current position.
-- Time display is an estimate (`file size ÷ bitrate`; bitrate is read from the MP3/M4B/WAV header, else *Fallback bitrate*).
+- Playback speed needs `mplayer`, `sox`, or `ffplay` (`KinAMP` and `mpg123` do not change speed, and instead KinAMP exposes Volume control in Now Playing).
+- Time display uses KinAMP's decoded clock when available, or `file size ÷ bitrate` (read from MP3/M4B/WAV header, else *Fallback bitrate*).
 - The device sleeping drops Wi-Fi, so playback stops (position is saved) on suspend. Raise KOReader's auto-suspend timeout if you listen with the screen idle.
 - Strict RAM-Only mode applies: with no verified `tmpfs`, audio refuses to start.
-- **Not verified on real hardware yet**: the engine is covered by automated tests (including a real FIFO + child-process end-to-end test on Linux), but player choice, Bluetooth routing and KOReader UI behaviour on an actual Kindle are untested. Please report issues.
+- **Not verified on real hardware yet**: KinAMP loopback streaming, M4B RAM mode, and the core engine are covered by automated tests (including a real FIFO + child-process test on Linux), but KinAMP/Bluetooth/KOReader UI behaviour on an actual Kindle has not been hardware-tested. Please report issues.
 
 ---
 

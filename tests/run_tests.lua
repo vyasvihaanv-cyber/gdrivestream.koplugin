@@ -846,6 +846,7 @@ local engine = Audio:new{
     config = acfg, api = fake_api, spawn_fn = fake_spawn,
     scheduler = { scheduleIn = function() end, unschedule = function() end },
     which_fn = which_only("mpg123", "mplayer"),
+    kinamp_opts = false,
     now_fn = function() return clock end,
     audio_dir = test_root .. "/audio_dir",
     notify = function(kind, msg) table.insert(notifications, kind .. ":" .. tostring(msg)) end,
@@ -1017,6 +1018,7 @@ assert_eq(engine.state, "paused", "sleep timer paused playback")
 local singleton = Audio.getInstance(acfg, fake_api)
 singleton.spawn_fn = fake_spawn
 singleton.which_fn = which_only("mpg123")
+singleton.kinamp_opts = false
 singleton.scheduler = { scheduleIn = function() end, unschedule = function() end }
 singleton.audio_dir = test_root .. "/audio_dir"
 handles = {}
@@ -1051,7 +1053,7 @@ if ffi_ok then
         end,
     }
     local real_engine = Audio:new{
-        config = e2e_cfg, api = e2e_api,
+        config = e2e_cfg, api = e2e_api, kinamp_opts = false,
         scheduler = { scheduleIn = function() end, unschedule = function() end },
         audio_dir = e2e_dir,
     }
@@ -1100,6 +1102,257 @@ if ffi_ok then
 else
     print("  (skipped real FIFO e2e: LuaJIT FFI unavailable)")
 end
+
+--------------------------------------------------------------------------------
+-- TEST 7: KinAMP integration (HTTP loopback proxy + RAM M4B + status/commands)
+--------------------------------------------------------------------------------
+print("[TEST 7] KinAMP integration")
+local KinAMP = require("gds_kinamp")
+
+-- 7a. Install discovery & status parsing
+local k_root = test_root .. "/kinamp_install"
+os.execute("mkdir -p '" .. k_root .. "'")
+local lf = assert(io.open(k_root .. "/startkinamp_koreader.sh", "w"))
+lf:write("#!/bin/sh\n")
+lf:close()
+local found_launcher, found_dir = KinAMP.findInstall({ dirs = { test_root .. "/nope", k_root } })
+assert_eq(found_launcher, k_root .. "/startkinamp_koreader.sh", "found KinAMP launcher")
+assert_eq(found_dir, k_root, "found KinAMP dir")
+assert_true(KinAMP.isAvailable({ dirs = { k_root }, is_running_fn = function() return false end }), "isAvailable via install dir")
+
+local k_rdir = test_root .. "/kinamp_rt"
+os.execute("mkdir -p '" .. k_rdir .. "'")
+local sf = assert(io.open(k_rdir .. "/kinamp_status", "w"))
+sf:write("pid=4242\nstate=playing\nmode=radio\nindex=0\ncount=1\npath=http://127.0.0.1:18888/s/x.mp3\npos=17\ndur=120\nvol=85\n")
+sf:close()
+local parsed_st = KinAMP.readStatus(k_rdir)
+assert_eq(parsed_st.pid, 4242, "status pid")
+assert_eq(parsed_st.state, "playing", "status state")
+assert_eq(parsed_st.pos, 17, "status pos")
+assert_eq(parsed_st.vol, 85, "status vol")
+
+-- 7b. Player selection prioritizes KinAMP on Kindle (except .opus)
+local fake_kopts = { is_running_fn = function() return true end }
+local sp_k1 = Audio.selectPlayer("", "mp3", which_only("mpg123", "mplayer"), fake_kopts)
+assert_eq(sp_k1.name, "kinamp", "KinAMP preferred over mpg123 when installed/running")
+assert_true(sp_k1.vol_ok, "KinAMP supports volume")
+local sp_k2 = Audio.selectPlayer("", "opus", which_only("mplayer"), fake_kopts)
+assert_eq(sp_k2.name, "mplayer", "falls back to mplayer for .opus")
+local sp_k3, sp_k3_err = Audio.selectPlayer("kinamp", "opus", which_only(), fake_kopts)
+assert_eq(sp_k3, nil, "explicit kinamp rejects .opus cleanly")
+assert_true(sp_k3_err:find("opus", 1, true) ~= nil, "explains .opus unsupported")
+
+-- 7c. Full KinAMP HTTP loopback streaming + seek + pause/resume + vol + track advance
+local k_cmds = {}
+local k_status = { state = "stopped", path = "", pos = 0, dur = 0, vol = 90 }
+local k_running = false
+local k_launched = 0
+local k_streams = {} -- records received HTTP response + body per connection
+
+local function make_mock_bind()
+    local next_port = 19001
+    return function(host, port)
+        local p = (port and port > 0) and port or next_port
+        next_port = next_port + 1
+        local srv = { host = host, port = p, closed = false, accepted = false }
+        function srv:settimeout() end
+        function srv:getsockname() return self.host, self.port end
+        function srv:close() self.closed = true end
+        function srv:accept()
+            if self.closed or self.accepted or #k_cmds == 0 then
+                return nil
+            end
+            -- Wait until KinAMP receives a "radio http://..." command for this port
+            local req_url = nil
+            for i = #k_cmds, 1, -1 do
+                local u = k_cmds[i]:match("^radio (http://127%.0%.0%.1:" .. tostring(self.port) .. "/.+)$")
+                if u then req_url = u break end
+            end
+            if not req_url then return nil end
+            self.accepted = true
+            local url_path = req_url:match("^http://[^/]+(.+)$")
+            local client_rec = { url = req_url, raw_sent = {}, closed = false }
+            table.insert(k_streams, client_rec)
+            -- Deliver HTTP GET split across two non-blocking receives!
+            local req_parts = { "GET " .. url_path .. " HTTP/1.0\r\n", "Host: 127.0.0.1\r\n\r\n" }
+            local req_idx = 0
+            local c = {}
+            function c:settimeout() end
+            function c:receive()
+                req_idx = req_idx + 1
+                if req_parts[req_idx] then return req_parts[req_idx] end
+                return nil, "timeout"
+            end
+            function c:send(data, i, j)
+                if client_rec.closed then return nil, "closed" end
+                i = i or 1
+                j = j or #data
+                local slice = data:sub(i, j)
+                -- Throttle to 25000 bytes per send to verify partial-write backpressure!
+                local take = math.min(#slice, 25000)
+                if take == 0 then return 0 end
+                table.insert(client_rec.raw_sent, slice:sub(1, take))
+                if take < #slice then
+                    return nil, "timeout", (i - 1) + take
+                end
+                return j
+            end
+            function c:close() client_rec.closed = true end
+            return c
+        end
+        return srv
+    end
+end
+
+local k_clock = 2000000
+local k_engine = Audio:new{
+    config = acfg,
+    api = fake_api,
+    scheduler = { scheduleIn = function() end, unschedule = function() end },
+    which_fn = which_only(),
+    now_fn = function() return k_clock end,
+    audio_dir = test_root .. "/audio_dir",
+    kinamp_opts = {
+        dirs = { k_root },
+        is_running_fn = function() return k_running end,
+        launch_fn = function() k_launched = k_launched + 1; k_running = true; return true end,
+        send_fn = function(...)
+            if not k_running then return false end
+            for _, cmd in ipairs({ ... }) do
+                table.insert(k_cmds, cmd)
+                if cmd:sub(1, 6) == "radio " then
+                    k_status.state = "playing"
+                    k_status.path = cmd:sub(7)
+                    k_status.pos = 0
+                elseif cmd == "pause" then
+                    k_status.state = (k_status.state == "paused") and "playing" or "paused"
+                elseif cmd == "play" then
+                    k_status.state = "playing"
+                elseif cmd == "stop" then
+                    k_status.state = "stopped"
+                elseif cmd:sub(1, 4) == "vol " then
+                    k_status.vol = tonumber(cmd:sub(5))
+                end
+            end
+            return true
+        end,
+        read_status_fn = function() return k_status end,
+        bind_fn = make_mock_bind(),
+        now_fn = function() return k_clock end,
+    },
+}
+
+local k_tracks = {
+    { id = "T1", name = "Chapter 1.mp3", ext = "mp3", size = 0 },
+    { id = "T2", name = "Chapter 2.mp3", ext = "mp3", size = 0 },
+}
+blobs.T1 = blob:sub(1, 300000)
+blobs.T2 = blob:sub(1, 120000)
+fake_api.fetch_calls = {}
+
+assert_true(k_engine:play(k_tracks, 1, { key = "KBOOK", kind = "folder", title = "KinAMP Book" }), "KinAMP play starts")
+assert_eq(k_launched, 1, "launched KinAMP --idle automatically")
+-- Tick once: open() sends radio URL, accepts loopback socket, completes HTTP handshake + first write
+k_clock = k_clock + 1
+k_engine:_tick()
+assert_true(#k_cmds >= 1 and k_cmds[1]:sub(1, 6) == "radio ", "sent radio http://127.0.0.1 command")
+assert_eq(k_engine.state, "playing", "KinAMP streaming in playing state")
+
+-- Status pos from KinAMP is reported directly!
+k_status.pos = 14
+assert_eq(k_engine:getPositionSeconds(), 14, "uses exact KinAMP decoded pos")
+assert_eq(k_engine:getVolume(), 90, "reads KinAMP volume")
+assert_true(k_engine:setVolume(75), "sets KinAMP volume")
+assert_eq(k_status.vol, 75, "vol 75 applied")
+assert_true(k_engine:pause(), "KinAMP pause")
+assert_eq(k_status.state, "paused", "KinAMP paused")
+assert_true(k_engine:resume(), "KinAMP resume")
+assert_eq(k_status.state, "playing", "KinAMP resumed")
+
+-- Drain Track 1 completely
+for _ = 1, 50 do
+    k_clock = k_clock + 1
+    k_engine:_tick()
+    if k_engine.eof_sent then break end
+end
+assert_true(k_engine.eof_sent, "Track 1 reached EOF")
+assert_true(k_streams[1].closed, "HTTP client socket closed at EOF")
+local raw1 = table.concat(k_streams[1].raw_sent)
+local hdr1, body1 = raw1:match("^(.-)\r\n\r\n(.*)$")
+assert_true(hdr1 ~= nil and hdr1:find("HTTP/1.0 200 OK", 1, true) ~= nil, "HTTP 200 header sent")
+assert_true(hdr1:find("Content-Type: audio/mpeg", 1, true) ~= nil, "audio/mpeg MIME sent")
+assert_eq(#body1, #blobs.T1, "all bytes of Track 1 arrived intact over HTTP proxy")
+assert_eq(body1, blobs.T1, "Track 1 bytes match byte-for-byte")
+
+-- When KinAMP finishes draining GStreamer and emits state=stopped, advance immediately to Track 2!
+k_status.state = "stopped"
+k_clock = k_clock + 1
+k_engine:_tick()
+assert_eq(k_engine.index, 2, "auto-advanced to Track 2")
+k_clock = k_clock + 1
+k_engine:_tick()
+assert_eq(#k_streams, 2, "second HTTP proxy opened for Track 2")
+
+-- Seek on Track 2 -> restarts HTTP proxy at new byte offset
+fake_api.fetch_calls = {}
+assert_true(k_engine:seekTo(10), "seekTo 10s via KinAMP HTTP Range")
+k_clock = k_clock + 1
+k_engine:_tick()
+local seek_byte = nil
+for _, c in ipairs(fake_api.fetch_calls) do
+    if c.start > 0 then seek_byte = c.start break end
+end
+assert_eq(seek_byte, 10 * 64 * 125, "Range requested from 10s offset")
+k_status.pos = 3
+assert_true(math.abs(k_engine:getPositionSeconds() - 13) < 0.01, "position = seek offset + KinAMP decoded pos")
+
+-- User takes over KinAMP externally -> gdrivestream stops gracefully without sending stop!
+local cmds_before_takeover = #k_cmds
+k_status.path = "http://some-radio-station.example/live.mp3"
+k_status.state = "playing"
+k_clock = k_clock + 1
+k_engine:_tick()
+assert_eq(k_engine.state, "idle", "gracefully yielded when user took over KinAMP")
+assert_eq(#k_cmds, cmds_before_takeover, "did NOT send stop to user's own station")
+
+-- 7d. KinAMP M4B/M4A RAM-tmpfs support + oversized M4B rejection
+local m4b_big = { { id = "MBIG", name = "huge.m4b", ext = "m4b", size = 200 * 1024 * 1024 } }
+local big_ok, big_err = k_engine:play(m4b_big, 1, { key = "MBIG" })
+assert_eq(big_ok, nil, "oversized M4B refused before downloading")
+assert_true(big_err:find("MP4", 1, true) ~= nil, "explains MP4 container limit")
+
+local m4b_small_bytes = "M4B_RAM_CONTENT_" .. string.rep("Z", 1024)
+local m4b_api = {
+    streamFileToRam = function(_, meta, ram_path, max_bytes)
+        assert_true(#m4b_small_bytes <= max_bytes, "respects RAM cap")
+        local fh = assert(io.open(ram_path, "wb"))
+        fh:write(m4b_small_bytes)
+        fh:close()
+        return true, #m4b_small_bytes
+    end,
+}
+k_engine.api = m4b_api
+k_cmds = {}
+local m4b_small = { { id = "MSMALL", name = "ch1.m4b", ext = "m4b", size = #m4b_small_bytes } }
+assert_true(k_engine:play(m4b_small, 1, { key = "MSMALL", start_seconds = 45 }), "small M4B fits in RAM tmpfs")
+local m4b_ram_file = test_root .. "/audio_dir/kinamp_track.m4b"
+assert_true(MockLFS.attributes(m4b_ram_file) ~= nil, "M4B buffered in RAM dir")
+k_clock = k_clock + 1
+k_engine:_tick()
+assert_eq(k_cmds[1], "load " .. test_root .. "/audio_dir/kinamp_book.m3u", "loaded RAM m3u in KinAMP")
+assert_eq(k_cmds[2], "index 0", "selected track 0")
+assert_eq(k_cmds[3], "seek 45", "seeked to resume timestamp")
+k_status.path = m4b_ram_file
+k_status.state = "playing"
+k_status.pos = 48
+k_status.dur = 600
+assert_eq(k_engine:getTotalSeconds(), 600, "M4B total duration from KinAMP status")
+assert_true(k_engine:seekTo(120), "in-place M4B seek works")
+assert_eq(k_cmds[#k_cmds], "seek 120", "sent seek 120 without re-downloading")
+k_engine:stop(true)
+assert_eq(k_cmds[#k_cmds], "stop", "sent stop on stop()")
+assert_eq(MockLFS.attributes(m4b_ram_file), nil, "RAM M4B purged on stop")
+assert_eq(MockLFS.attributes(test_root .. "/audio_dir/kinamp_book.m3u"), nil, "RAM m3u purged on stop")
 
 -- Clean up all test files
 RamBuffer.purgeAll()

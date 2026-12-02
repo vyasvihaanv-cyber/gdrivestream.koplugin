@@ -13,6 +13,7 @@
 -- read audio from stdin (mpg123, mplayer, sox/play or ffplay), or a custom command.
 
 local logger = require("logger")
+local KinAMP = require("gds_kinamp")
 local RamBuffer = require("gds_ram_buffer")
 
 local ok_bit, bit = pcall(require, "bit")
@@ -22,7 +23,7 @@ local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
 local Audio = {}
 Audio.__index = Audio
 
-local TICK_SECONDS = 0.4
+local TICK_SECONDS = 0.25
 local CONNECT_TIMEOUT = 10
 local PIPE_DEFAULT_BYTES = 65536
 local SAVE_INTERVAL = 60
@@ -284,10 +285,28 @@ function Audio.defaultWhich(name)
     return nil
 end
 
---- Choose a player for `ext`. Returns spec { name, bin, build, speed_ok, ss_ok } or nil, error.
-function Audio.selectPlayer(custom_cmd, ext, which_fn)
+--- Choose a player for `ext`. Returns spec or nil, error.
+function Audio.selectPlayer(custom_cmd, ext, which_fn, kinamp_opts)
     ext = tostring(ext or ""):lower()
     custom_cmd = trim(custom_cmd)
+
+    local function makeKinampSpec()
+        return {
+            name = "kinamp",
+            kinamp = true,
+            speed_ok = false,
+            vol_ok = true,
+            ss_ok = KinAMP.FILE_EXTS[ext] == true,
+        }
+    end
+
+    if custom_cmd:lower() == "kinamp" then
+        if not KinAMP.supportsExt(ext) then
+            return nil, "KinAMP does not support ." .. ext .. " streams (use MP3, OGG, FLAC, WAV, AAC, or M4B/M4A)."
+        end
+        return makeKinampSpec()
+    end
+
     if custom_cmd ~= "" then
         return {
             name = "custom",
@@ -303,6 +322,13 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn)
             end,
         }
     end
+
+    -- Auto-detect: prefer KinAMP when installed/running on Kindle, except for formats
+    -- KinAMP cannot decode (e.g. .opus), where CLI players still get a chance.
+    if kinamp_opts ~= false and KinAMP.supportsExt(ext) and KinAMP.isAvailable(kinamp_opts) then
+        return makeKinampSpec()
+    end
+
     which_fn = which_fn or Audio.defaultWhich
     for _, p in ipairs(Audio.PLAYERS) do
         if (not p.formats) or p.formats[ext] then
@@ -315,8 +341,12 @@ function Audio.selectPlayer(custom_cmd, ext, which_fn)
             end
         end
     end
-    return nil, "No audio player found (looked for mpg123, mplayer, sox/play, ffplay). "
-        .. "Install one on your jailbroken Kindle, or set a custom player command in Audiobook Settings."
+
+    if ext == "opus" and kinamp_opts ~= false and KinAMP.isAvailable(kinamp_opts) then
+        return nil, "KinAMP cannot decode .opus streams. Convert to MP3/OGG/AAC, or install mplayer/ffplay."
+    end
+    return nil, "No audio player found (looked for KinAMP, mpg123, mplayer, sox/play, ffplay). "
+        .. "Install KinAMP or another player on your jailbroken Kindle, or set a custom command in Audiobook Settings."
 end
 
 ---------------------------------------------------------------------------
@@ -531,6 +561,7 @@ function Audio:new(opts)
         scheduler = opts.scheduler or (ok_ui and UIManager) or nil,
         spawn_fn = opts.spawn_fn or Audio.defaultSpawn,
         which_fn = opts.which_fn,
+        kinamp_opts = opts.kinamp_opts,
         now_fn = opts.now_fn or os.time,
         notify = opts.notify,
         audio_dir = opts.audio_dir,
@@ -599,15 +630,15 @@ function Audio:_unschedule(fn)
 end
 
 function Audio:_audioDir()
-    if self.audio_dir then
-        return self.audio_dir
+    local dir = self.audio_dir
+    if not dir then
+        local strict = not self.config or self.config:get("strict_ram_only") ~= false
+        local base, _, err = RamBuffer.getBaseDir(strict)
+        if not base then
+            return nil, err
+        end
+        dir = base .. "/" .. AUDIO_SUBDIR
     end
-    local strict = not self.config or self.config:get("strict_ram_only") ~= false
-    local base, _, err = RamBuffer.getBaseDir(strict)
-    if not base then
-        return nil, err
-    end
-    local dir = base .. "/" .. AUDIO_SUBDIR
     if ok_lfs and lfs then
         local attr = lfs.attributes(dir)
         if not attr then
@@ -657,12 +688,27 @@ function Audio:getPositionSeconds()
     if not track then
         return 0
     end
+    if self.handle and self.handle.position_seconds and self:isActive() then
+        local decoded = self.handle:position_seconds()
+        if decoded ~= nil then
+            return (self.stream_start_sec or 0) + decoded
+        end
+    end
     return self:getPositionBytes() / self:_bytesPerSec(track)
 end
 
 function Audio:getTotalSeconds()
     local track = self:currentTrack()
-    if not track or not track.size or track.size <= 0 then
+    if not track then
+        return nil
+    end
+    if self.handle and self.handle.duration_seconds then
+        local d = self.handle:duration_seconds()
+        if d and d > 0 then
+            return d
+        end
+    end
+    if not track.size or track.size <= 0 then
         return nil
     end
     return track.size / self:_bytesPerSec(track)
@@ -682,6 +728,8 @@ function Audio:getStatus()
         speed = self.speed,
         player_name = self.player_spec and self.player_spec.name or nil,
         speed_ok = self.player_spec and self.player_spec.speed_ok or false,
+        vol_ok = self.player_spec and self.player_spec.vol_ok or false,
+        volume = self:getVolume(),
         seekable = self:canSeek(),
         sleep_at = self.sleep_at,
         error = self.last_error,
@@ -828,11 +876,79 @@ function Audio:_startStream(index, opts)
     self.last_error = nil
     self.notice = nil
 
-    local spec, perr = Audio.selectPlayer(self.config and self.config:get("audio_player_cmd"), track.ext, self.which_fn)
+    local spec, perr = Audio.selectPlayer(
+        self.config and self.config:get("audio_player_cmd"),
+        track.ext,
+        self.which_fn,
+        self.kinamp_opts
+    )
     if not spec then
         return self:_fail(perr)
     end
     self.player_spec = spec
+
+    local dir, derr = self:_audioDir()
+    if not dir then
+        return self:_fail(derr or "No RAM directory for audio")
+    end
+
+    -- KinAMP playing MP4/M4B/M4A: requires a local file path (no HTTP MP4 streaming).
+    -- Allowed ONLY when the file fits strictly in verified RAM tmpfs; never touches flash.
+    if spec.kinamp and KinAMP.FILE_EXTS[tostring(track.ext or ""):lower()] then
+        if (not track.size or track.size <= 0) and self.api and self.api.getFileMetadata then
+            local fresh = self.api:getFileMetadata(track.id)
+            if fresh and fresh.size and fresh.size > 0 then
+                track.size = fresh.size
+            end
+        end
+        if not track.size or track.size <= 0 then
+            return self:_fail("Cannot stream ." .. tostring(track.ext)
+                .. " via KinAMP because its file size is unknown (MP4 containers require a known RAM-tmpfs fit).")
+        end
+        local ok_space, max_allowed, space_err = RamBuffer.checkSpaceForBook(track.size, self.config)
+        if not ok_space then
+            return self:_fail(string.format(
+                "KinAMP cannot chunk-stream .%s over HTTP (MP4 containers require random-access).\n\n%s\n\n"
+                .. "For zero-limit audiobook streaming, use MP3/OGG/FLAC/WAV/AAC, or split M4B files to fit in RAM.",
+                tostring(track.ext), tostring(space_err)
+            ))
+        end
+        local ram_path = dir .. "/kinamp_track." .. tostring(track.ext):lower()
+        local sok, stream_err = self.api:streamFileToRam(track, ram_path, max_allowed)
+        if not sok then
+            RamBuffer.purgePath(ram_path)
+            return self:_fail("Could not load audio track into RAM: " .. tostring(stream_err))
+        end
+        track.seek_mode = "player"
+        track.info_ready = true
+        local ss = math.max(0, math.floor(tonumber(opts.start_seconds) or 0))
+        local kopts = {}
+        if type(self.kinamp_opts) == "table" then
+            for k, v in pairs(self.kinamp_opts) do kopts[k] = v end
+        end
+        kopts.dir = dir
+        kopts.ram_path = ram_path
+        kopts.ss = ss
+        local handle, herr = KinAMP.createRamFileSession(kopts)
+        if not handle then
+            RamBuffer.purgePath(ram_path)
+            return self:_fail(herr)
+        end
+        self.handle = handle
+        self.stream_start = 0
+        self.stream_start_sec = 0
+        self.pos_floor = ss * self:_bytesPerSec(track)
+        self.sent_offset = 0
+        self.fetch_offset = 0
+        self.fetch_done = true
+        self.fail_count = 0
+        self.next_fetch_at = 0
+        self.started_at = self.now_fn()
+        self.last_save = self.now_fn()
+        self:_preventStandby()
+        self:_schedule(TICK_SECONDS, self._tick_fn)
+        return true
+    end
 
     local ok_info, info_err = self:_ensureTrackInfo(track)
     if not ok_info then
@@ -859,21 +975,28 @@ function Audio:_startStream(index, opts)
         end
     end
 
-    local dir, derr = self:_audioDir()
-    if not dir then
-        return self:_fail(derr or "No RAM directory for audio")
+    local handle, serr
+    if spec.kinamp then
+        local kopts = {}
+        if type(self.kinamp_opts) == "table" then
+            for k, v in pairs(self.kinamp_opts) do kopts[k] = v end
+        end
+        kopts.ext = track.ext
+        kopts.title = self.title or track.name
+        handle, serr = KinAMP.createHttpSession(kopts)
+    else
+        local cmd = spec.build({
+            bin = spec.bin, ss = ss, speed = self.speed, ext = track.ext,
+        })
+        handle, serr = self.spawn_fn({ cmd = cmd, dir = dir })
     end
-
-    local cmd = spec.build({
-        bin = spec.bin, ss = ss, speed = self.speed, ext = track.ext,
-    })
-    local handle, serr = self.spawn_fn({ cmd = cmd, dir = dir })
     if not handle then
         return self:_fail(serr or "Could not start audio player")
     end
     self.handle = handle
 
     self.stream_start = start_byte
+    self.stream_start_sec = (ss > 0) and ss or (start_byte / bps)
     self.pos_floor = (ss > 0) and (ss * bps) or start_byte
     self.sent_offset = start_byte
     self.fetch_offset = start_byte
@@ -923,28 +1046,35 @@ function Audio:_tick()
     end
     local now = self.now_fn()
 
-    -- 1. Wait for the player to open its end of the FIFO
+    -- 1. Wait for the player to open its end of the FIFO / HTTP loopback
     if not self.connected then
         local ok, err = handle:open()
         if ok == nil then
             return self:_fail(err)
         elseif ok then
             self.connected = true
-        elseif now - self.started_at > CONNECT_TIMEOUT then
-            return self:_fail("Audio player did not start. Check the player command or install mpg123/mplayer/sox.")
+            if handle.mode == "ram_file" then
+                self.state = "playing"
+            end
+        elseif now - self.started_at > (handle.connect_timeout or CONNECT_TIMEOUT) then
+            return self:_fail("Audio player did not start. Check KinAMP / player command in Audiobook Settings.")
         end
     end
 
-    -- 2. Player vanished?
+    -- 2. Player vanished or finished?
     if self.connected and not handle:alive() then
-        if self.eof_sent then
+        if handle.taken_over then
+            self:stop(true)
+            return
+        end
+        if self.eof_sent or handle.finished_eos then
             return self:_onTrackFinished()
         end
         return self:_fail("Audio player exited unexpectedly (unsupported format or bad command?)")
     end
 
     -- 3. Top up the RAM read-ahead buffer with one Range chunk
-    if not self.fetch_done and self.queue_bytes < self:_bufferBytes() and now >= self.next_fetch_at then
+    if handle.mode ~= "ram_file" and not self.fetch_done and self.queue_bytes < self:_bufferBytes() and now >= self.next_fetch_at then
         local res, err = self.api:fetchRange(track, self.fetch_offset, self:_chunkBytes())
         if res then
             self.fail_count = 0
@@ -968,8 +1098,8 @@ function Audio:_tick()
         end
     end
 
-    -- 4. Feed the player as much as its pipe accepts (non-blocking)
-    if self.connected then
+    -- 4. Feed the player as much as its pipe / socket accepts (non-blocking)
+    if self.connected and handle.mode ~= "ram_file" then
         local iterations = 0
         while #self.queue > 0 and iterations < 64 do
             iterations = iterations + 1
@@ -1107,6 +1237,16 @@ function Audio:seekTo(seconds)
         seconds = math.min(seconds, math.max(0, total - 1))
     end
     local was_paused = self.state == "paused"
+    if self.handle and self.handle.seek_in_place then
+        local ok, err = self.handle:seek_in_place(seconds)
+        if ok then
+            self.pos_floor = seconds * self:_bytesPerSec(track)
+            if was_paused then
+                self.handle:pause()
+            end
+        end
+        return ok, err
+    end
     local ok, err = self:_startStream(self.index, { start_seconds = seconds })
     if ok and was_paused then
         self:pause()
@@ -1140,6 +1280,20 @@ function Audio:jumpToTrack(index)
     self.index = index
     self:_saveProgress()
     return self:_startStream(index, { start_byte = 0 })
+end
+
+function Audio:getVolume()
+    if self.handle and self.handle.get_volume then
+        return self.handle:get_volume()
+    end
+    return nil
+end
+
+function Audio:setVolume(pct)
+    if self.handle and self.handle.set_volume then
+        return self.handle:set_volume(pct)
+    end
+    return nil, "Volume control is only supported with KinAMP"
 end
 
 function Audio:setSpeed(speed)
