@@ -383,8 +383,24 @@ package.preload["ui/widget/multiinputdialog"] = function()
     return C
 end
 package.preload["ui/widget/container/inputcontainer"] = make_widget_class
-package.preload["ui/widget/container/framecontainer"] = make_widget_class
-package.preload["ui/widget/container/centercontainer"] = make_widget_class
+package.preload["ui/widget/container/framecontainer"] = function()
+    local C = make_widget_class()
+    local base_new = C.new
+    function C:new(o)
+        assert(o and o[1] ~= nil, "FrameContainer requires non-nil positional child [1] on real KOReader")
+        return base_new(self, o)
+    end
+    return C
+end
+package.preload["ui/widget/container/centercontainer"] = function()
+    local C = make_widget_class()
+    local base_new = C.new
+    function C:new(o)
+        assert(o and o[1] ~= nil, "CenterContainer requires non-nil positional child [1] on real KOReader")
+        return base_new(self, o)
+    end
+    return C
+end
 package.preload["ui/widget/verticalgroup"] = make_widget_class
 package.preload["ui/widget/horizontalgroup"] = make_widget_class
 package.preload["ui/widget/verticalspan"] = make_widget_class
@@ -3015,6 +3031,57 @@ assert_true(upd ~= nil and type(upd.getInstalledVersion) == "function", "lazy Br
 Bluetooth.invalidateCache()
 KinAMP.invalidateInstallCache()
 opt_browser:close()
+
+-- 5. NowPlayingScreen with real KOReader LineWidget + ProgressWidget & AudioUI:showNowPlaying fallback
+package.preload["ui/widget/linewidget"] = make_widget_class
+local last_pct = nil
+package.preload["ui/widget/progresswidget"] = function()
+    local C = make_widget_class()
+    function C:setPercentage(p)
+        last_pct = p
+        self.percentage = p
+    end
+    return C
+end
+package.loaded["gds_now_playing"] = nil
+local NowPlayingReal = require("gds_now_playing")
+local np_eng = {
+    state = "playing",
+    tracks = { { id = "t1", name = "Chapter 1.mp3", ext = "mp3" } },
+    index = 1,
+    currentTrack = function(self) return self.tracks[self.index] end,
+    isActive = function(self) return self.state == "playing" end,
+    getStatus = function(self)
+        return {
+            state = self.state,
+            title = "Real KOReader Widgets",
+            track_name = "Chapter 1.mp3",
+            track_index = 1,
+            track_count = 1,
+            pos_seconds = 30,
+            total_seconds = 120,
+            buffer_bytes = 4096,
+            speed = 1.0,
+        }
+    end,
+}
+local np2 = NowPlayingReal:new{ engine = np_eng, config = cfg_opt }
+assert_true(np2._w.progress_widget ~= nil, "uses ProgressWidget when available on KOReader")
+np2:refreshView()
+assert_true(last_pct ~= nil and math.abs(last_pct - 0.25) < 0.01, "ProgressWidget:setPercentage updates ratio in-place")
+np2:onBack()
+
+-- Fallback test if NowPlayingScreen construction ever fails on unusual builds
+local AudioUI = require("gds_audio_ui")
+local aui = AudioUI:new{ engine = np_eng, config = cfg_opt, api = {}, plugin_dir = plugin_dir }
+package.loaded["gds_now_playing"] = { new = function() error("simulated widget incompatibility") end }
+local fb_dlg = aui:showNowPlaying()
+assert_true(fb_dlg ~= nil and fb_dlg.buttons ~= nil, "AudioUI:showNowPlaying falls back cleanly instead of crashing KOReader")
+package.loaded["gds_now_playing"] = nil
+package.loaded["ui/widget/linewidget"] = nil
+package.loaded["ui/widget/progresswidget"] = nil
+package.preload["ui/widget/linewidget"] = nil
+package.preload["ui/widget/progresswidget"] = nil
 end)()
 
 -- Clean up all test files

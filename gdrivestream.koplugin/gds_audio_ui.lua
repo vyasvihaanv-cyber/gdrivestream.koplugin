@@ -408,16 +408,55 @@ function AudioUI:showNowPlaying()
         self.now_playing_screen:refreshView()
         return self.now_playing_screen
     end
-    local NowPlayingScreen = getNowPlayingScreenClass()
-    local np = NowPlayingScreen:new{
-        engine = engine,
-        ui_controller = self,
-        config = self.config,
-        bt_opts = self.bt_opts or engine.bt_opts,
+    local ok_np, np_or_err = pcall(function()
+        local NowPlayingScreen = getNowPlayingScreenClass()
+        return NowPlayingScreen:new{
+            engine = engine,
+            ui_controller = self,
+            config = self.config,
+            bt_opts = self.bt_opts or engine.bt_opts,
+        }
+    end)
+    if ok_np and np_or_err then
+        self.now_playing_screen = np_or_err
+        UIManager:show(np_or_err)
+        return np_or_err
+    end
+
+    -- Defensive fallback if an older/custom KOReader build rejects any full-screen widget API
+    local playing = (engine.state == "playing" or engine.state == "buffering")
+    local dlg = ButtonDialog:new{
+        title = _("Now Playing") .. "\n\n" .. self:_statusText(),
+        buttons = {
+            {
+                {
+                    text = playing and _("⏸ Pause") or _("▶ Play"),
+                    callback = function()
+                        self:_act(function()
+                            if playing then return engine:pause() end
+                            return engine:resume()
+                        end)
+                    end,
+                },
+                {
+                    text = _("🌙 Sleep Screen"),
+                    callback = function()
+                        self:_closePopupDialog()
+                        self:showSleepScreen()
+                    end,
+                },
+                {
+                    text = _("⏹ Stop"),
+                    callback = function()
+                        self:stopAndForget()
+                    end,
+                },
+            },
+        },
     }
-    self.now_playing_screen = np
-    UIManager:show(np)
-    return np
+    self.dialog = dlg
+    UIManager:show(dlg)
+    return dlg
 end
 
 function AudioUI:stopAndForget()

@@ -577,8 +577,10 @@ function Audio.defaultSpawn(spec)
             return nil, "Cannot open audio FIFO (errno " .. tostring(e) .. ")"
         end
         self.fd = fd
-        local sz = tonumber(ffi.C.fcntl(fd, F_SETPIPE_SZ, ffi.new("int", 1048576)))
-        if sz and sz > 0 then
+        local ok_sz, sz = pcall(function()
+            return tonumber(ffi.C.fcntl(fd, F_SETPIPE_SZ, ffi.cast("int", 1048576)))
+        end)
+        if ok_sz and sz and sz > 0 then
             self.pipe_size = sz
         end
         return true
@@ -1476,12 +1478,17 @@ function Audio:play(tracks, index, opts)
             Bluetooth.ensureConnectedForAudio(self.config, self.bt_opts)
         end)
         if not self.config or self.config:get("audio_bt_avrcp") ~= false then
-            local wopts = {}
-            if type(self.bt_opts) == "table" then
-                for k, v in pairs(self.bt_opts) do wopts[k] = v end
+            local ok_w, watcher = pcall(function()
+                local wopts = {}
+                if type(self.bt_opts) == "table" then
+                    for k, v in pairs(self.bt_opts) do wopts[k] = v end
+                end
+                wopts.dir = wopts.dir or self:_audioDir()
+                return Bluetooth.createAvrcpWatcher(wopts)
+            end)
+            if ok_w then
+                self.bt_watcher = watcher
             end
-            wopts.dir = wopts.dir or self:_audioDir()
-            self.bt_watcher = Bluetooth.createAvrcpWatcher(wopts)
         end
     end
 

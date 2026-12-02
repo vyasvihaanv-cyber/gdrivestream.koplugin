@@ -25,6 +25,8 @@ local Audio = require("gds_audio")
 local RamBuffer = require("gds_ram_buffer")
 
 local ok_bt, Bluetooth = pcall(require, "gds_bluetooth")
+local ok_line, LineWidget = pcall(require, "ui/widget/linewidget")
+local ok_prog, ProgressWidget = pcall(require, "ui/widget/progresswidget")
 local Screen = Device.screen
 
 local NowPlayingScreen = InputContainer:extend{
@@ -69,6 +71,7 @@ function NowPlayingScreen:_makeButtonBox(id, label, w, h, font_size, inverted)
             [1] = TextWidget:new{
                 text = label,
                 face = Font:getFace("smallinfofont", font_size or 17),
+                max_width = math.max(10, w - 8),
                 fgcolor = fg,
             },
         },
@@ -154,6 +157,7 @@ function NowPlayingScreen:_computeViewModel(content_w)
     return {
         st = st,
         playing = playing,
+        ratio = ratio,
         title_str = title_str,
         line2_str = track_str ~= "" and track_str or state_str,
         line3_str = track_str ~= "" and (state_str .. "\n" .. bt_text) or bt_text,
@@ -168,23 +172,73 @@ function NowPlayingScreen:_computeViewModel(content_w)
     }
 end
 
+local function setWidgetText(w, new_text)
+    if not w then
+        return false
+    end
+    new_text = tostring(new_text or "")
+    if w.text == new_text then
+        return false
+    end
+    if w.setText then
+        w:setText(new_text)
+        return true
+    end
+    if w.free then
+        pcall(function() w:free() end)
+    end
+    w.text = new_text
+    if w.init then
+        pcall(function() w:init() end)
+    end
+    return true
+end
+
+local function resetWidgetLayout(container)
+    if container and container.resetLayout then
+        pcall(function() container:resetLayout() end)
+    end
+end
+
 function NowPlayingScreen:_applyViewModel(vm)
     local w = self._w
     if not w then
         return false
     end
     self.status_snapshot = vm.st
-    if w.title and w.title.setText then w.title:setText(vm.title_str) end
-    if w.line2 and w.line2.setText then w.line2:setText(vm.line2_str) end
-    if w.line3 and w.line3.setText then w.line3:setText(vm.line3_str) end
-    if w.line4 and w.line4.setText then w.line4:setText(vm.line4_str) end
-    if w.time_summary and w.time_summary.setText then w.time_summary:setText(vm.time_summary) end
-    if w.play_label and w.play_label.setText then w.play_label:setText(vm.play_label) end
-    if w.vol_label and w.vol_label.setText then w.vol_label:setText(vm.vol_label) end
-    if w.sleep_label and w.sleep_label.setText then w.sleep_label:setText(vm.sleep_label) end
-    if w.tracks_label and w.tracks_label.setText then w.tracks_label:setText(vm.tracks_label) end
-    if w.fill_bar then w.fill_bar.width = vm.fill_w end
-    if w.empty_bar then w.empty_bar.width = vm.empty_w end
+    local meta_dirty = false
+    if setWidgetText(w.title, vm.title_str) then meta_dirty = true end
+    if setWidgetText(w.line2, vm.line2_str) then meta_dirty = true end
+    if setWidgetText(w.line3, vm.line3_str) then meta_dirty = true end
+    if setWidgetText(w.line4, vm.line4_str) then meta_dirty = true end
+    if meta_dirty then
+        resetWidgetLayout(w.meta_group)
+    end
+
+    local time_dirty = setWidgetText(w.time_summary, vm.time_summary)
+    if w.progress_widget and w.progress_widget.setPercentage then
+        pcall(function() w.progress_widget:setPercentage(vm.ratio) end)
+    else
+        if w.fill_bar then w.fill_bar.width = vm.fill_w end
+        if w.empty_bar then w.empty_bar.width = vm.empty_w end
+        resetWidgetLayout(w.prog_group)
+    end
+    if time_dirty then
+        resetWidgetLayout(w.prog_section)
+    end
+
+    if setWidgetText(w.play_label, vm.play_label) and w.play_box then
+        resetWidgetLayout(w.play_box[1])
+    end
+    if setWidgetText(w.vol_label, vm.vol_label) and w.vol_box then
+        resetWidgetLayout(w.vol_box[1])
+    end
+    if setWidgetText(w.sleep_label, vm.sleep_label) and w.sleep_box then
+        resetWidgetLayout(w.sleep_box[1])
+    end
+    if setWidgetText(w.tracks_label, vm.tracks_label) and w.tracks_box then
+        resetWidgetLayout(w.tracks_box[1])
+    end
     return true
 end
 
@@ -309,35 +363,62 @@ function NowPlayingScreen:_buildLayout()
     self:_registerZone("back", 0, 0, header_btn_w, header_h, action_fns.back)
     self:_registerZone("sleep_screen", sw - header_btn_w, 0, header_btn_w, header_h, action_fns.sleep_screen)
 
-    local divider = FrameContainer:new{
-        width = sw,
-        height = 2,
-        bordersize = 0,
-        padding = 0,
-        margin = 0,
-        background = Blitbuffer.COLOR_BLACK,
-    }
+    local divider
+    if ok_line and LineWidget then
+        divider = LineWidget:new{
+            dimen = Geom:new{ w = sw, h = 2 },
+            background = Blitbuffer.COLOR_BLACK,
+        }
+    else
+        divider = FrameContainer:new{
+            width = sw,
+            height = 2,
+            bordersize = 0,
+            padding = 0,
+            margin = 0,
+            background = Blitbuffer.COLOR_BLACK,
+            [1] = VerticalSpan:new{ width = 2 },
+        }
+    end
 
     local bar_h = math.max(14, self:_scale(16))
-    local fill_bar = FrameContainer:new{
-        width = vm.fill_w,
-        height = math.max(6, bar_h - 6),
-        bordersize = 0,
-        padding = 0,
-        margin = 0,
-        background = Blitbuffer.COLOR_BLACK,
-    }
-    local empty_bar = HorizontalSpan:new{ width = vm.empty_w }
-    local prog_bar = FrameContainer:new{
-        width = content_w,
-        height = bar_h,
-        bordersize = 2,
-        padding = 1,
-        margin = 0,
-        color = Blitbuffer.COLOR_BLACK,
-        background = Blitbuffer.COLOR_WHITE,
-        [1] = HorizontalGroup:new{ fill_bar, empty_bar },
-    }
+    local progress_widget, fill_bar, empty_bar, prog_group, prog_bar
+    if ok_prog and ProgressWidget then
+        progress_widget = ProgressWidget:new{
+            width = content_w,
+            height = bar_h,
+            percentage = vm.ratio,
+            margin_v = 0,
+            margin_h = 0,
+            bordersize = 2,
+            bgcolor = Blitbuffer.COLOR_WHITE,
+            fillcolor = Blitbuffer.COLOR_BLACK,
+        }
+        prog_bar = progress_widget
+    else
+        local inner_bar_h = math.max(6, bar_h - 6)
+        fill_bar = FrameContainer:new{
+            width = vm.fill_w,
+            height = inner_bar_h,
+            bordersize = 0,
+            padding = 0,
+            margin = 0,
+            background = Blitbuffer.COLOR_BLACK,
+            [1] = VerticalSpan:new{ width = inner_bar_h },
+        }
+        empty_bar = HorizontalSpan:new{ width = vm.empty_w }
+        prog_group = HorizontalGroup:new{ fill_bar, empty_bar }
+        prog_bar = FrameContainer:new{
+            width = content_w,
+            height = bar_h,
+            bordersize = 2,
+            padding = 1,
+            margin = 0,
+            color = Blitbuffer.COLOR_BLACK,
+            background = Blitbuffer.COLOR_WHITE,
+            [1] = prog_group,
+        }
+    end
 
     local gap = math.max(8, self:_scale(10))
     local row1_h = math.max(64, self:_scale(74))
@@ -464,6 +545,13 @@ function NowPlayingScreen:_buildLayout()
     self:_registerZone("settings", x, row3_y, w3, row3_h, action_fns.settings)
     self:_registerZone("bluetooth_banner", pad_x, header_h + 10, content_w, math.floor(top_space * 0.85), action_fns.bluetooth)
 
+    local prog_section = VerticalGroup:new{
+        align = "center",
+        prog_bar,
+        VerticalSpan:new{ width = self:_scale(10) },
+        time_summary_w,
+    }
+
     self._w = {
         content_w = content_w,
         title = title_w,
@@ -471,8 +559,16 @@ function NowPlayingScreen:_buildLayout()
         line3 = line3_w,
         line4 = line4_w,
         time_summary = time_summary_w,
+        meta_group = meta_group,
+        prog_section = prog_section,
+        progress_widget = progress_widget,
         fill_bar = fill_bar,
         empty_bar = empty_bar,
+        prog_group = prog_group,
+        play_box = play_box,
+        vol_box = vol_box,
+        sleep_box = sleep_box,
+        tracks_box = tracks_box,
         play_label = play_box[1][1],
         vol_label = vol_box[1][1],
         sleep_label = sleep_box[1][1],
@@ -495,12 +591,7 @@ function NowPlayingScreen:_buildLayout()
             },
             CenterContainer:new{
                 dimen = Geom:new{ w = sw, h = bar_h + self:_scale(36) },
-                [1] = VerticalGroup:new{
-                    align = "center",
-                    prog_bar,
-                    VerticalSpan:new{ width = self:_scale(10) },
-                    time_summary_w,
-                },
+                [1] = prog_section,
             },
             VerticalSpan:new{ width = self:_scale(10) },
             CenterContainer:new{
