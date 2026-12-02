@@ -50,6 +50,29 @@ local function ensureDir(path)
     return lfs.mkdir(path) ~= nil
 end
 
+local function tablesEqual(a, b, depth)
+    if a == b then
+        return true
+    end
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return false
+    end
+    if (depth or 0) > 12 then
+        return false
+    end
+    for k, v in pairs(a) do
+        if not tablesEqual(v, b[k], (depth or 0) + 1) then
+            return false
+        end
+    end
+    for k, v in pairs(b) do
+        if a[k] == nil and v ~= nil then
+            return false
+        end
+    end
+    return true
+end
+
 local function deepCopy(val, seen)
     if type(val) ~= "table" then
         return val
@@ -74,6 +97,7 @@ function ProgressStore:new(config, api, opts)
         api = api,
         store_dir = base_dir,
         percent_cache = {},
+        _synced_cloud = {},
     }
     setmetatable(o, self)
     self.__index = self
@@ -116,8 +140,10 @@ function ProgressStore:saveLocal(file_id, snapshot)
     end
     ls.data = deepCopy(snapshot)
     ls:flush()
+    local key = safeFileId(file_id)
     local pct = type(snapshot.doc_state) == "table" and tonumber(snapshot.doc_state.percent_finished) or nil
-    self.percent_cache[safeFileId(file_id)] = pct or false
+    self.percent_cache[key] = pct or false
+    self._synced_cloud[key] = nil
     return true
 end
 
@@ -128,7 +154,9 @@ function ProgressStore:clearProgress(file_id)
     local path = self:getLocalPath(file_id)
     os.remove(path)
     os.remove(path .. ".old")
-    self.percent_cache[safeFileId(file_id)] = false
+    local key = safeFileId(file_id)
+    self.percent_cache[key] = false
+    self._synced_cloud[key] = nil
     self.config:updateRecentProgress(file_id, nil)
     return true
 end
@@ -157,7 +185,7 @@ function ProgressStore:restoreBeforeOpen(file_id, ram_path)
         return false
     end
 
-    local local_snap = self:loadLocal(file_id)
+    local local_snap = self:_openLocalRaw(file_id)
     local best_snap = local_snap
 
     -- Optionally pull newer progress snapshot from Drive appDataFolder
@@ -234,19 +262,29 @@ function ProgressStore:captureOnClose(file_id, ram_path, file_name)
         return nil
     end
 
-    local snapshot = {
-        file_id = file_id,
-        file_name = file_name or "",
-        updated_at = os.time(),
-        doc_state = doc_state,
-    }
-    self:saveLocal(file_id, snapshot)
-    self.config:updateRecentProgress(file_id, percent)
+    local existing_raw = self:_openLocalRaw(file_id)
+    local unchanged = existing_raw and type(existing_raw.doc_state) == "table" and tablesEqual(existing_raw.doc_state, doc_state)
+    local snapshot
+    if unchanged then
+        snapshot = existing_raw
+    else
+        snapshot = {
+            file_id = file_id,
+            file_name = file_name or "",
+            updated_at = os.time(),
+            doc_state = doc_state,
+        }
+        self:saveLocal(file_id, snapshot)
+        self.config:updateRecentProgress(file_id, percent)
+    end
 
-    if self.config:get("sync_progress_to_drive") and self.api then
-        local remote_name = "gdrivestream_progress_" .. safeFileId(file_id) .. ".json"
+    local skey = safeFileId(file_id)
+    if self.config:get("sync_progress_to_drive") and self.api and not (unchanged and self._synced_cloud[skey]) then
+        local remote_name = "gdrivestream_progress_" .. skey .. ".json"
         local synced, serr = self.api:writeAppDataJson(remote_name, snapshot)
-        if not synced then
+        if synced then
+            self._synced_cloud[skey] = true
+        else
             logger.warn("GDriveStream: Could not sync progress to Drive appDataFolder:", serr)
         end
     end

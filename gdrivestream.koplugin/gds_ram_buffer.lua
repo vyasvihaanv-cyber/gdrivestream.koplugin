@@ -217,9 +217,14 @@ function RamBuffer.parseDfOutput(output)
     return nil
 end
 
---- Query total, used, and available bytes in the RAM tmpfs directory.
+--- Query total, used, and available bytes in the RAM tmpfs directory (cached 5s for default/base dir).
 function RamBuffer.getRamDiskStats(dir)
     local target = dir or _state.base_dir or "/tmp"
+    local use_cache = (dir == nil or dir == _state.base_dir)
+    local now = os.time()
+    if use_cache and _state.stats_cache and _state.stats_dir == target and (now - (_state.stats_ts or 0)) < 5 then
+        return _state.stats_cache
+    end
     local cmd = "df -Pk " .. shellQuote(target) .. " 2>/dev/null || df -k " .. shellQuote(target) .. " 2>/dev/null"
     local p = io.popen(cmd, "r")
     if not p then
@@ -231,11 +236,17 @@ function RamBuffer.getRamDiskStats(dir)
     if not avail_b then
         return nil
     end
-    return {
+    local res = {
         total_bytes = total_b,
         used_bytes = used_b,
         avail_bytes = avail_b,
     }
+    if use_cache then
+        _state.stats_cache = res
+        _state.stats_ts = now
+        _state.stats_dir = target
+    end
+    return res
 end
 
 --- Calculate total bytes currently occupied inside our RAM stream directory.
@@ -392,6 +403,8 @@ function RamBuffer.purgeAll()
         end
     end
     logger.dbg("GDriveStream: RAM buffer purged completely")
+    _state.stats_cache = nil
+    _state.stats_ts = nil
 end
 
 --- Purge a specific streamed file/session from RAM.
@@ -410,6 +423,8 @@ function RamBuffer.purgeSession(ram_path)
         else
             RamBuffer.purgePath(target)
         end
+        _state.stats_cache = nil
+        _state.stats_ts = nil
         logger.dbg("GDriveStream: Purged active RAM session", target)
         return
     end
@@ -422,6 +437,8 @@ function RamBuffer.purgeSession(ram_path)
         if parent and parent:find("/" .. RAM_SUBDIR_NAME .. "/", 1, true) then
             RamBuffer.purgePath(parent)
         end
+        _state.stats_cache = nil
+        _state.stats_ts = nil
     end
 end
 

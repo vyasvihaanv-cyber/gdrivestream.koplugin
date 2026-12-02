@@ -100,8 +100,19 @@ function Browser:isBookDownloaded(item)
     return false
 end
 
+function Browser:closeProfileConnections()
+    if type(self._profile_apis) == "table" then
+        for _, papi in pairs(self._profile_apis) do
+            if papi and papi.closeConnections then
+                pcall(papi.closeConnections, papi)
+            end
+        end
+    end
+end
+
 function Browser:invalidateFolderCache()
     self.folder_cache = {}
+    self:closeProfileConnections()
     self._profile_apis = {}
 end
 
@@ -244,7 +255,15 @@ function Browser:_buildItemMandatory(item, dl_ctx)
     if dl_ctx then
         if DriveAPI.isDownloadableBook(item) then
             local tp = dl_ctx.tracked_by_id[item.id]
-            local found = (tp ~= nil and lfs.attributes(tp, "mode") == "file")
+            local found = false
+            if tp ~= nil then
+                local parent, base = tp:match("^(.+)/([^/]+)$")
+                if parent == dl_ctx.dir then
+                    found = dl_ctx.files_in_dir[base] == true
+                else
+                    found = lfs.attributes(tp, "mode") == "file"
+                end
+            end
             if not found then
                 local fallback_ext = item.is_gdoc and "epub" or item.ext
                 local safe_name = RamBuffer.sanitizeFilename(item.name, fallback_ext)

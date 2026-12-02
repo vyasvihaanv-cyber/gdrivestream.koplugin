@@ -491,6 +491,9 @@ function Config:updateRecentProgress(file_id, percent_finished)
     end
     for _, item in ipairs(recents) do
         if item.id == file_id then
+            if percent_finished ~= nil and item.percent_finished == percent_finished then
+                return
+            end
             item.percent_finished = percent_finished
             item.last_opened = os.time()
             self:set("recent_books", recents)
@@ -682,34 +685,27 @@ function Config:syncActiveToProfile(optional_name)
         profiles = {}
     end
     local existing = type(profiles[aid]) == "table" and profiles[aid] or nil
-    local updated = copyProfileFieldsFromConfig(self, existing)
-    updated.id = aid
     local clean_name = Config.trim(optional_name or "")
-    if clean_name ~= "" then
-        updated.name = clean_name
-    elseif not updated.name or Config.trim(updated.name) == "" then
-        updated.name = (aid == "default") and "Default Drive" or aid
-    end
-    if existing then
+    local expected_name = (clean_name ~= "" and clean_name)
+        or (existing and Config.trim(existing.name or "") ~= "" and existing.name)
+        or ((aid == "default") and "Default Drive" or aid)
+
+    if existing and existing.id == aid and existing.name == expected_name then
         local changed = false
-        for k, v in pairs(updated) do
-            if existing[k] ~= v then
+        for _, k in ipairs(PROFILE_FIELDS) do
+            if existing[k] ~= self:get(k) then
                 changed = true
                 break
-            end
-        end
-        if not changed then
-            for k, v in pairs(existing) do
-                if updated[k] ~= v then
-                    changed = true
-                    break
-                end
             end
         end
         if not changed then
             return existing
         end
     end
+
+    local updated = copyProfileFieldsFromConfig(self, existing)
+    updated.id = aid
+    updated.name = expected_name
     profiles[aid] = updated
     self:set("profiles", profiles, true)
     self:flush()

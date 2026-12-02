@@ -104,15 +104,18 @@ function DriveAPI.isDownloadableBook(item)
     return true
 end
 
+local URL_ENC_MAP = {}
+for b = 0, 255 do
+    URL_ENC_MAP[string.char(b)] = string.format("%%%02X", b)
+end
+
 function DriveAPI.urlEncode(str)
     if str == nil then
         return ""
     end
     local s = tostring(str)
     s = s:gsub("\n", "\r\n")
-    s = s:gsub("([^%w%-_%.~])", function(c)
-        return string.format("%%%02X", string.byte(c))
-    end)
+    s = s:gsub("([^%w%-_%.~])", URL_ENC_MAP)
     return s
 end
 
@@ -202,31 +205,32 @@ function DriveAPI.normalizeItem(raw)
     }
 end
 
-function DriveAPI.naturalLess(a, b)
-    local sa = tostring(a or ""):lower()
-    local sb = tostring(b or ""):lower()
+local function naturalLessLower(sa, sb)
     if sa == sb then
         return false
     end
     local ia, ib = 1, 1
     local la, lb = #sa, #sb
     while ia <= la and ib <= lb do
-        local da = sa:match("^(%d+)", ia)
-        local db = sb:match("^(%d+)", ib)
-        if da and db then
-            local na, nb = tonumber(da), tonumber(db)
+        local ba, bb = sa:byte(ia), sb:byte(ib)
+        if ba >= 48 and ba <= 57 and bb >= 48 and bb <= 57 then
+            local _, ea = sa:find("^%d+", ia)
+            local _, eb = sb:find("^%d+", ib)
+            local na = tonumber(sa:sub(ia, ea))
+            local nb = tonumber(sb:sub(ib, eb))
             if na ~= nb then
                 return na < nb
             end
-            if #da ~= #db then
-                return #da < #db
+            local len_a = ea - ia
+            local len_b = eb - ib
+            if len_a ~= len_b then
+                return len_a < len_b
             end
-            ia = ia + #da
-            ib = ib + #db
+            ia = ea + 1
+            ib = eb + 1
         else
-            local ca, cb = sa:sub(ia, ia), sb:sub(ib, ib)
-            if ca ~= cb then
-                return ca < cb
+            if ba ~= bb then
+                return ba < bb
             end
             ia = ia + 1
             ib = ib + 1
@@ -235,14 +239,26 @@ function DriveAPI.naturalLess(a, b)
     return la < lb
 end
 
+function DriveAPI.naturalLess(a, b)
+    return naturalLessLower(tostring(a or ""):lower(), tostring(b or ""):lower())
+end
+
 function DriveAPI.naturalSortItems(items)
+    if #items <= 1 then
+        return items
+    end
+    local lower_names = {}
+    for i = 1, #items do
+        local it = items[i]
+        lower_names[it] = tostring(it.name or ""):lower()
+    end
     table.sort(items, function(a, b)
         local fa = a.is_folder == true
         local fb = b.is_folder == true
         if fa ~= fb then
             return fa
         end
-        return DriveAPI.naturalLess(a.name, b.name)
+        return naturalLessLower(lower_names[a], lower_names[b])
     end)
     return items
 end
@@ -310,26 +326,32 @@ function DriveAPI:_performHttp(req)
     end
 
     -- Force IPv4 sockets cleanly during the request (avoids EAFNOSUPPORT on Kindle kernels without IPv6).
-    local ok_sock, sock = pcall(require, "socket")
-    local orig_tcp = ok_sock and type(sock) == "table" and sock.tcp or nil
-    local orig_tcp4 = ok_sock and type(sock) == "table" and sock.tcp4 or nil
+    local sock = package.loaded["socket"]
+    if sock == nil then
+        local ok_sock, s = pcall(require, "socket")
+        sock = ok_sock and s or nil
+    end
+    local orig_tcp = type(sock) == "table" and sock.tcp or nil
+    local orig_tcp4 = type(sock) == "table" and sock.tcp4 or nil
     if orig_tcp and orig_tcp4 then
         sock.tcp = function(...)
             local s, cerr = orig_tcp4(...)
             if s and ok_socketutil and socketutil and socketutil.block_timeout then
-                pcall(function()
-                    s:settimeout(socketutil.block_timeout, "b")
-                    s:settimeout(socketutil.total_timeout, "t")
-                end)
+                pcall(s.settimeout, s, socketutil.block_timeout, "b")
+                pcall(s.settimeout, s, socketutil.total_timeout, "t")
             end
             return s, cerr
         end
     end
 
     -- Persistent TLS Keep-Alive pool for idempotent GET requests when LuaSec (`ssl.wrap`) is available.
-    local ok_ssl, ssl_mod = pcall(require, "ssl")
-    local can_ka = (not req.source) and is_https and ok_ssl and type(ssl_mod) == "table" and ssl_mod.wrap
-        and http and http.request and ok_sock and type(sock) == "table" and (sock.tcp4 or sock.tcp)
+    local ssl_mod = package.loaded["ssl"]
+    if ssl_mod == nil then
+        local ok_ssl, sm = pcall(require, "ssl")
+        ssl_mod = ok_ssl and sm or false
+    end
+    local can_ka = (not req.source) and is_https and type(ssl_mod) == "table" and ssl_mod.wrap
+        and http and http.request and type(sock) == "table" and (sock.tcp4 or sock.tcp)
         and req.keep_alive ~= false
 
     local function runWithKeepAlive(skip_pool)
@@ -361,12 +383,12 @@ function DriveAPI:_performHttp(req)
                     api._ka_pool[pkey] = nil
                     inner = entry.sock
                     state.reused = true
-                    if cur_bt and inner.settimeout then pcall(function() inner:settimeout(cur_bt, "b") end) end
-                    if cur_tt and inner.settimeout then pcall(function() inner:settimeout(cur_tt, "t") end) end
+                    if cur_bt and inner.settimeout then pcall(inner.settimeout, inner, cur_bt, "b") end
+                    if cur_tt and inner.settimeout then pcall(inner.settimeout, inner, cur_tt, "t") end
                     return 1
                 elseif entry then
                     api._ka_pool[pkey] = nil
-                    if entry.sock then pcall(function() entry.sock:close() end) end
+                    if entry.sock then pcall(entry.sock.close, entry.sock) end
                 end
                 local ctor = sock.tcp4 or sock.tcp
                 local raw, cerr = ctor()
@@ -377,7 +399,7 @@ function DriveAPI:_performHttp(req)
                 if cur_tt and raw.settimeout then raw:settimeout(cur_tt, "t") end
                 local cok, cerr2 = raw:connect(host, port)
                 if not cok then
-                    pcall(function() raw:close() end)
+                    pcall(raw.close, raw)
                     return nil, cerr2
                 end
                 local wrapped, werr = ssl_mod.wrap(raw, {
@@ -386,36 +408,36 @@ function DriveAPI:_performHttp(req)
                     options = { "all", "no_sslv2", "no_sslv3" },
                 })
                 if not wrapped then
-                    pcall(function() raw:close() end)
+                    pcall(raw.close, raw)
                     return nil, werr
                 end
                 if wrapped.sni then
-                    pcall(function() wrapped:sni(host) end)
+                    pcall(wrapped.sni, wrapped, host)
                 end
                 local hok, herr = wrapped:dohandshake()
                 if not hok then
-                    pcall(function() wrapped:close() end)
+                    pcall(wrapped.close, wrapped)
                     return nil, herr
                 end
                 inner = wrapped
-                if cur_bt and inner.settimeout then pcall(function() inner:settimeout(cur_bt, "b") end) end
-                if cur_tt and inner.settimeout then pcall(function() inner:settimeout(cur_tt, "t") end) end
+                if cur_bt and inner.settimeout then pcall(inner.settimeout, inner, cur_bt, "b") end
+                if cur_tt and inner.settimeout then pcall(inner.settimeout, inner, cur_tt, "t") end
                 return 1
             end
-            function proxy:send(...)
+            function proxy:send(chunk, i, j)
                 if not inner then state.sock_failed = true; return nil, "closed" end
-                local sres, serr, partial = inner:send(...)
+                local sres, serr, partial = inner:send(chunk, i, j)
                 if not sres then state.sock_failed = true end
                 return sres, serr, partial
             end
-            function proxy:receive(...)
+            function proxy:receive(pattern, prefix)
                 if not inner then state.sock_failed = true; return nil, "closed" end
-                local rres, rerr, partial = inner:receive(...)
+                local rres, rerr, partial = inner:receive(pattern, prefix)
                 if not rres and rerr ~= "timeout" then state.sock_failed = true end
                 return rres, rerr, partial
             end
             function proxy:getstats() return inner and inner.getstats and inner:getstats() or 0, 0, 0 end
-            function proxy:setstats(...) return inner and inner.setstats and inner:setstats(...) or 1 end
+            function proxy:setstats(r, s, a) return inner and inner.setstats and inner:setstats(r, s, a) or 1 end
             function proxy:dirty() return inner and inner.dirty and inner:dirty() or false end
             function proxy:getfd() return inner and inner.getfd and inner:getfd() or -1 end
             function proxy:close()
@@ -436,10 +458,15 @@ function DriveAPI:_performHttp(req)
 
         local conn_hdr = nil
         if type(headers) == "table" then
-            for hk, hv in pairs(headers) do
-                if tostring(hk):lower() == "connection" then
-                    conn_hdr = tostring(hv):lower()
-                    break
+            local direct = headers["connection"] or headers["Connection"]
+            if direct ~= nil then
+                conn_hdr = tostring(direct):lower()
+            else
+                for hk, hv in pairs(headers) do
+                    if tostring(hk):lower() == "connection" then
+                        conn_hdr = tostring(hv):lower()
+                        break
+                    end
                 end
             end
         end
@@ -448,14 +475,14 @@ function DriveAPI:_performHttp(req)
         if state.sock then
             if healthy and state.pool_key and api._ka_pool then
                 if api._ka_pool[state.pool_key] and api._ka_pool[state.pool_key].sock ~= state.sock then
-                    pcall(function() api._ka_pool[state.pool_key].sock:close() end)
+                    pcall(api._ka_pool[state.pool_key].sock.close, api._ka_pool[state.pool_key].sock)
                 end
                 api._ka_pool[state.pool_key] = {
                     sock = state.sock,
                     last_used = (api.now_fn and api.now_fn()) or os.time(),
                 }
             else
-                pcall(function() state.sock:close() end)
+                pcall(state.sock.close, state.sock)
             end
         end
         return ok, res, code, headers, status, state.reused
@@ -498,6 +525,13 @@ local function getHeaderCaseInsensitive(headers, name)
         return nil
     end
     local target = name:lower()
+    local v_exact = headers[target]
+    if v_exact ~= nil then
+        return v_exact
+    end
+    if target ~= name and headers[name] ~= nil then
+        return headers[name]
+    end
     for k, v in pairs(headers) do
         if tostring(k):lower() == target then
             return v

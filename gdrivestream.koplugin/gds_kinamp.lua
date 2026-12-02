@@ -184,6 +184,8 @@ end
 
 local _plugin_dir = nil
 local _install_cache = nil
+local _neg_install_at = 0
+local _neg_install_diag = nil
 
 function KinAMP.setPluginDir(dir)
     if type(dir) == "string" and dir ~= "" then
@@ -191,6 +193,8 @@ function KinAMP.setPluginDir(dir)
         if clean ~= _plugin_dir then
             _plugin_dir = clean
             _install_cache = nil
+            _neg_install_at = 0
+            _neg_install_diag = nil
         end
     end
 end
@@ -201,6 +205,8 @@ end
 
 function KinAMP.invalidateInstallCache()
     _install_cache = nil
+    _neg_install_at = 0
+    _neg_install_diag = nil
 end
 
 --- Search built-in plugin bin/, standard, KUAL, KOReader, and nested locations for KinAMP.
@@ -210,8 +216,13 @@ end
 function KinAMP.findInstall(opts)
     opts = opts or {}
     local use_cache = (not opts.dirs) and (not opts.file_exists_fn) and (not opts.dir_exists_fn) and (not opts.plugin_dir)
-    if use_cache and _install_cache and _install_cache.launcher and fileExists(_install_cache.launcher) then
-        return _install_cache, {}
+    if use_cache then
+        if _install_cache and _install_cache.launcher and fileExists(_install_cache.launcher) then
+            return _install_cache, {}
+        end
+        if _neg_install_at > 0 and (os.time() - _neg_install_at) < 30 then
+            return nil, _neg_install_diag or {}
+        end
     end
     local exists_file = opts.file_exists_fn or fileExists
     local exists_dir = opts.dir_exists_fn or dirExists
@@ -370,6 +381,10 @@ function KinAMP.findInstall(opts)
                 diag.plugin_only_dir = diag.plugin_only_dir or dir
             end
         end
+    end
+    if use_cache then
+        _neg_install_at = os.time()
+        _neg_install_diag = diag
     end
     return nil, diag
 end
@@ -831,7 +846,13 @@ function KinAMP.createHttpSession(opts)
     end
 
     function h:get_volume()
+        if self.last_status and self.last_status.vol ~= nil then
+            return self.last_status.vol
+        end
         local st = H.read_status()
+        if st and st.path == self.url then
+            self.last_status = st
+        end
         return st and st.vol or nil
     end
 
@@ -840,7 +861,11 @@ function KinAMP.createHttpSession(opts)
             return nil, "Volume control requires KinAMP 3.0+"
         end
         pct = math.max(0, math.min(100, math.floor((tonumber(pct) or 100) + 0.5)))
-        return H.send("vol " .. tostring(pct))
+        local ok, err = H.send("vol " .. tostring(pct))
+        if ok and self.last_status then
+            self.last_status.vol = pct
+        end
+        return ok, err
     end
 
     function h:kill()
@@ -992,13 +1017,23 @@ function KinAMP.createRamFileSession(opts)
     end
 
     function h:get_volume()
+        if self.last_status and self.last_status.vol ~= nil then
+            return self.last_status.vol
+        end
         local st = H.read_status()
+        if st and st.path == ram_path then
+            self.last_status = st
+        end
         return st and st.vol or nil
     end
 
     function h:set_volume(pct)
         pct = math.max(0, math.min(100, math.floor((tonumber(pct) or 100) + 0.5)))
-        return H.send("vol " .. tostring(pct))
+        local ok, err = H.send("vol " .. tostring(pct))
+        if ok and self.last_status then
+            self.last_status.vol = pct
+        end
+        return ok, err
     end
 
     function h:kill()

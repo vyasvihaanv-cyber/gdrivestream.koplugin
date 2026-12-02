@@ -791,13 +791,16 @@ function Audio:_audioDir()
         end
         dir = base .. "/" .. AUDIO_SUBDIR
     end
-    if ok_lfs and lfs then
-        local attr = lfs.attributes(dir)
-        if not attr then
-            lfs.mkdir(dir)
+    if self._dir_verified ~= dir then
+        if ok_lfs and lfs then
+            local attr = lfs.attributes(dir)
+            if not attr then
+                lfs.mkdir(dir)
+            end
+        else
+            os.execute("mkdir -p " .. shellQuote(dir))
         end
-    else
-        os.execute("mkdir -p " .. shellQuote(dir))
+        self._dir_verified = dir
     end
     return dir
 end
@@ -922,6 +925,12 @@ function Audio:_saveProgress(sync_cloud)
     end
     local track = self:currentTrack()
     local pos_s = math.floor(self:getPositionSeconds())
+    local save_sig = tostring(self.key) .. "|" .. tostring(track.id) .. "|" .. tostring(self.index)
+        .. "|" .. tostring(#self.tracks) .. "|" .. tostring(pos_s) .. "|" .. tostring(self.speed)
+    if not sync_cloud and self._last_saved_sig == save_sig then
+        self.last_save = self.now_fn()
+        return
+    end
     local rec = {
         kind = self.kind or "file",
         folder_id = self.folder_id,
@@ -936,6 +945,7 @@ function Audio:_saveProgress(sync_cloud)
         updated_at = self.now_fn(),
     }
     self.config:saveAudioProgress(self.key, rec)
+    self._last_saved_sig = save_sig
     if sync_cloud and self.progress and self.progress.syncAudioProgress then
         pcall(function()
             self.progress:syncAudioProgress(self.key, rec)

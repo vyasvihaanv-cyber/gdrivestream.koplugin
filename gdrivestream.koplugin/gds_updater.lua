@@ -366,6 +366,7 @@ function Updater:_downloadToFile(url, dest_path)
         if not fh then
             return false, ferr or ("Cannot create file: " .. tostring(dest_path))
         end
+        pcall(fh.setvbuf, fh, "full", 262144)
         local written = 0
         local overflow = false
         local write_err = nil

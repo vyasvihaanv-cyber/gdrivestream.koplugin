@@ -451,6 +451,9 @@ function GDriveStream:onSuspend()
     if self.api and self.api.closeConnections then
         self.api:closeConnections()
     end
+    if self.browser and self.browser.closeProfileConnections then
+        self.browser:closeProfileConnections()
+    end
     if self.config and self.config:get("purge_on_suspend") then
         self:onFlushSettings()
         RamBuffer.purgeAll()
@@ -469,6 +472,9 @@ function GDriveStream:onExit()
     end
     if self.api and self.api.closeConnections then
         self.api:closeConnections()
+    end
+    if self.browser and self.browser.closeProfileConnections then
+        self.browser:closeProfileConnections()
     end
     self:onFlushSettings()
     if self.browser then

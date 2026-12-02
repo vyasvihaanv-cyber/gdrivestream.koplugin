@@ -626,7 +626,11 @@ function AudioSleepScreen:_pollPowerKeyTick()
         buf = ffi.new("char[512]")
         self._evdev_buf = buf
     end
-    local ptr_bytes = ffi.sizeof("long")
+    local ptr_bytes = self._evdev_ptr_bytes
+    if not ptr_bytes then
+        ptr_bytes = ffi.sizeof("long")
+        self._evdev_ptr_bytes = ptr_bytes
+    end
     for _, fd in ipairs(self.evdev_fds) do
         while true do
             local n = tonumber(ffi.C.read(fd, buf, 512))

@@ -15,17 +15,25 @@ local _active_plugin = nil
 local _fm_plugin = nil
 local _hook_opts = {}
 
+local _bd_cached
 local function getBD()
-    local ok, BD = pcall(require, "ui/bidi")
-    return ok and BD or nil
+    if _bd_cached == nil then
+        local ok, BD = pcall(require, "ui/bidi")
+        _bd_cached = ok and BD or false
+    end
+    return _bd_cached ~= false and _bd_cached or nil
 end
 
+local _dev_cached
 local function getDevice()
     if _hook_opts.device ~= nil then
         return _hook_opts.device
     end
-    local ok, Device = pcall(require, "device")
-    return ok and Device or nil
+    if _dev_cached == nil then
+        local ok, Device = pcall(require, "device")
+        _dev_cached = ok and Device or false
+    end
+    return _dev_cached ~= false and _dev_cached or nil
 end
 
 local function getReaderSettings()
@@ -35,15 +43,16 @@ local function getReaderSettings()
     return _G.G_reader_settings
 end
 
+local _realpath_cached
 local function getRealpathFn()
     if _hook_opts.realpath_fn ~= nil then
         return _hook_opts.realpath_fn
     end
-    local ok, ffiUtil = pcall(require, "ffi/util")
-    if ok and ffiUtil and ffiUtil.realpath then
-        return ffiUtil.realpath
+    if _realpath_cached == nil then
+        local ok, ffiUtil = pcall(require, "ffi/util")
+        _realpath_cached = (ok and ffiUtil and ffiUtil.realpath) and ffiUtil.realpath or false
     end
-    return nil
+    return _realpath_cached ~= false and _realpath_cached or nil
 end
 
 function LibraryHook.normalizePath(p)

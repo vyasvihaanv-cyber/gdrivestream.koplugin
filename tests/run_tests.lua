@@ -3395,6 +3395,93 @@ print("[TEST 24] Next-track prefetch")
     assert_eq(#calls, 0, "prefetch disabled when set to 0")
 end)()
 
+-- TEST 25: codebase-wide optimizations (zero regression checks)
+print("[TEST 25] Whole-codebase optimizations")
+;(function()
+    -- 1. DriveAPI urlEncode & byte-level naturalSortItems
+    assert_eq(DriveAPI.urlEncode("a b/c\nd+e"), "a%20b%2Fc%0D%0Ad%2Be", "table-driven urlEncode matches RFC3986")
+    assert_true(DriveAPI.naturalLess("ch2.mp3", "ch10.mp3"), "naturalLess numeric ordering")
+    assert_true(DriveAPI.naturalLess("ch2.mp3", "ch02.mp3"), "naturalLess leading-zero tiebreaker")
+    assert_true(not DriveAPI.naturalLess("ch10.mp3", "ch2.mp3"), "naturalLess reverse")
+    local mixed = {
+        { name = "Book 10.epub", is_folder = false },
+        { name = "Subfolder", is_folder = true },
+        { name = "book 2.epub", is_folder = false },
+        { name = "book 02.epub", is_folder = false },
+    }
+    DriveAPI.naturalSortItems(mixed)
+    assert_eq(mixed[1].name, "Subfolder", "naturalSortItems keeps folders first")
+    assert_eq(mixed[2].name, "book 2.epub", "naturalSortItems sorts item 2 first")
+    assert_eq(mixed[3].name, "book 02.epub", "naturalSortItems sorts 02 second")
+    assert_eq(mixed[4].name, "Book 10.epub", "naturalSortItems sorts 10 last")
+
+    -- 2. ProgressStore skips redundant flash/cloud writes when doc_state is unchanged
+    local c = Config:new{ settings_path = test_root .. "/settings/opt_prog.lua" }
+    c:applyCredentialsTable({ auth_mode = "oauth", client_id = "cid", refresh_token = "rt", access_token = "at", token_expires_at = os.time() + 3600, sync_progress_to_drive = true })
+    local app_writes = 0
+    local mock_api = DriveAPI:new(c)
+    mock_api.writeAppDataJson = function() app_writes = app_writes + 1; return true end
+    mock_api.readAppDataJson = function() return nil end
+    local ps = ProgressStore:new(c, mock_api, { store_dir = test_root .. "/settings/opt_prog_dir" })
+    local ppath = test_root .. "/opt_book.epub"
+    local orig_save = ps.saveLocal
+    local local_writes = 0
+    ps.saveLocal = function(self, id, snap) local_writes = local_writes + 1; return orig_save(self, id, snap) end
+    docsettings_store[ppath] = { last_page = 10, percent_finished = 0.25, annotations = { { text = "hi" } } }
+    c:recordRecentBook({ id = "opt_b1", name = "Opt.epub" }, 0.25)
+
+    local flush_count = 0
+    local orig_flush = c.store.flush
+    c.store.flush = function(st) flush_count = flush_count + 1; return orig_flush(st) end
+
+    ps:captureOnClose("opt_b1", ppath, "Opt.epub")
+    assert_eq(local_writes, 1, "initial captureOnClose writes local")
+    assert_eq(app_writes, 1, "initial captureOnClose writes cloud")
+    local flushes_after_first = flush_count
+
+    -- Repeat identical captureOnClose -> zero local/cloud/config writes!
+    ps:captureOnClose("opt_b1", ppath, "Opt.epub")
+    assert_eq(local_writes, 1, "unchanged captureOnClose skips redundant local write")
+    assert_eq(app_writes, 1, "unchanged captureOnClose skips redundant cloud write")
+    assert_eq(flush_count, flushes_after_first, "unchanged captureOnClose skips config flush")
+
+    -- Mutate nested annotation -> triggers save & sync again
+    docsettings_store[ppath].annotations[1].note = "new note"
+    ps:captureOnClose("opt_b1", ppath, "Opt.epub")
+    assert_eq(local_writes, 2, "changed nested field writes local")
+    assert_eq(app_writes, 2, "changed nested field writes cloud")
+
+    -- 3. Config:syncActiveToProfile fast path avoids unnecessary flush
+    local pre_sync_flushes = flush_count
+    c:syncActiveToProfile()
+    assert_eq(flush_count, pre_sync_flushes, "unchanged syncActiveToProfile skips flush")
+
+    -- 4. Audio:_saveProgress deduplicates identical periodic saves
+    local fake_eng_cfg = {
+        saves = 0,
+        get = function(_, k) if k == "audio_speed" then return 1.0 end return nil end,
+        saveAudioProgress = function(self) self.saves = self.saves + 1 end,
+    }
+    local ae = Audio:new{ config = fake_eng_cfg }
+    ae.key = "ab_opt"
+    ae.tracks = { { id = "tr1", name = "1.mp3", ext = "mp3" } }
+    ae.index = 1
+    ae.getPositionSeconds = function() return 42 end
+    ae:_saveProgress(false)
+    ae:_saveProgress(false)
+    assert_eq(fake_eng_cfg.saves, 1, "periodic Audio:_saveProgress skips unchanged save")
+    ae:_saveProgress(true)
+    assert_eq(fake_eng_cfg.saves, 2, "explicit sync_cloud save still runs")
+
+    -- 5. Browser:invalidateFolderCache closes pooled profile API sockets
+    local BrowserCls = require("gds_browser")
+    local b_closed = 0
+    local br = BrowserCls:new{ config = c, api = mock_api }
+    br._profile_apis["p2"] = { closeConnections = function() b_closed = b_closed + 1 end }
+    br:invalidateFolderCache()
+    assert_eq(b_closed, 1, "invalidateFolderCache closes pooled profile API connections")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")
