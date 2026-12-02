@@ -671,6 +671,43 @@ end
 function AudioUI:showSpeedMenu()
     self:_closePopupDialog()
     local engine = self.engine
+    local cur = math.floor((tonumber(engine.speed) or 1.0) * 100 + 0.5)
+    if cur < 50 then cur = 50 elseif cur > 200 then cur = 200 end
+    local ok_sl, VolumeSlider = pcall(require, "gds_volume_slider")
+    if ok_sl and VolumeSlider then
+        local title = engine:playerSupportsSpeed() and _("Playback speed")
+            or _("Playback speed (player may ignore)")
+        local slider = VolumeSlider:new{
+            title = title,
+            value = cur,
+            min_value = 50,
+            max_value = 200,
+            unit = "×",
+            steps = { -25, -5, 5, 25 },
+            format_fn = function(v)
+                return string.format("%.2f×", v / 100)
+            end,
+            step_label_fn = function(d)
+                return string.format("%+.2f", d / 100)
+            end,
+            extra_buttons = {
+                { text = "0.75×", callback = function(s) s:_setValue(75, true) end },
+                { text = "1.00×", callback = function(s) s:_setValue(100, true) end },
+                { text = "1.50×", callback = function(s) s:_setValue(150, true) end },
+            },
+            on_change = function(val)
+                local sp = math.floor(val + 0.5) / 100
+                local ok, err = engine:setSpeed(sp)
+                if not ok and err then
+                    UIManager:show(InfoMessage:new{ text = tostring(err), timeout = 3 })
+                end
+                self:_refreshNowPlaying()
+            end,
+        }
+        self.dialog = slider
+        UIManager:show(slider)
+        return
+    end
     local row1, row2 = {}, {}
     for i, sp in ipairs({ 0.75, 1.0, 1.25, 1.5, 1.75, 2.0 }) do
         local btn = {
@@ -784,6 +821,60 @@ local function fmtClock(sec)
 end
 AudioUI.fmtClock = fmtClock
 
+function AudioUI.formatBookmarksMarkdown(title, tracks, bookmarks)
+    local out = {
+        "# " .. tostring(title or "Audiobook") .. " — Bookmarks",
+        "",
+    }
+    local multi = type(tracks) == "table" and #tracks > 1
+    for _i, bm in ipairs(bookmarks or {}) do
+        local loc = fmtClock(bm.pos_seconds or 0)
+        if multi and bm.track_index then
+            loc = string.format("Track %d · %s", tonumber(bm.track_index) or 1, loc)
+        end
+        local name = (bm.name and bm.name ~= "") and bm.name or tostring(bm.track_name or "Bookmark")
+        out[#out + 1] = string.format("- **%s** — %s", loc, name)
+    end
+    out[#out + 1] = ""
+    return table.concat(out, "\n")
+end
+
+function AudioUI:_getBookmarkExportDir()
+    local custom = self.config and self.config.get and tostring(self.config:get("download_dir") or "") or ""
+    custom = custom:gsub("^%s+", ""):gsub("%s+$", ""):gsub("/+$", "")
+    if custom ~= "" then
+        return custom
+    end
+    local ok_ds, DataStorage = pcall(require, "datastorage")
+    if ok_ds and DataStorage and DataStorage.getDataDir then
+        local d = DataStorage:getDataDir()
+        if d and d ~= "" then
+            return tostring(d):gsub("/+$", "")
+        end
+    end
+    return "/mnt/us"
+end
+
+function AudioUI:exportBookmarksMarkdown()
+    local engine = self.engine
+    local list = engine and engine:getBookmarks() or {}
+    if #list == 0 then
+        return nil, _("No bookmarks to export.")
+    end
+    local title = (engine and engine.title and engine.title ~= "") and engine.title or "Audiobook"
+    local md = AudioUI.formatBookmarksMarkdown(title, engine and engine.tracks, list)
+    local dir = self:_getBookmarkExportDir()
+    local safe_name = RamBuffer.sanitizeFilename(title .. " - Bookmarks", "md")
+    local path = dir .. "/" .. safe_name
+    local fh, err = io.open(path, "w")
+    if not fh then
+        return nil, err or _("Could not write export file.")
+    end
+    fh:write(md)
+    fh:close()
+    return path
+end
+
 --- Bookmarks list: first row adds one at the current position; tap jumps; hold deletes.
 function AudioUI:showBookmarks()
     self:_closePopupDialog()
@@ -796,6 +887,13 @@ function AudioUI:showBookmarks()
         { text = _("+ Add bookmark at current position"), _add = true },
     }
     local list = engine:getBookmarks()
+    if #list > 0 then
+        table.insert(items, {
+            text = _("Export bookmarks (.md)"),
+            mandatory = tostring(#list),
+            _export = true,
+        })
+    end
     for i = #list, 1, -1 do
         local bm = list[i]
         local label = bm.name or string.format("%s %s", fmtClock(bm.pos_seconds), tostring(bm.track_name or ""))
@@ -822,6 +920,12 @@ function AudioUI:showBookmarks()
                 UIManager:show(InfoMessage:new{
                     text = bm and string.format(_("Bookmarked at %s"), fmtClock(bm.pos_seconds)) or tostring(err),
                     timeout = 2,
+                })
+            elseif row._export then
+                local path, err = self:exportBookmarksMarkdown()
+                UIManager:show(InfoMessage:new{
+                    text = path and string.format(_("Exported bookmarks to:\n%s"), path) or tostring(err),
+                    timeout = 4,
                 })
             elseif row._bm then
                 self:_act(function() return engine:jumpToBookmark(row._bm) end)
@@ -906,9 +1010,16 @@ function AudioUI:showTrackList()
         { text = _("Chapters of current track…"), _chapters = true },
     }
     for i, t in ipairs(engine.tracks) do
+        local parts = {}
+        if t.size and t.size > 0 then
+            table.insert(parts, RamBuffer.formatBytes(t.size))
+        end
+        if self.config and self.config.isAudioFinished and self.config:isAudioFinished(t.id) then
+            table.insert(parts, _("Done +"))
+        end
         table.insert(items, {
             text = (i == engine.index and "> " or "") .. string.format("%d. %s", i, t.name),
-            mandatory = t.size and t.size > 0 and RamBuffer.formatBytes(t.size) or "",
+            mandatory = table.concat(parts, " · "),
             _index = i,
         })
     end

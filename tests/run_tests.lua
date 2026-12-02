@@ -3750,6 +3750,165 @@ print("[TEST 27] v1.8.0 Audiobook UX features")
     assert_true(has_prefetch and has_smart and has_auto_sleep and has_bt_pause, "Audiobook Settings exposes new controls")
 end)()
 
+-- TEST 28: v1.8.1 features (speed slider, finished badges, hardware page keys, bookmark markdown export)
+print("\n[TEST 28] v1.8.1 features...")
+;(function()
+    local saved = {}
+    local function stub(name, mod) saved[name] = package.preload[name]; package.loaded[name] = nil; package.preload[name] = mod end
+    stub("ui/widget/buttontable", function() return { new = function(_, o) return o end } end)
+    stub("ui/widget/progresswidget", function()
+        return { new = function(_, o) o.setPercentage = function(self, p) self.percentage = p end; return o end }
+    end)
+    stub("ui/widget/textwidget", function()
+        return { new = function(_, o) o.setText = function(self, t) self.text = t end; return o end }
+    end)
+    package.loaded["gds_volume_slider"] = nil
+    local VolumeSlider = require("gds_volume_slider")
+    local UIManager = require("ui/uimanager")
+    local NowPlayingScreen = require("gds_now_playing")
+    local AudioCls = require("gds_audio")
+    local AudioUICls = require("gds_audio_ui")
+    local BrowserCls = require("gds_browser")
+
+    -- 1. Speed slider formatting & showSpeedMenu integration
+    local sl_test = VolumeSlider:new{
+        title = "Speed",
+        value = 125,
+        min_value = 50,
+        max_value = 200,
+        steps = { -25, -5, 5, 25 },
+        format_fn = function(v) return string.format("%.2f×", v / 100) end,
+        step_label_fn = function(d) return string.format("%+.2f", d / 100) end,
+    }
+    assert_eq(sl_test:_labelText(), "Speed: 1.25×", "VolumeSlider format_fn formats decimal speed")
+    sl_test:_setValue(130, true)
+    assert_eq(sl_test:_labelText(), "Speed: 1.30×", "VolumeSlider decimal step updates label")
+
+    local cfg = Config:new{ settings_path = test_root .. "/settings/v181_cfg.lua" }
+    cfg:set("download_dir", test_root .. "/exports")
+    os.execute("mkdir -p '" .. test_root .. "/exports'")
+    local speed_set = nil
+    local mock_engine = {
+        key = "ab_v181",
+        title = "Project Hail Mary",
+        state = "playing",
+        speed = 1.15,
+        index = 1,
+        tracks = {
+            { id = "tr_1", name = "01 Part 1.mp3", size = 1048576 },
+            { id = "tr_2", name = "02 Part 2.mp3", size = 2097152 },
+        },
+        currentTrack = function(self) return self.tracks[self.index] end,
+        playerSupportsSpeed = function() return true end,
+        setSpeed = function(self, sp)
+            self.speed = sp
+            speed_set = sp
+            return true
+        end,
+        getBookmarks = function()
+            return {
+                { track_index = 1, track_name = "01 Part 1.mp3", pos_seconds = 125, name = "Opening hook" },
+                { track_index = 2, track_name = "02 Part 2.mp3", pos_seconds = 610 },
+            }
+        end,
+        getStatus = function(self)
+            return {
+                title = self.title,
+                track_name = "01 Part 1.mp3",
+                index = 1,
+                total = 2,
+                state = self.state,
+                speed = self.speed,
+                elapsed = 60,
+                total_seconds = 600,
+                fraction = 0.1,
+                remaining = 540,
+            }
+        end,
+        getCurrentChapterInfo = function() return nil end,
+        setCallbacks = function() end,
+    }
+    local aui = AudioUICls:new{ engine = mock_engine, config = cfg }
+    aui:showSpeedMenu()
+    assert_true(aui.dialog ~= nil, "showSpeedMenu opens slider dialog")
+    assert_eq(aui.dialog.min_value, 50, "Speed slider min is 50 (0.50x)")
+    assert_eq(aui.dialog.max_value, 200, "Speed slider max is 200 (2.00x)")
+    assert_eq(aui.dialog.value, 115, "Speed slider initializes to current speed")
+    aui.dialog.on_change(135)
+    assert_eq(speed_set, 1.35, "Speed slider on_change sets decimal engine speed")
+
+    -- 2. Finished badges in Config, Audio:_onTrackFinished, Browser, and AudioUI:showTrackList
+    assert_false(cfg:isAudioFinished("tr_1"), "Track not initially marked finished")
+    local eng = AudioCls:new{ config = cfg }
+    eng.key = "folder_ab1"
+    eng.title = "Audiobook Folder"
+    eng.tracks = {
+        { id = "tr_1", name = "Part 1.mp3", size = 1024 },
+        { id = "tr_2", name = "Part 2.mp3", size = 2048 },
+    }
+    eng.index = 2
+    eng._startStream = function() return true end
+    eng:_onTrackFinished()
+    assert_true(cfg:isAudioFinished("tr_2"), "Finishing final track marks track finished")
+    assert_true(cfg:isAudioFinished("folder_ab1"), "Finishing final track marks audiobook key finished")
+    assert_true(cfg:clearAudioFinished("folder_ab1"), "clearAudioFinished clears finished flag")
+    assert_false(cfg:isAudioFinished("folder_ab1"), "Audiobook no longer marked finished after clear")
+    cfg:markAudioFinished("folder_ab1")
+
+    local br = BrowserCls:new{ config = cfg, api = {} }
+    local folder_mand = br:_buildItemMandatory({ id = "folder_ab1", is_folder = true, name = "Hail Mary" })
+    assert_true(folder_mand:find("Done +", 1, true) ~= nil, "Finished audiobook folder shows Done +")
+    local track_mand = br:_buildItemMandatory({ id = "tr_2", ext = "mp3", size = 2048, is_audio = true, name = "Part 2.mp3" })
+    assert_true(track_mand:find("Done +", 1, true) ~= nil, "Finished audio track shows Done +")
+
+    local shown_menu = nil
+    local orig_show = UIManager.show
+    UIManager.show = function(_, w) shown_menu = w end
+    aui:showTrackList()
+    UIManager.show = orig_show
+    assert_true(shown_menu ~= nil and #shown_menu.item_table >= 3, "showTrackList opens menu")
+    assert_true((shown_menu.item_table[3].mandatory or ""):find("Done +", 1, true) ~= nil, "Track list shows Done + for finished track")
+
+    -- 3. Hardware page-turn keys on NowPlayingScreen
+    local fired = {}
+    mock_engine.seekRelative = function(_self, delta)
+        fired[#fired + 1] = delta
+        return true
+    end
+    local np = NowPlayingScreen:new{
+        engine = mock_engine,
+        skip_seconds = 30,
+    }
+    assert_true(np.key_events.PageFwd ~= nil and np.key_events.PageBack ~= nil, "NowPlayingScreen registers PageFwd and PageBack")
+    assert_true(np:onPageFwd(), "onPageFwd handled")
+    assert_true(np:onPageBack(), "onPageBack handled")
+    assert_eq(fired[1], 30, "PageFwd seeks forward by skip_seconds")
+    assert_eq(fired[2], -30, "PageBack seeks back by skip_seconds")
+    np:close()
+
+    -- 4. Bookmark markdown export
+    local md = AudioUICls.formatBookmarksMarkdown("Project Hail Mary", mock_engine.tracks, mock_engine:getBookmarks())
+    assert_true(md:find("# Project Hail Mary — Bookmarks", 1, true) ~= nil, "Markdown includes title heading")
+    assert_true(md:find("Track 1 · 2:05", 1, true) ~= nil, "Markdown includes track index and timestamp")
+    assert_true(md:find("Opening hook", 1, true) ~= nil, "Markdown includes bookmark name")
+    local exp_path, exp_err = aui:exportBookmarksMarkdown()
+    assert_true(exp_path ~= nil and exp_err == nil, "exportBookmarksMarkdown succeeds: " .. tostring(exp_err))
+    local f = io.open(exp_path, "r")
+    assert_true(f ~= nil, "Exported markdown file exists")
+    local body = f:read("*a")
+    f:close()
+    assert_true(body:find("# Project Hail Mary — Bookmarks", 1, true) ~= nil, "Written markdown file has expected content")
+
+    local bm_menu = nil
+    UIManager.show = function(_, w) bm_menu = w end
+    aui:showBookmarks()
+    UIManager.show = orig_show
+    assert_true(bm_menu ~= nil and bm_menu.item_table[2]._export == true, "showBookmarks offers Export bookmarks (.md) row")
+
+    for name, v in pairs(saved) do package.preload[name] = v end
+    package.loaded["gds_volume_slider"] = nil
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

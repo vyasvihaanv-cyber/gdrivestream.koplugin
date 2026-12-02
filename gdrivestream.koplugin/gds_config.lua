@@ -50,6 +50,7 @@ Config.DEFAULTS = {
     audio_smart_rewind = true,      -- Rewind a few seconds when resuming after a long pause
     audio_bookmarks = {},           -- Named listening positions keyed by audiobook key (numbers/text only)
     audio_progress = {},            -- Tiny listening positions keyed by Drive file/folder ID (numbers only, never audio)
+    finished_audio = {},            -- Finished audiobook/track IDs keyed by Drive ID -> timestamp (numbers only)
 
     -- Library tab folders (virtual Books & Audiobooks folders inside KOReader File Browser home)
     library_show_folders = true,    -- Show Drive Books & Audiobooks folders in KOReader Library tab
@@ -464,6 +465,49 @@ function Config:clearAudioProgress(key)
         all[key] = nil
         self:set("audio_progress", all)
     end
+end
+
+function Config:markAudioFinished(id)
+    if not id or id == "" then
+        return false
+    end
+    local all = self:get("finished_audio")
+    if type(all) ~= "table" then
+        all = {}
+    end
+    all[id] = os.time()
+    local count = 0
+    local oldest_k, oldest_t
+    for k, ts in pairs(all) do
+        count = count + 1
+        local n = tonumber(ts) or 0
+        if not oldest_t or n < oldest_t then
+            oldest_k, oldest_t = k, n
+        end
+    end
+    if count > 200 and oldest_k then
+        all[oldest_k] = nil
+    end
+    self:set("finished_audio", all)
+    return true
+end
+
+function Config:isAudioFinished(id)
+    if not id or id == "" then
+        return false
+    end
+    local all = self:get("finished_audio")
+    return type(all) == "table" and all[id] ~= nil
+end
+
+function Config:clearAudioFinished(id)
+    local all = self:get("finished_audio")
+    if type(all) == "table" and id and all[id] ~= nil then
+        all[id] = nil
+        self:set("finished_audio", all)
+        return true
+    end
+    return false
 end
 
 --- Recently listened audiobooks, newest first: list of { key, rec }.

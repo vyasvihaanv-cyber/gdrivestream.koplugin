@@ -236,8 +236,10 @@ function Browser:_buildDownloadLookupContext()
 end
 
 function Browser:_buildItemMandatory(item, dl_ctx)
+    local cfg = self.config
+    local audio_done = cfg and cfg.isAudioFinished and cfg:isAudioFinished(item.id)
     if item.is_folder then
-        return _("Folder")
+        return audio_done and (_("Folder") .. " · " .. _("Done +")) or _("Folder")
     end
     local parts = {}
     if item.is_gdoc then
@@ -251,6 +253,9 @@ function Browser:_buildItemMandatory(item, dl_ctx)
     local pct = self.progress and self.progress:getPercentFinished(item.id)
     if pct and pct > 0 then
         table.insert(parts, string.format("%d%%", math.floor(pct * 100 + 0.5)))
+    end
+    if audio_done then
+        table.insert(parts, _("Done +"))
     end
     if dl_ctx then
         if DriveAPI.isDownloadableBook(item) then

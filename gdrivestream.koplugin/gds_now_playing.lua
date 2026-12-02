@@ -736,6 +736,8 @@ function NowPlayingScreen:init()
     }
     self.key_events = {
         Back = { { "Back" } },
+        PageFwd = { { "RPgFwd" }, { "LPgFwd" } },
+        PageBack = { { "RPgBack" }, { "LPgBack" } },
     }
 end
 
@@ -953,6 +955,18 @@ end
 
 function NowPlayingScreen:onHold(_, ges)
     return self:onTap(nil, ges)
+end
+
+function NowPlayingScreen:onPageFwd()
+    self._last_interaction_at = (self.now_fn and self.now_fn()) or os.time()
+    self:triggerAction("seek_fwd")
+    return true
+end
+
+function NowPlayingScreen:onPageBack()
+    self._last_interaction_at = (self.now_fn and self.now_fn()) or os.time()
+    self:triggerAction("seek_back")
+    return true
 end
 
 function NowPlayingScreen:onBack()

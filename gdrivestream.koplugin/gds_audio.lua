@@ -1333,6 +1333,10 @@ function Audio:_startStream(index, opts)
 end
 
 function Audio:_onTrackFinished()
+    local finished_track = self:currentTrack()
+    if finished_track and finished_track.id and self.config and self.config.markAudioFinished then
+        self.config:markAudioFinished(finished_track.id)
+    end
     if self.sleep_end_of_track then
         -- "Sleep at end of track": stop here but leave the next track ready to resume.
         self.sleep_end_of_track = false
@@ -1352,6 +1356,9 @@ function Audio:_onTrackFinished()
         self.index = nxt
         self:_saveProgress()
         return self:_startStream(nxt, { start_byte = 0, keep_prefetch = true })
+    end
+    if self.key and self.config and self.config.markAudioFinished then
+        self.config:markAudioFinished(self.key)
     end
     self:_clearProgress()
     self:_teardownStream()

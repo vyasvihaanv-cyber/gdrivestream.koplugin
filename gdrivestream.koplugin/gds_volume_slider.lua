@@ -39,6 +39,8 @@ local VolumeSlider = InputContainer:extend{
     unit = "%",
     steps = { -10, -5, 5, 10 },
     extra_buttons = nil, -- optional second-row buttons; each callback(slider)
+    format_fn = nil,     -- optional function(value) returning display string
+    step_label_fn = nil, -- optional function(delta) returning button label
     on_change = nil,   -- function(pct) applied on commit
 }
 
@@ -68,6 +70,9 @@ function VolumeSlider:_frac()
 end
 
 function VolumeSlider:_labelText()
+    if type(self.format_fn) == "function" then
+        return string.format("%s: %s", self.title, tostring(self.format_fn(self.value)))
+    end
     return string.format("%s: %d%s", self.title, self.value, self.unit or "")
 end
 
@@ -100,8 +105,14 @@ function VolumeSlider:init()
     end
     local step_row = {}
     for _i, d in ipairs(self.steps) do
+        local label
+        if type(self.step_label_fn) == "function" then
+            label = tostring(self.step_label_fn(d))
+        else
+            label = (d > 0 and "+" or "") .. tostring(d)
+        end
         step_row[#step_row + 1] = {
-            text = (d > 0 and "+" or "") .. tostring(d),
+            text = label,
             callback = step(d),
         }
     end
@@ -157,11 +168,17 @@ function VolumeSlider:init()
 end
 
 function VolumeSlider:_refresh()
-    self.label:setText(self:_labelText())
-    self.bar:setPercentage(self:_frac())
-    UIManager:setDirty(self, function()
-        return "ui", self.frame.dimen
-    end)
+    if self.label and self.label.setText then
+        self.label:setText(self:_labelText())
+    end
+    if self.bar and self.bar.setPercentage then
+        self.bar:setPercentage(self:_frac())
+    end
+    if UIManager.setDirty then
+        UIManager:setDirty(self, function()
+            return "ui", self.frame and self.frame.dimen
+        end)
+    end
 end
 
 function VolumeSlider:_commit()
