@@ -69,6 +69,14 @@ function GDriveStream:init()
     end
 
     LibraryHook.install(self)
+    if self.ui and (self.ui.file_chooser or self.ui.name == "filemanager") then
+        UIManager:nextTick(function()
+            if not self._closed then
+                LibraryHook.install(self)
+                LibraryHook.refreshFileManager()
+            end
+        end)
+    end
 
     self:onDispatcherRegisterActions()
     if self.ui and self.ui.menu then

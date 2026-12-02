@@ -1750,96 +1750,127 @@ end
 function Browser:showLibraryFoldersMenu()
     local books = self.config:getLibraryFolder("books")
     local audio = self.config:getLibraryFolder("audiobooks")
+    local books_hidden = self.config:get("library_books_hidden") == true
+    local audio_hidden = self.config:get("library_audio_hidden") == true
     local visible = self.config:get("library_show_folders") ~= false
     local target_dir = LibraryHook.getTargetDir(self.config)
-    local dlg
-    dlg = ButtonDialog:new{
-        title = string.format(
-            _("Library Tab Folders\nShown in: %s\nBooks: %s\nAudiobooks: %s"),
-            target_dir ~= "" and target_dir or _("(Home folder)"),
-            books and books.name or _("Not selected"),
-            audio and audio.name or _("Not selected")
-        ),
-        buttons = {
+    local active_fm_dir = LibraryHook.getCurrentFileManagerPath()
+    local mismatch = active_fm_dir and active_fm_dir ~= "" and (target_dir == "" or not LibraryHook.pathsMatch(active_fm_dir, target_dir))
+    local books_status = books and books.name or (books_hidden and _("Hidden") or _("Google Drive Books (Tap to pick)"))
+    local audio_status = audio and audio.name or (audio_hidden and _("Hidden") or _("Google Drive Audiobooks (Tap to pick)"))
+    local title_text = string.format(
+        _("Library Tab Folders\nShown in: %s\nBooks: %s\nAudiobooks: %s"),
+        target_dir ~= "" and target_dir or _("(Home folder)"),
+        books_status,
+        audio_status
+    )
+    if mismatch then
+        title_text = title_text .. "\n" .. string.format(_("Active File Browser: %s"), active_fm_dir)
+    end
+
+    local buttons = {
+        {
             {
-                {
-                    text = _("Show in Library Tab: ") .. (visible and _("ON") or _("OFF")),
-                    callback = function()
-                        UIManager:close(dlg)
-                        self.config:set("library_show_folders", not visible)
-                        LibraryHook.refreshFileManager()
-                        self:showLibraryFoldersMenu()
-                    end,
-                },
+                text = _("Show in Library Tab: ") .. (visible and _("ON") or _("OFF")),
+                callback = function()
+                    local dlg = self._lib_folders_dlg
+                    UIManager:close(dlg)
+                    local new_visible = not visible
+                    self.config:set("library_show_folders", new_visible, true)
+                    if new_visible and books_hidden and audio_hidden then
+                        self.config:set("library_books_hidden", false, true)
+                        self.config:set("library_audio_hidden", false, true)
+                    end
+                    self.config:flush()
+                    LibraryHook.refreshFileManager()
+                    self:showLibraryFoldersMenu()
+                end,
+            },
+        },
+        {
+            {
+                text = _("📚 Select Books Folder from Drive…"),
+                callback = function()
+                    UIManager:close(self._lib_folders_dlg)
+                    self:openFolderPicker("books")
+                end,
+            },
+        },
+        {
+            {
+                text = _("Books URL / ID…"),
+                callback = function()
+                    UIManager:close(self._lib_folders_dlg)
+                    self:promptLibraryFolderLink("books")
+                end,
             },
             {
-                {
-                    text = _("📚 Select Books Folder from Drive…"),
-                    callback = function()
-                        UIManager:close(dlg)
-                        self:openFolderPicker("books")
-                    end,
-                },
+                text = books and _("Clear Books") or _("Hide Books"),
+                enabled = (books ~= nil) or (not books_hidden),
+                callback = function()
+                    UIManager:close(self._lib_folders_dlg)
+                    self.config:clearLibraryFolder("books", true)
+                    LibraryHook.refreshFileManager()
+                    self:showLibraryFoldersMenu()
+                end,
+            },
+        },
+        {
+            {
+                text = _("🎧 Select Audiobooks Folder from Drive…"),
+                callback = function()
+                    UIManager:close(self._lib_folders_dlg)
+                    self:openFolderPicker("audiobooks")
+                end,
+            },
+        },
+        {
+            {
+                text = _("Audiobooks URL / ID…"),
+                callback = function()
+                    UIManager:close(self._lib_folders_dlg)
+                    self:promptLibraryFolderLink("audiobooks")
+                end,
             },
             {
-                {
-                    text = _("Books URL / ID…"),
-                    callback = function()
-                        UIManager:close(dlg)
-                        self:promptLibraryFolderLink("books")
-                    end,
-                },
-                {
-                    text = _("Clear Books"),
-                    enabled = books ~= nil,
-                    callback = function()
-                        UIManager:close(dlg)
-                        self.config:clearLibraryFolder("books")
-                        LibraryHook.refreshFileManager()
-                        self:showLibraryFoldersMenu()
-                    end,
-                },
+                text = audio and _("Clear Audio") or _("Hide Audio"),
+                enabled = (audio ~= nil) or (not audio_hidden),
+                callback = function()
+                    UIManager:close(self._lib_folders_dlg)
+                    self.config:clearLibraryFolder("audiobooks", true)
+                    LibraryHook.refreshFileManager()
+                    self:showLibraryFoldersMenu()
+                end,
             },
+        },
+        {
             {
-                {
-                    text = _("🎧 Select Audiobooks Folder from Drive…"),
-                    callback = function()
-                        UIManager:close(dlg)
-                        self:openFolderPicker("audiobooks")
-                    end,
-                },
-            },
-            {
-                {
-                    text = _("Audiobooks URL / ID…"),
-                    callback = function()
-                        UIManager:close(dlg)
-                        self:promptLibraryFolderLink("audiobooks")
-                    end,
-                },
-                {
-                    text = _("Clear Audio"),
-                    enabled = audio ~= nil,
-                    callback = function()
-                        UIManager:close(dlg)
-                        self.config:clearLibraryFolder("audiobooks")
-                        LibraryHook.refreshFileManager()
-                        self:showLibraryFoldersMenu()
-                    end,
-                },
-            },
-            {
-                {
-                    text = _("Library Location: ") .. (Config.trim(self.config:get("library_mount_dir") or "") == "" and _("Home Folder") or target_dir),
-                    callback = function()
-                        UIManager:close(dlg)
-                        self:showLibraryLocationMenu()
-                    end,
-                },
+                text = _("Library Location: ") .. (Config.trim(self.config:get("library_mount_dir") or "") == "" and _("Home Folder") or target_dir),
+                callback = function()
+                    UIManager:close(self._lib_folders_dlg)
+                    self:showLibraryLocationMenu()
+                end,
             },
         },
     }
-    UIManager:show(dlg)
+    if mismatch then
+        table.insert(buttons, {
+            {
+                text = string.format(_("Show in Active Folder Now (%s)"), active_fm_dir),
+                callback = function()
+                    UIManager:close(self._lib_folders_dlg)
+                    self.config:set("library_mount_dir", active_fm_dir)
+                    LibraryHook.refreshFileManager()
+                    self:showLibraryFoldersMenu()
+                end,
+            },
+        })
+    end
+    self._lib_folders_dlg = ButtonDialog:new{
+        title = title_text,
+        buttons = buttons,
+    }
+    UIManager:show(self._lib_folders_dlg)
 end
 
 function Browser:showLibraryEntryDialog(item)
@@ -1894,7 +1925,7 @@ function Browser:showLibraryEntryDialog(item)
             text = _("Remove from Library Tab"),
             callback = function()
                 UIManager:close(self._lib_entry_dlg)
-                self.config:clearLibraryFolder(kind)
+                self.config:clearLibraryFolder(kind, true)
                 LibraryHook.refreshFileManager()
             end,
         },

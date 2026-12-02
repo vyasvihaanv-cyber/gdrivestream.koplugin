@@ -2097,6 +2097,12 @@ cfg_lib:applyCredentialsTable({
 assert_eq(cfg_lib:getLibraryFolder("books"), nil, "initially no library books folder")
 assert_eq(cfg_lib:getLibraryFolder("audiobooks"), nil, "initially no library audio folder")
 
+-- Before picking folders, configured Drive STILL shows default pickable folders in Library tab
+local default_virtuals = LibraryHook.buildVirtualFolders(cfg_lib)
+assert_eq(#default_virtuals, 2, "shows default Books and Audiobooks folders even before picking")
+assert_eq(default_virtuals[1].text, "Google Drive Books/", "default unpicked Books folder label")
+assert_eq(default_virtuals[2].text, "Google Drive Audiobooks/", "default unpicked Audiobooks folder label")
+
 cfg_lib:setLibraryFolder("books", "folder_books_123", "My Drive Books")
 cfg_lib:setLibraryFolder("audiobooks", "folder_audio_456", "My Audiobooks")
 assert_eq(cfg_lib:getLibraryFolder("books").id, "folder_books_123", "saves library books folder id")
@@ -2113,11 +2119,15 @@ cfg_lib:set("library_mount_dir", "/mnt/us/documents/")
 assert_eq(LibraryHook.getTargetDir(cfg_lib, mock_rs, mock_dev), "/mnt/us/documents", "library_mount_dir overrides home_dir")
 cfg_lib:set("library_mount_dir", "")
 
--- Mock FileChooser + FileManager
+-- Mock FileChooser + FileManager (including getList & onFileHold)
 local orig_select_calls = 0
 local orig_hold_calls = 0
+local orig_file_hold_calls = 0
 local MockFC = {}
 MockFC.__index = MockFC
+function MockFC:getList(path, collate)
+    return { { text = "documents/", path = path .. "/documents" } }, {}
+end
 function MockFC:genItemTable(dirs, files, path)
     local out = {}
     for _, d in ipairs(dirs) do table.insert(out, d) end
@@ -2131,6 +2141,10 @@ function MockFC:onMenuSelect(item)
 end
 function MockFC:onMenuHold(item)
     orig_hold_calls = orig_hold_calls + 1
+    return item
+end
+function MockFC:onFileHold(item)
+    orig_file_hold_calls = orig_file_hold_calls + 1
     return item
 end
 
@@ -2187,6 +2201,16 @@ assert_true(LibraryHook.install(mock_plugin, {
     device = mock_dev,
 }), "LibraryHook installs onto FileChooser")
 
+-- getList with collate ~= nil injects virtual folders; collate == nil skips injection (subfolder counts)
+local gl_dirs, _ = mock_fc_inst:getList("/mnt/us", { name = "strcoll" })
+assert_eq(#gl_dirs, 3, "getList(collate~=nil) injects Books and Audiobooks folders")
+local gl_count_dirs, _ = mock_fc_inst:getList("/mnt/us", nil)
+assert_eq(#gl_count_dirs, 1, "getList(collate==nil) does not inject into subfolder count")
+
+-- genItemTable deduplicates rows injected by getList
+local items_from_gl = mock_fc_inst:genItemTable(gl_dirs, {}, "/mnt/us")
+assert_eq(#items_from_gl, 3, "genItemTable deduplicates rows already injected by getList")
+
 -- Injects in /mnt/us (FileManager)
 local local_dirs = { { text = "documents/", path = "/mnt/us/documents" } }
 local items_home = mock_fc_inst:genItemTable(local_dirs, {}, "/mnt/us")
@@ -2224,12 +2248,24 @@ assert_eq(opened_folders[#opened_folders], "folder_audio_456", "Audiobooks folde
 mock_fc_inst:onMenuSelect({ text = "documents/", path = "/mnt/us/documents" })
 assert_eq(orig_select_calls, 1, "passes real local folders through to original onMenuSelect")
 
--- Long-press virtual folder opens showLibraryEntryDialog instead of local file dialog
+-- Long-press (both onMenuHold and onFileHold) opens showLibraryEntryDialog instead of local dialog
+browser._lib_entry_dlg = nil
 mock_fc_inst:onMenuHold(books_row)
 assert_true(browser._lib_entry_dlg ~= nil, "onMenuHold opens Library entry options dialog")
 assert_eq(orig_hold_calls, 0, "does not trigger filesystem hold dialog on virtual folder")
+browser._lib_entry_dlg = nil
+mock_fc_inst:onFileHold(audio_row)
+assert_true(browser._lib_entry_dlg ~= nil, "onFileHold opens Library entry options dialog")
+assert_eq(orig_file_hold_calls, 0, "does not trigger filesystem onFileHold on virtual folder")
 
--- Interactive Google Drive Folder Picker flow: root -> Books Collection -> Confirm
+-- Explicitly removing a folder hides only that folder until re-selected
+cfg_lib:clearLibraryFolder("books", true)
+assert_true(cfg_lib:get("library_books_hidden") == true, "explicit remove sets library_books_hidden=true")
+local v_after_hide = LibraryHook.buildVirtualFolders(cfg_lib)
+assert_eq(#v_after_hide, 1, "hides only removed folder while keeping Audiobooks visible")
+assert_eq(v_after_hide[1]._gds_library_kind, "audiobooks", "Audiobooks remains visible")
+
+-- Interactive Google Drive Folder Picker flow: root -> Books Collection -> Confirm (also un-hides!)
 local picker = browser:openFolderPicker("books")
 flush_next_ticks()
 assert_true(picker ~= nil and #picker.item_table >= 3, "picker lists confirm + subfolders")
@@ -2246,6 +2282,7 @@ assert_eq(picker.picker_stack[#picker.picker_stack].id, "sub_books_999", "picker
 picker._pickerOnSelect(picker.item_table[1]) -- confirm_current
 assert_eq(cfg_lib:getLibraryFolder("books").id, "sub_books_999", "picker saved newly selected Books folder")
 assert_eq(cfg_lib:getLibraryFolder("books").name, "Books Collection", "picker saved folder name")
+assert_eq(cfg_lib:get("library_books_hidden"), false, "selecting folder clears library_books_hidden")
 assert_true(refreshed_fm >= 1, "picker refreshed KOReader FileManager Library tab")
 
 -- Hide toggle stops injection cleanly
@@ -2253,12 +2290,13 @@ cfg_lib:set("library_show_folders", false)
 local items_hidden = mock_fc_inst:genItemTable({ { text = "documents/", path = "/mnt/us/documents" } }, {}, "/mnt/us")
 assert_eq(#items_hidden, 1, "hides virtual folders when library_show_folders=false")
 
--- Disconnect clears library folder IDs
+-- Disconnect clears library folder IDs & hidden flags
 cfg_lib:clearAuth()
 assert_eq(cfg_lib:getLibraryFolder("books"), nil, "clearAuth clears library books folder")
 assert_eq(cfg_lib:getLibraryFolder("audiobooks"), nil, "clearAuth clears library audio folder")
+assert_eq(cfg_lib:get("library_books_hidden"), false, "clearAuth resets library_books_hidden")
 
--- Verify Main registers Library Dispatcher actions and menu entry
+-- Verify Main registers Library Dispatcher actions, menu entry, and schedules startup refreshFileManager via nextTick
 package.loaded["main"] = nil
 local MainReloaded = require("main")
 local test_ui = {
@@ -2266,7 +2304,10 @@ local test_ui = {
     file_chooser = mock_fc_inst,
     menu = { registerToMainMenu = function() end },
 }
+local refreshes_before_boot = refreshed_fm
 local m_inst = MainReloaded:new{ ui = test_ui }
+flush_next_ticks()
+assert_true(refreshed_fm > refreshes_before_boot, "Main:init schedules nextTick FileManager refresh on startup")
 local menu_tbl = {}
 m_inst:addToMainMenu(menu_tbl)
 local found_lib_menu = false

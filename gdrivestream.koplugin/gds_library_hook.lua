@@ -99,10 +99,13 @@ function LibraryHook.getTargetDir(config, reader_settings, device)
     if dev and type(dev.home_dir) == "string" and Config.trim(dev.home_dir) ~= "" then
         return LibraryHook.normalizePath(dev.home_dir)
     end
+    if dev and dev.isKindle and dev:isKindle() then
+        return "/mnt/us"
+    end
     return ""
 end
 
---- Build virtual FileChooser directory entries for configured Books & Audiobooks folders.
+--- Build virtual FileChooser directory entries for Books & Audiobooks folders.
 function LibraryHook.buildVirtualFolders(config)
     if not config or not config:isConfigured() then
         return {}
@@ -116,40 +119,74 @@ function LibraryHook.buildVirtualFolders(config)
     local now = os.time()
     local out = {}
 
-    local books = config:getLibraryFolder("books")
-    if books then
-        table.insert(out, {
-            text = books.name .. "/",
-            path = "gdrivestream://books/" .. books.id,
-            attr = {
-                mode = "directory",
-                modification = now,
-                size = 0,
-            },
-            bidi_wrap_func = bidi_dir,
-            mandatory = _("Drive · Books"),
-            _gds_library_kind = "books",
-            _gds_folder_id = books.id,
-            _gds_folder_name = books.name,
-        })
+    if not config:get("library_books_hidden") then
+        local books = config:getLibraryFolder("books")
+        if books then
+            table.insert(out, {
+                text = books.name .. "/",
+                path = "gdrivestream://books/" .. books.id,
+                attr = {
+                    mode = "directory",
+                    modification = now,
+                    size = 0,
+                },
+                bidi_wrap_func = bidi_dir,
+                mandatory = _("Drive · Books"),
+                _gds_library_kind = "books",
+                _gds_folder_id = books.id,
+                _gds_folder_name = books.name,
+            })
+        else
+            table.insert(out, {
+                text = "Google Drive Books/",
+                path = "gdrivestream://books/pick",
+                attr = {
+                    mode = "directory",
+                    modification = now,
+                    size = 0,
+                },
+                bidi_wrap_func = bidi_dir,
+                mandatory = _("Drive · Tap to pick"),
+                _gds_library_kind = "books",
+                _gds_folder_id = "",
+                _gds_folder_name = "Google Drive Books",
+            })
+        end
     end
 
-    local audio = config:getLibraryFolder("audiobooks")
-    if audio then
-        table.insert(out, {
-            text = audio.name .. "/",
-            path = "gdrivestream://audiobooks/" .. audio.id,
-            attr = {
-                mode = "directory",
-                modification = now,
-                size = 0,
-            },
-            bidi_wrap_func = bidi_dir,
-            mandatory = _("Drive · Audio"),
-            _gds_library_kind = "audiobooks",
-            _gds_folder_id = audio.id,
-            _gds_folder_name = audio.name,
-        })
+    if not config:get("library_audio_hidden") then
+        local audio = config:getLibraryFolder("audiobooks")
+        if audio then
+            table.insert(out, {
+                text = audio.name .. "/",
+                path = "gdrivestream://audiobooks/" .. audio.id,
+                attr = {
+                    mode = "directory",
+                    modification = now,
+                    size = 0,
+                },
+                bidi_wrap_func = bidi_dir,
+                mandatory = _("Drive · Audio"),
+                _gds_library_kind = "audiobooks",
+                _gds_folder_id = audio.id,
+                _gds_folder_name = audio.name,
+            })
+        else
+            table.insert(out, {
+                text = "Google Drive Audiobooks/",
+                path = "gdrivestream://audiobooks/pick",
+                attr = {
+                    mode = "directory",
+                    modification = now,
+                    size = 0,
+                },
+                bidi_wrap_func = bidi_dir,
+                mandatory = _("Drive · Tap to pick"),
+                _gds_library_kind = "audiobooks",
+                _gds_folder_id = "",
+                _gds_folder_name = "Google Drive Audiobooks",
+            })
+        end
     end
 
     return out
@@ -163,6 +200,31 @@ function LibraryHook._getLivePlugin()
         return _active_plugin
     end
     return _active_plugin or _fm_plugin
+end
+
+function LibraryHook._injectIntoDirs(fc_self, dirs, path)
+    local live = LibraryHook._getLivePlugin()
+    if not (live and live.config and fc_self and fc_self.is_fm and not fc_self.show_current_dir_for_hold and type(path) == "string" and type(dirs) == "table") then
+        return false
+    end
+    local target = LibraryHook.getTargetDir(live.config)
+    if target == "" or not LibraryHook.pathsMatch(path, target, getRealpathFn()) then
+        return false
+    end
+    local virtuals = LibraryHook.buildVirtualFolders(live.config)
+    if #virtuals == 0 then
+        return false
+    end
+    -- Remove any stale injected rows in case a caller reuses dirs or both getList & genItemTable run
+    for i = #dirs, 1, -1 do
+        if type(dirs[i]) == "table" and dirs[i]._gds_library_kind then
+            table.remove(dirs, i)
+        end
+    end
+    for _, v in ipairs(virtuals) do
+        table.insert(dirs, v)
+    end
+    return true
 end
 
 function LibraryHook.install(plugin, opts)
@@ -191,29 +253,24 @@ function LibraryHook.install(plugin, opts)
     end
     FileChooser._gds_library_hooked = true
 
+    local orig_getList = FileChooser.getList
     local orig_genItemTable = FileChooser.genItemTable
     local orig_onMenuSelect = FileChooser.onMenuSelect
     local orig_onMenuHold = FileChooser.onMenuHold
+    local orig_onFileHold = FileChooser.onFileHold
+
+    if orig_getList then
+        function FileChooser:getList(path, collate, ...)
+            local dirs, files = orig_getList(self, path, collate, ...)
+            if collate ~= nil and type(dirs) == "table" then
+                LibraryHook._injectIntoDirs(self, dirs, path)
+            end
+            return dirs, files
+        end
+    end
 
     function FileChooser:genItemTable(dirs, files, path)
-        local live = LibraryHook._getLivePlugin()
-        if live and live.config and self.is_fm and not self.show_current_dir_for_hold and type(path) == "string" and type(dirs) == "table" then
-            local target = LibraryHook.getTargetDir(live.config)
-            if target ~= "" and LibraryHook.pathsMatch(path, target, getRealpathFn()) then
-                local virtuals = LibraryHook.buildVirtualFolders(live.config)
-                if #virtuals > 0 then
-                    -- Remove any stale injected rows in case a caller reuses dirs
-                    for i = #dirs, 1, -1 do
-                        if type(dirs[i]) == "table" and dirs[i]._gds_library_kind then
-                            table.remove(dirs, i)
-                        end
-                    end
-                    for _, v in ipairs(virtuals) do
-                        table.insert(dirs, v)
-                    end
-                end
-            end
-        end
+        LibraryHook._injectIntoDirs(self, dirs, path)
         return orig_genItemTable(self, dirs, files, path)
     end
 
@@ -240,6 +297,19 @@ function LibraryHook.install(plugin, opts)
             return orig_onMenuHold(self, item)
         end
         return true
+    end
+
+    if orig_onFileHold then
+        function FileChooser:onFileHold(item, ...)
+            if type(item) == "table" and item._gds_library_kind then
+                local live = LibraryHook._getLivePlugin()
+                if live and live.browser and live.browser.showLibraryEntryDialog then
+                    live.browser:showLibraryEntryDialog(item)
+                    return true
+                end
+            end
+            return orig_onFileHold(self, item, ...)
+        end
     end
 
     logger.dbg("GDriveStream: Installed Library tab FileChooser hook")

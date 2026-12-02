@@ -49,11 +49,13 @@ Config.DEFAULTS = {
     audio_progress = {},            -- Tiny listening positions keyed by Drive file/folder ID (numbers only, never audio)
 
     -- Library tab folders (virtual Books & Audiobooks folders inside KOReader File Browser home)
-    library_show_folders = true,    -- Show configured Books & Audiobooks folders in KOReader Library tab
+    library_show_folders = true,    -- Show Drive Books & Audiobooks folders in KOReader Library tab
     library_books_folder_id = "",   -- Google Drive Folder ID for Library Books folder
     library_books_folder_name = "", -- Display name for Library Books folder
+    library_books_hidden = false,   -- Explicit hide flag when user removes default Books folder
     library_audio_folder_id = "",   -- Google Drive Folder ID for Library Audiobooks folder
     library_audio_folder_name = "", -- Display name for Library Audiobooks folder
+    library_audio_hidden = false,   -- Explicit hide flag when user removes default Audiobooks folder
     library_mount_dir = "",         -- Optional local path override ("" = KOReader home_dir)
     download_dir = "",              -- Optional folder for downloaded ebooks ("" = KOReader home_dir; audiobooks never downloaded)
 }
@@ -434,13 +436,13 @@ end
 
 local function libraryKeys(kind)
     if kind == "audiobooks" or kind == "audio" then
-        return "library_audio_folder_id", "library_audio_folder_name", "Google Drive Audiobooks"
+        return "library_audio_folder_id", "library_audio_folder_name", "library_audio_hidden", "Google Drive Audiobooks"
     end
-    return "library_books_folder_id", "library_books_folder_name", "Google Drive Books"
+    return "library_books_folder_id", "library_books_folder_name", "library_books_hidden", "Google Drive Books"
 end
 
 function Config:getLibraryFolder(kind)
-    local id_key, name_key, default_name = libraryKeys(kind)
+    local id_key, name_key, _hidden_key, default_name = libraryKeys(kind)
     local id = Config.trim(self:get(id_key))
     if id == "" then
         return nil
@@ -457,7 +459,7 @@ function Config:getLibraryFolder(kind)
 end
 
 function Config:setLibraryFolder(kind, folder_id, folder_name)
-    local id_key, name_key, default_name = libraryKeys(kind)
+    local id_key, name_key, hidden_key, default_name = libraryKeys(kind)
     local parsed = Config.trim(folder_id)
     if parsed == "" then
         return self:clearLibraryFolder(kind)
@@ -468,14 +470,18 @@ function Config:setLibraryFolder(kind, folder_id, folder_name)
     end
     self:set(id_key, parsed, true)
     self:set(name_key, clean_name, true)
+    self:set(hidden_key, false, true)
     self:flush()
     return true
 end
 
-function Config:clearLibraryFolder(kind)
-    local id_key, name_key = libraryKeys(kind)
+function Config:clearLibraryFolder(kind, hide)
+    local id_key, name_key, hidden_key = libraryKeys(kind)
     self:set(id_key, "", true)
     self:set(name_key, "", true)
+    if hide ~= nil then
+        self:set(hidden_key, hide == true, true)
+    end
     self:flush()
 end
 
@@ -490,8 +496,10 @@ function Config:clearAuth()
     self:set("root_folder_name", "My Drive", true)
     self:set("library_books_folder_id", "", true)
     self:set("library_books_folder_name", "", true)
+    self:set("library_books_hidden", false, true)
     self:set("library_audio_folder_id", "", true)
     self:set("library_audio_folder_name", "", true)
+    self:set("library_audio_hidden", false, true)
     self:flush()
 end
 
