@@ -19,10 +19,11 @@ Link your **Google Drive** (entire My Drive or a single folder) to **KOReader** 
 | Area | Capabilities |
 |---|---|
 | **Drive Access** | Private Drive via **OAuth 2.0 PKCE** (`drive.readonly`, automatic token refresh) or **API Key** for any *"Anyone with the link → Viewer"* shared folder; supports shortcuts, Shared Drives, pagination, search, sorting by Name or Modified Date, and **Pin as Linked Root Folder**. |
+| **Library Tab** | Shows virtual **Books** and **Audiobooks** folders directly inside KOReader's Library / Home folder alongside your Kindle library folder (selected via an interactive Google Drive folder picker or long-press). |
 | **Setup** | Built-in **PIN-protected Wi-Fi Portal + QR Code** (`http://<ip>:8765/?pin=...`), **Quick Paste** / `--push` from computer, USB import of `gdrivestream_auth.json`, or on-device dialogs. |
 | **Ebooks** | Streams 21+ formats (`EPUB`, `PDF`, `CBZ`, `CBR`, `FB2`, `MOBI`, `AZW3`, `DJVU`, `TXT`, etc.) + exports native **Google Docs to EPUB** on the fly; preserves bookmarks/annotations per Drive File ID; **Recently Streamed Books** for 1-tap re-stream. |
 | **Audiobooks** | Auto-detects **KinAMP** (`MP3`, `OGG`, `FLAC`, `WAV`, `AAC` over loopback HTTP; small `M4B`/`M4A` in verified RAM `tmpfs`) or stdin CLI players (`mpg123`, `mplayer`, `sox`/`play`, `ffplay`, custom commands); folder playlists in natural track order; **Now Playing** controls (play/pause, ±30 s skip, next/prev track, track picker, KinAMP volume / CLI speed, sleep timer); resume with rewind; **Recent Audiobooks**; keeps playing while you read. |
-| **Gestures** | Registers 6 actions in KOReader's **Dispatcher**: Browse, Purge RAM Buffer, Audiobook Play/Pause, Skip Back, Skip Forward, Now Playing. |
+| **Gestures** | Registers actions in KOReader's **Dispatcher**: Browse, Open Library Books Folder, Open Library Audiobooks Folder, Purge RAM Buffer, Audiobook Play/Pause, Skip Back, Skip Forward, Now Playing, Sleep Screen. |
 
 ---
 
@@ -88,15 +89,19 @@ Google's TV/Device OAuth flow does not permit reading existing Drive files, so y
 
 ### Step 3: Browse & Stream Ebooks (Zero Flash Storage)
 
-1. Open **Tools → Google Drive Stream → Browse Google Drive (Stream)**.
-2. **Navigate:** Tap folders to open them, tap `.. (Parent Folder)` to go up, or tap the top-left hamburger icon (`≡`) for the **Actions Menu** (*Recently Streamed Books*, *Search Google Drive*, *Go to Linked Root Folder*, *Refresh*, *Purge RAM Buffer Now*, *Settings & Connection…*).
-3. **Pin a folder:** Long-press any folder and choose **Pin as Linked Root Folder** to make it your home folder (you can also paste a new folder link anytime under **Setup & Settings… → Link Specific Folder URL / ID**).
-4. **Open a book:** Tap any supported ebook (or Google Doc — exported as EPUB automatically).
+1. Open **Tools → Google Drive Stream → Browse Google Drive (Stream)** (or tap your selected **Books** / **Audiobooks** folders right in KOReader's Library tab!).
+2. **Pin Books & Audiobooks in KOReader's Library Tab:**
+   - Open **Tools → Google Drive Stream → Library Tab Folders (Books & Audio)…** (or long-press any folder in the Drive browser and choose **Set as Library Books Folder** / **Set as Library Audiobooks Folder**).
+   - Pick any folder from your Google Drive (or paste its URL/ID). Both folders immediately appear inside KOReader's Home / Library folder alongside your Kindle library folder.
+   - Long-press either folder inside KOReader's Library tab anytime to change the linked Google Drive folder, jump to Now Playing, or hide it.
+3. **Navigate:** Tap folders to open them, tap `.. (Parent Folder)` to go up, or tap the top-left hamburger icon (`≡`) for the **Actions Menu** (*Recently Streamed Books*, *Search Google Drive*, *Library Tab Folders…*, *Go to Linked Root Folder*, *Refresh*, *Purge RAM Buffer Now*, *Settings & Connection…*).
+4. **Pin a root folder:** Long-press any folder and choose **Pin as Linked Root Folder** to make it your Drive browser home folder (you can also paste a new folder link anytime under **Setup & Settings… → Link Specific Folder URL / ID**).
+5. **Open a book:** Tap any supported ebook (or Google Doc — exported as EPUB automatically).
    - The plugin verifies `/tmp` is `tmpfs` and checks free space against your **Max RAM Stream Cap** (default `24 MB`).
    - It streams the book straight into `/tmp/gdrivestream_ram/<id>/`, restores any saved progress/bookmarks, and opens KOReader's reader.
    - Long-press a book for **Book Details** or **Clear Saved Reading Progress**.
-5. **Close a book:** When you close the book, KOReader's Read History entry and the `/tmp` file are automatically wiped while your reading position & bookmarks remain saved by Drive File ID.
-6. **Resume later:** Tap **Tools → Google Drive Stream → Recently Streamed Books** for a 1-tap list of your last 25 streamed books.
+6. **Close a book:** When you close the book, KOReader's Read History entry and the `/tmp` file are automatically wiped while your reading position & bookmarks remain saved by Drive File ID.
+7. **Resume later:** Tap **Tools → Google Drive Stream → Recently Streamed Books** for a 1-tap list of your last 25 streamed books.
 
 ---
 

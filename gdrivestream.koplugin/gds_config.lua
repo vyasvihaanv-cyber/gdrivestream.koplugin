@@ -47,6 +47,14 @@ Config.DEFAULTS = {
     audio_speed = 1.0,              -- Playback speed (needs a player that supports it)
     audio_bitrate_kbps = 64,        -- Fallback bitrate for time estimates when it cannot be detected
     audio_progress = {},            -- Tiny listening positions keyed by Drive file/folder ID (numbers only, never audio)
+
+    -- Library tab folders (virtual Books & Audiobooks folders inside KOReader File Browser home)
+    library_show_folders = true,    -- Show configured Books & Audiobooks folders in KOReader Library tab
+    library_books_folder_id = "",   -- Google Drive Folder ID for Library Books folder
+    library_books_folder_name = "", -- Display name for Library Books folder
+    library_audio_folder_id = "",   -- Google Drive Folder ID for Library Audiobooks folder
+    library_audio_folder_name = "", -- Display name for Library Audiobooks folder
+    library_mount_dir = "",         -- Optional local path override ("" = KOReader home_dir)
 }
 
 local SETTINGS_FILENAME = "gdrivestream.lua"
@@ -423,6 +431,53 @@ function Config:updateRecentProgress(file_id, percent_finished)
     end
 end
 
+local function libraryKeys(kind)
+    if kind == "audiobooks" or kind == "audio" then
+        return "library_audio_folder_id", "library_audio_folder_name", "Google Drive Audiobooks"
+    end
+    return "library_books_folder_id", "library_books_folder_name", "Google Drive Books"
+end
+
+function Config:getLibraryFolder(kind)
+    local id_key, name_key, default_name = libraryKeys(kind)
+    local id = Config.trim(self:get(id_key))
+    if id == "" then
+        return nil
+    end
+    local name = Config.trim(self:get(name_key))
+    if name == "" then
+        name = (id == "root") and "My Drive" or default_name
+    end
+    return {
+        kind = (kind == "audiobooks" or kind == "audio") and "audiobooks" or "books",
+        id = id,
+        name = name,
+    }
+end
+
+function Config:setLibraryFolder(kind, folder_id, folder_name)
+    local id_key, name_key, default_name = libraryKeys(kind)
+    local parsed = Config.trim(folder_id)
+    if parsed == "" then
+        return self:clearLibraryFolder(kind)
+    end
+    local clean_name = Config.trim(folder_name)
+    if clean_name == "" then
+        clean_name = (parsed == "root") and "My Drive" or default_name
+    end
+    self:set(id_key, parsed, true)
+    self:set(name_key, clean_name, true)
+    self:flush()
+    return true
+end
+
+function Config:clearLibraryFolder(kind)
+    local id_key, name_key = libraryKeys(kind)
+    self:set(id_key, "", true)
+    self:set(name_key, "", true)
+    self:flush()
+end
+
 function Config:clearAuth()
     self:set("client_id", "", true)
     self:set("client_secret", "", true)
@@ -432,6 +487,10 @@ function Config:clearAuth()
     self:set("api_key", "", true)
     self:set("root_folder_id", "root", true)
     self:set("root_folder_name", "My Drive", true)
+    self:set("library_books_folder_id", "", true)
+    self:set("library_books_folder_name", "", true)
+    self:set("library_audio_folder_id", "", true)
+    self:set("library_audio_folder_name", "", true)
     self:flush()
 end
 

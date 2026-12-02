@@ -2074,6 +2074,215 @@ package.loaded["pluginshare"] = orig_pluginshare
 uimgr.event_handlers = nil
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 10: Library Tab Virtual Folders (Books + Audiobooks) & Drive Folder Picker
+--------------------------------------------------------------------------------
+print("[TEST 10] Library Tab Virtual Folders & Drive Folder Picker")
+;(function()
+local LibraryHook = require("gds_library_hook")
+local Browser = require("gds_browser")
+local DriveAPI = require("gds_api")
+local Main = require("main")
+local Dispatcher = require("dispatcher")
+
+local cfg_lib = Config:new{ settings_path = test_root .. "/settings/lib_test.lua" }
+cfg_lib:applyCredentialsTable({
+    auth_mode = "oauth",
+    client_id = "cid",
+    refresh_token = "rt",
+    access_token = "at",
+    token_expires_at = os.time() + 3600,
+})
+
+assert_eq(cfg_lib:getLibraryFolder("books"), nil, "initially no library books folder")
+assert_eq(cfg_lib:getLibraryFolder("audiobooks"), nil, "initially no library audio folder")
+
+cfg_lib:setLibraryFolder("books", "folder_books_123", "My Drive Books")
+cfg_lib:setLibraryFolder("audiobooks", "folder_audio_456", "My Audiobooks")
+assert_eq(cfg_lib:getLibraryFolder("books").id, "folder_books_123", "saves library books folder id")
+assert_eq(cfg_lib:getLibraryFolder("books").name, "My Drive Books", "saves library books folder name")
+assert_eq(cfg_lib:getLibraryFolder("audiobooks").id, "folder_audio_456", "saves library audio folder id")
+
+local mock_rs = {
+    data = { home_dir = "/mnt/us/" },
+    readSetting = function(self, k) return self.data[k] end,
+}
+local mock_dev = { home_dir = "/mnt/us/documents" }
+assert_eq(LibraryHook.getTargetDir(cfg_lib, mock_rs, mock_dev), "/mnt/us", "uses G_reader_settings home_dir normalized")
+cfg_lib:set("library_mount_dir", "/mnt/us/documents/")
+assert_eq(LibraryHook.getTargetDir(cfg_lib, mock_rs, mock_dev), "/mnt/us/documents", "library_mount_dir overrides home_dir")
+cfg_lib:set("library_mount_dir", "")
+
+-- Mock FileChooser + FileManager
+local orig_select_calls = 0
+local orig_hold_calls = 0
+local MockFC = {}
+MockFC.__index = MockFC
+function MockFC:genItemTable(dirs, files, path)
+    local out = {}
+    for _, d in ipairs(dirs) do table.insert(out, d) end
+    for _, f in ipairs(files) do table.insert(out, f) end
+    table.sort(out, function(a, b) return (a.text or "") < (b.text or "") end)
+    return out
+end
+function MockFC:onMenuSelect(item)
+    orig_select_calls = orig_select_calls + 1
+    return item
+end
+function MockFC:onMenuHold(item)
+    orig_hold_calls = orig_hold_calls + 1
+    return item
+end
+
+local refreshed_fm = 0
+local mock_fc_inst = setmetatable({
+    is_fm = true,
+    path = "/mnt/us",
+    refreshPath = function() refreshed_fm = refreshed_fm + 1 end,
+}, MockFC)
+package.preload["apps/filemanager/filemanager"] = function()
+    return { instance = { file_chooser = mock_fc_inst } }
+end
+package.loaded["apps/filemanager/filemanager"] = nil
+
+local opened_folders = {}
+local fake_api = DriveAPI:new(cfg_lib)
+fake_api.listFolder = function(_, fid)
+    table.insert(opened_folders, fid)
+    if fid == "folder_books_123" then
+        return { items = { { id = "b1", name = "Dune.epub", ext = "epub", size = 1024 } } }
+    elseif fid == "folder_audio_456" then
+        return { items = { { id = "a1", name = "Part01.mp3", ext = "mp3", size = 4096, is_audio = true } } }
+    end
+    return { items = {} }
+end
+fake_api.listSubfolders = function(_, fid)
+    if fid == "root" then
+        return {
+            items = {
+                { id = "sub_books_999", name = "Books Collection", is_folder = true },
+                { id = "sub_other_111", name = "Work Docs", is_folder = true },
+            },
+        }
+    elseif fid == "sub_books_999" then
+        return { items = {} }
+    end
+    return { items = {} }
+end
+
+local browser = Browser:new{
+    config = cfg_lib,
+    api = fake_api,
+}
+local mock_plugin = {
+    ui = { name = "filemanager", file_chooser = mock_fc_inst },
+    config = cfg_lib,
+    api = fake_api,
+    browser = browser,
+}
+
+assert_true(LibraryHook.install(mock_plugin, {
+    file_chooser_class = MockFC,
+    reader_settings = mock_rs,
+    device = mock_dev,
+}), "LibraryHook installs onto FileChooser")
+
+-- Injects in /mnt/us (FileManager)
+local local_dirs = { { text = "documents/", path = "/mnt/us/documents" } }
+local items_home = mock_fc_inst:genItemTable(local_dirs, {}, "/mnt/us")
+assert_eq(#items_home, 3, "injects Books and Audiobooks folders alongside documents/ in home_dir")
+local books_row, audio_row
+for _, it in ipairs(items_home) do
+    if it._gds_library_kind == "books" then books_row = it end
+    if it._gds_library_kind == "audiobooks" then audio_row = it end
+end
+assert_true(books_row ~= nil and books_row.text == "My Drive Books/", "Books virtual folder entry present")
+assert_true(audio_row ~= nil and audio_row.text == "My Audiobooks/", "Audiobooks virtual folder entry present")
+
+-- Deduplication on repeated genItemTable with same dirs table
+local items_home2 = mock_fc_inst:genItemTable(local_dirs, {}, "/mnt/us")
+assert_eq(#items_home2, 3, "deduplicates virtual folders across repeated calls")
+
+-- Does NOT inject in non-home folder or non-FileManager PathChooser
+local items_other = mock_fc_inst:genItemTable({ { text = "sub/", path = "/mnt/us/koreader/sub" } }, {}, "/mnt/us/koreader")
+assert_eq(#items_other, 1, "does not inject in non-home subdirectories")
+local path_chooser = setmetatable({ is_fm = false, path = "/mnt/us" }, MockFC)
+local items_pc = path_chooser:genItemTable({ { text = "documents/", path = "/mnt/us/documents" } }, {}, "/mnt/us")
+assert_eq(#items_pc, 1, "does not inject in PathChooser dialogs")
+
+-- Tapping virtual folders opens Browser at selected Drive folder + Close row returns to Library
+assert_true(mock_fc_inst:onMenuSelect(books_row), "onMenuSelect intercepts Books virtual folder")
+flush_next_ticks()
+assert_eq(opened_folders[#opened_folders], "folder_books_123", "Books folder opens directly to selected Drive ID")
+assert_eq(browser.menu.item_table[1]._action, "close_to_library", "includes Back to KOReader Library row")
+
+assert_true(mock_fc_inst:onMenuSelect(audio_row), "onMenuSelect intercepts Audiobooks virtual folder")
+flush_next_ticks()
+assert_eq(opened_folders[#opened_folders], "folder_audio_456", "Audiobooks folder opens directly to selected Drive ID")
+
+-- Normal local item still passes through to FileChooser
+mock_fc_inst:onMenuSelect({ text = "documents/", path = "/mnt/us/documents" })
+assert_eq(orig_select_calls, 1, "passes real local folders through to original onMenuSelect")
+
+-- Long-press virtual folder opens showLibraryEntryDialog instead of local file dialog
+mock_fc_inst:onMenuHold(books_row)
+assert_true(browser._lib_entry_dlg ~= nil, "onMenuHold opens Library entry options dialog")
+assert_eq(orig_hold_calls, 0, "does not trigger filesystem hold dialog on virtual folder")
+
+-- Interactive Google Drive Folder Picker flow: root -> Books Collection -> Confirm
+local picker = browser:openFolderPicker("books")
+flush_next_ticks()
+assert_true(picker ~= nil and #picker.item_table >= 3, "picker lists confirm + subfolders")
+local sub_row
+for _, r in ipairs(picker.item_table) do
+    if r._folder_item and r._folder_item.id == "sub_books_999" then
+        sub_row = r
+    end
+end
+assert_true(sub_row ~= nil, "picker displays Books Collection subfolder")
+picker._pickerOnSelect(sub_row)
+flush_next_ticks()
+assert_eq(picker.picker_stack[#picker.picker_stack].id, "sub_books_999", "picker navigated into subfolder")
+picker._pickerOnSelect(picker.item_table[1]) -- confirm_current
+assert_eq(cfg_lib:getLibraryFolder("books").id, "sub_books_999", "picker saved newly selected Books folder")
+assert_eq(cfg_lib:getLibraryFolder("books").name, "Books Collection", "picker saved folder name")
+assert_true(refreshed_fm >= 1, "picker refreshed KOReader FileManager Library tab")
+
+-- Hide toggle stops injection cleanly
+cfg_lib:set("library_show_folders", false)
+local items_hidden = mock_fc_inst:genItemTable({ { text = "documents/", path = "/mnt/us/documents" } }, {}, "/mnt/us")
+assert_eq(#items_hidden, 1, "hides virtual folders when library_show_folders=false")
+
+-- Disconnect clears library folder IDs
+cfg_lib:clearAuth()
+assert_eq(cfg_lib:getLibraryFolder("books"), nil, "clearAuth clears library books folder")
+assert_eq(cfg_lib:getLibraryFolder("audiobooks"), nil, "clearAuth clears library audio folder")
+
+-- Verify Main registers Library Dispatcher actions and menu entry
+package.loaded["main"] = nil
+local MainReloaded = require("main")
+local test_ui = {
+    name = "filemanager",
+    file_chooser = mock_fc_inst,
+    menu = { registerToMainMenu = function() end },
+}
+local m_inst = MainReloaded:new{ ui = test_ui }
+local menu_tbl = {}
+m_inst:addToMainMenu(menu_tbl)
+local found_lib_menu = false
+for _, entry in ipairs(menu_tbl.gdrive_stream.sub_item_table) do
+    if entry.text and entry.text:find("Library Tab Folders") then
+        found_lib_menu = true
+    end
+end
+assert_true(found_lib_menu, "main menu includes Library Tab Folders item")
+assert_true(Dispatcher.registered.gdrivestream_open_books ~= nil, "Dispatcher registers open_books")
+assert_true(Dispatcher.registered.gdrivestream_open_audiobooks ~= nil, "Dispatcher registers open_audiobooks")
+m_inst:onCloseWidget()
+assert_true(m_inst._closed, "onCloseWidget sets _closed flag")
+package.preload["apps/filemanager/filemanager"] = nil
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

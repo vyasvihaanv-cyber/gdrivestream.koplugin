@@ -105,6 +105,7 @@ def test_packaging():
         "gdrivestream.koplugin/gds_progress.lua",
         "gdrivestream.koplugin/gds_web_setup.lua",
         "gdrivestream.koplugin/gds_browser.lua",
+        "gdrivestream.koplugin/gds_library_hook.lua",
     ):
         assert required in names, f"Missing from plugin ZIP: {required}"
     print(f"  [OK] {plugin_zip} verified ({len(names)} entries, clean top-level gdrivestream.koplugin/)")

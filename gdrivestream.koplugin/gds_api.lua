@@ -789,6 +789,50 @@ function DriveAPI:listFolder(folder_id, page_token)
     }
 end
 
+--- List only subfolders (and folder shortcuts) inside `folder_id` for the folder picker.
+function DriveAPI:listSubfolders(folder_id, page_token)
+    local fid = Config.trim(folder_id)
+    if fid == "" then
+        fid = "root"
+    end
+    local q = string.format(
+        "'%s' in parents and (mimeType = '%s' or mimeType = '%s') and trashed = false",
+        DriveAPI.escapeDriveQueryLiteral(fid),
+        DriveAPI.FOLDER_MIME,
+        DriveAPI.SHORTCUT_MIME
+    )
+
+    local data, err = self:requestJson("GET", "/files", {
+        q = q,
+        fields = "nextPageToken,files(id,name,mimeType,modifiedTime,shortcutDetails)",
+        orderBy = "name",
+        pageSize = "100",
+        pageToken = page_token or "",
+        supportsAllDrives = "true",
+        includeItemsFromAllDrives = "true",
+    })
+    if not data then
+        return nil, err
+    end
+
+    local items = {}
+    for _, raw in ipairs(data.files or {}) do
+        local norm = DriveAPI.normalizeItem(raw)
+        if norm and norm.is_folder then
+            table.insert(items, norm)
+        end
+    end
+
+    if (not page_token or page_token == "") and (not data.nextPageToken or data.nextPageToken == "") then
+        DriveAPI.naturalSortItems(items)
+    end
+
+    return {
+        items = items,
+        next_page_token = data.nextPageToken,
+    }
+end
+
 --- Search files by name across Drive (or inside a specific parent folder if scoped).
 function DriveAPI:searchFiles(query_text, parent_folder_id, page_token)
     local q_clean = Config.trim(query_text)

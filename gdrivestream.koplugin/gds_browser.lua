@@ -16,6 +16,7 @@ local _ = require("gettext")
 local Screen = Device.screen
 
 local Config = require("gds_config")
+local LibraryHook = require("gds_library_hook")
 local RamBuffer = require("gds_ram_buffer")
 local WebSetup = require("gds_web_setup")
 
@@ -32,12 +33,14 @@ function Browser:new(opts)
         audio_ui = opts.audio_ui,
         plugin_dir = opts.plugin_dir,
         menu = nil,
+        picker_menu = nil,
         web_setup = nil,
         stack = {}, -- breadcrumb stack of { id, name }
         current_items = {},
         next_page_token = nil,
         search_mode = false,
         search_query = nil,
+        library_mode = nil, -- nil | "books" | "audiobooks"
         folder_cache = {},
     }
     setmetatable(o, self)
@@ -60,6 +63,11 @@ function Browser:close()
     if self.web_setup then
         self.web_setup:stop()
         self.web_setup = nil
+    end
+    if self.picker_menu then
+        local pm = self.picker_menu
+        self.picker_menu = nil
+        UIManager:close(pm)
     end
     if self.menu then
         local m = self.menu
@@ -132,6 +140,12 @@ function Browser:_buildMenuItems()
             text = _(".. (Parent Folder)"),
             mandatory = _("Up"),
             _action = "parent",
+        })
+    elseif #self.stack == 1 and self.library_mode then
+        table.insert(rows, {
+            text = _("← Back to KOReader Library"),
+            mandatory = _("Close"),
+            _action = "close_to_library",
         })
     end
 
@@ -238,9 +252,32 @@ function Browser:open()
     local root_id = self.config:get("root_folder_id") or "root"
     local root_name = self.config:get("root_folder_name") or (root_id == "root" and "My Drive" or "Linked Folder")
     if #self.stack == 0 then
+        self.library_mode = nil
         self.stack = { { id = root_id, name = root_name } }
     end
     self.search_mode = false
+    self:loadCurrentFolder(false)
+end
+
+--- Open a Library-tab virtual folder ("books" or "audiobooks") directly in the Browser.
+function Browser:openLibraryFolder(kind)
+    if not self.config:isConfigured() then
+        self:showSetupMenu()
+        return
+    end
+
+    local entry = self.config:getLibraryFolder(kind)
+    if not entry then
+        self:openFolderPicker(kind, function()
+            self:openLibraryFolder(kind)
+        end)
+        return
+    end
+
+    self.library_mode = entry.kind
+    self.stack = { { id = entry.id, name = entry.name } }
+    self.search_mode = false
+    self.search_query = nil
     self:loadCurrentFolder(false)
 end
 
@@ -369,6 +406,9 @@ function Browser:_onRowSelect(row)
             self:loadCurrentFolder(false)
         end
         return
+    elseif row._action == "close_to_library" then
+        self:close()
+        return
     elseif row._action == "exit_search" then
         self.search_mode = false
         self.search_query = nil
@@ -476,12 +516,41 @@ function Browser:_onRowHold(row)
                 },
                 {
                     {
+                        text = _("Set as Library Books Folder"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            self.config:setLibraryFolder("books", item.id, item.name)
+                            LibraryHook.refreshFileManager()
+                            UIManager:show(InfoMessage:new{
+                                text = _("Library Books folder set to:\n") .. item.name .. _("\n\nNow visible in KOReader Library tab."),
+                                timeout = 2,
+                            })
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = _("Set as Library Audiobooks Folder"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            self.config:setLibraryFolder("audiobooks", item.id, item.name)
+                            LibraryHook.refreshFileManager()
+                            UIManager:show(InfoMessage:new{
+                                text = _("Library Audiobooks folder set to:\n") .. item.name .. _("\n\nNow visible in KOReader Library tab."),
+                                timeout = 2,
+                            })
+                        end,
+                    },
+                },
+                {
+                    {
                         text = _("Pin as Linked Root Folder"),
                         callback = function()
                             UIManager:close(dlg)
                             self.config:set("root_folder_id", item.id, true)
                             self.config:set("root_folder_name", item.name, true)
                             self.config:flush()
+                            self.library_mode = nil
                             self.stack = { { id = item.id, name = item.name } }
                             self.search_mode = false
                             UIManager:show(InfoMessage:new{
@@ -725,6 +794,7 @@ function Browser:showActionsMenu()
                         UIManager:close(dlg)
                         local root_id = self.config:get("root_folder_id") or "root"
                         local root_name = self.config:get("root_folder_name") or "My Drive"
+                        self.library_mode = nil
                         self.stack = { { id = root_id, name = root_name } }
                         self.search_mode = false
                         self:loadCurrentFolder(false)
@@ -739,6 +809,15 @@ function Browser:showActionsMenu()
                         else
                             self:loadCurrentFolder(false, true)
                         end
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Library Tab Folders…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showLibraryFoldersMenu()
                     end,
                 },
             },
@@ -923,6 +1002,16 @@ function Browser:showSetupMenu()
                     callback = function()
                         UIManager:close(dlg)
                         self:promptManualOAuth()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Library Tab Folders (Books & Audio)…"),
+                    enabled = self.config:isConfigured(),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showLibraryFoldersMenu()
                     end,
                 },
             },
@@ -1262,6 +1351,533 @@ function Browser:promptMaxRamMb()
     }
     UIManager:show(dlg)
     dlg:onShowKeyboard()
+end
+
+function Browser:openFolderPicker(kind, on_picked)
+    if not self.config:isConfigured() then
+        self:showSetupMenu()
+        return nil
+    end
+
+    local norm_kind = (kind == "audiobooks" or kind == "audio") and "audiobooks" or "books"
+    local kind_label = (norm_kind == "audiobooks") and _("Audiobooks") or _("Books")
+    local browser = self
+
+    local mode = self.config:get("auth_mode")
+    local root_id = "root"
+    local root_name = "My Drive"
+    if mode == Config.AUTH_MODES.API_KEY then
+        root_id = Config.trim(self.config:get("root_folder_id"))
+        if root_id == "" then
+            root_id = "root"
+        end
+        root_name = Config.trim(self.config:get("root_folder_name"))
+        if root_name == "" then
+            root_name = "Shared Folder"
+        end
+    end
+
+    local picker_stack = { { id = root_id, name = root_name } }
+    local picker_items = {}
+    local picker_next_token = nil
+
+    if self.picker_menu then
+        UIManager:close(self.picker_menu)
+        self.picker_menu = nil
+    end
+
+    local function formatPickerBreadcrumb()
+        local names = {}
+        for _idx, entry in ipairs(picker_stack) do
+            table.insert(names, entry.name)
+        end
+        local full = table.concat(names, " / ")
+        if #full > 46 then
+            full = "…" .. full:sub(-44)
+        end
+        return full
+    end
+
+    local function selectChosenFolder(folder_id, folder_name)
+        browser.config:setLibraryFolder(norm_kind, folder_id, folder_name)
+        LibraryHook.refreshFileManager()
+        if browser.picker_menu then
+            local pm = browser.picker_menu
+            browser.picker_menu = nil
+            UIManager:close(pm)
+        end
+        UIManager:show(InfoMessage:new{
+            text = string.format(
+                _("Library %s folder set to:\n%s\n\nNow visible in KOReader Library tab."),
+                kind_label,
+                folder_name
+            ),
+            timeout = 2,
+        })
+        if on_picked then
+            on_picked({ id = folder_id, name = folder_name, kind = norm_kind })
+        end
+    end
+
+    local function buildPickerRows()
+        local top = picker_stack[#picker_stack]
+        local rows = {
+            {
+                text = _("✓ Select THIS folder: ") .. top.name,
+                mandatory = _("Confirm"),
+                bold = true,
+                _picker_action = "confirm_current",
+            },
+        }
+        if #picker_stack > 1 then
+            table.insert(rows, {
+                text = _(".. (Parent Folder)"),
+                mandatory = _("Up"),
+                _picker_action = "parent",
+            })
+        end
+        for _idx, item in ipairs(picker_items) do
+            table.insert(rows, {
+                text = "📁 " .. item.name .. "/",
+                mandatory = _("Open · Hold to select"),
+                _folder_item = item,
+            })
+        end
+        if #picker_items == 0 then
+            table.insert(rows, {
+                text = _("(No subfolders inside this folder)"),
+                mandatory = "",
+                _picker_action = "noop",
+            })
+        end
+        if picker_next_token and picker_next_token ~= "" then
+            table.insert(rows, {
+                text = _("Load More Folders…"),
+                mandatory = _("Next page"),
+                _picker_action = "load_more",
+            })
+        end
+        return rows
+    end
+
+    local picker_menu
+    local function refreshPickerMenu()
+        if not picker_menu then
+            return
+        end
+        picker_menu:switchItemTable(
+            string.format(_("Pick %s Folder (Google Drive)"), kind_label),
+            buildPickerRows(),
+            1,
+            nil,
+            formatPickerBreadcrumb()
+        )
+    end
+
+    local function loadPickerFolder(append)
+        local top = picker_stack[#picker_stack]
+        if not append and browser.folder_cache then
+            local ckey = "sub|" .. tostring(top.id) .. "|" .. tostring(browser.config:get("auth_mode") or "oauth")
+            local cached = browser.folder_cache[ckey]
+            if cached and (os.time() - (cached.cached_at or 0)) < FOLDER_CACHE_TTL then
+                picker_items = cached.items
+                picker_next_token = cached.next_page_token
+                refreshPickerMenu()
+                return
+            end
+        end
+
+        browser:_runOnline(function()
+            local loading = InfoMessage:new{
+                text = _("Loading Google Drive folders…"),
+            }
+            UIManager:show(loading)
+            local function fetch()
+                local token = append and picker_next_token or nil
+                local res, err = browser.api:listSubfolders(top.id, token)
+                UIManager:close(loading)
+                if not res then
+                    UIManager:show(InfoMessage:new{
+                        text = _("Failed to load folders:\n") .. tostring(err),
+                    })
+                    return
+                end
+                if append then
+                    for _, it in ipairs(res.items) do
+                        table.insert(picker_items, it)
+                    end
+                else
+                    picker_items = res.items
+                end
+                picker_next_token = res.next_page_token
+                if browser.folder_cache then
+                    local ckey = "sub|" .. tostring(top.id) .. "|" .. tostring(browser.config:get("auth_mode") or "oauth")
+                    browser.folder_cache[ckey] = {
+                        items = picker_items,
+                        next_page_token = picker_next_token,
+                        cached_at = os.time(),
+                    }
+                end
+                refreshPickerMenu()
+            end
+            UIManager:nextTick(fetch)
+        end)
+    end
+
+    local function onPickerSelect(row)
+        if not row then
+            return
+        end
+        if row._picker_action == "confirm_current" then
+            local top = picker_stack[#picker_stack]
+            if top then
+                selectChosenFolder(top.id, top.name)
+            end
+        elseif row._picker_action == "parent" then
+            if #picker_stack > 1 then
+                table.remove(picker_stack)
+                loadPickerFolder(false)
+            end
+        elseif row._picker_action == "load_more" then
+            loadPickerFolder(true)
+        elseif row._folder_item then
+            table.insert(picker_stack, { id = row._folder_item.id, name = row._folder_item.name })
+            loadPickerFolder(false)
+        end
+    end
+
+    local function onPickerHold(row)
+        if row and row._folder_item then
+            local f = row._folder_item
+            selectChosenFolder(f.id, f.name)
+        elseif row and row._picker_action == "confirm_current" then
+            local top = picker_stack[#picker_stack]
+            if top then
+                selectChosenFolder(top.id, top.name)
+            end
+        end
+    end
+
+    picker_menu = Menu:new{
+        title = string.format(_("Pick %s Folder (Google Drive)"), kind_label),
+        subtitle = formatPickerBreadcrumb(),
+        item_table = {},
+        is_borderless = true,
+        is_popout = false,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+        single_line = true,
+        multilines_forced = false,
+        onMenuSelect = function(_, row)
+            onPickerSelect(row)
+        end,
+        onMenuHold = function(_, row)
+            onPickerHold(row)
+        end,
+        close_callback = function()
+            if browser.picker_menu == picker_menu then
+                browser.picker_menu = nil
+            end
+        end,
+    }
+    picker_menu.picker_stack = picker_stack
+    picker_menu._pickerOnSelect = onPickerSelect
+    picker_menu._pickerOnHold = onPickerHold
+    self.picker_menu = picker_menu
+    UIManager:show(picker_menu)
+    loadPickerFolder(false)
+    return picker_menu
+end
+
+function Browser:promptLibraryFolderLink(kind)
+    local norm_kind = (kind == "audiobooks" or kind == "audio") and "audiobooks" or "books"
+    local kind_label = (norm_kind == "audiobooks") and _("Audiobooks") or _("Books")
+    local existing = self.config:getLibraryFolder(norm_kind)
+    local dlg
+    dlg = InputDialog:new{
+        title = string.format(_("Set Library %s Folder URL / ID"), kind_label),
+        description = _("Paste a Google Drive folder URL, raw Folder ID, or 'root' for entire My Drive."),
+        input = existing and existing.id or "",
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showLibraryFoldersMenu()
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    is_enter_default = true,
+                    callback = function()
+                        local raw = dlg:getInputText()
+                        UIManager:close(dlg)
+                        local parsed, err = Config.parseFolderId(raw)
+                        if not parsed then
+                            UIManager:show(InfoMessage:new{ text = tostring(err) })
+                            return
+                        end
+                        local folder_name = (parsed == "root") and "My Drive"
+                            or (norm_kind == "audiobooks" and "Google Drive Audiobooks" or "Google Drive Books")
+                        if parsed ~= "root" and self.api and self.config:isConfigured()
+                            and (not NetworkMgr or not NetworkMgr.isOnline or NetworkMgr:isOnline()) then
+                            local meta = self.api:getFileMetadata(parsed)
+                            if meta and meta.name and meta.name ~= "" then
+                                folder_name = meta.name
+                            end
+                        end
+                        self.config:setLibraryFolder(norm_kind, parsed, folder_name)
+                        LibraryHook.refreshFileManager()
+                        UIManager:show(InfoMessage:new{
+                            text = string.format(_("Library %s folder set to:\n%s"), kind_label, folder_name),
+                            timeout = 2,
+                        })
+                        self:showLibraryFoldersMenu()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
+function Browser:showLibraryLocationMenu()
+    local current_mount = Config.trim(self.config:get("library_mount_dir") or "")
+    local active_fm_dir = LibraryHook.getCurrentFileManagerPath()
+    local target_dir = LibraryHook.getTargetDir(self.config)
+    local dlg
+    dlg = ButtonDialog:new{
+        title = _("Library Folders Location\nCurrently shown in:\n") .. (target_dir ~= "" and target_dir or _("(Default Home folder)")),
+        buttons = {
+            {
+                {
+                    text = _("Auto: KOReader Home Folder (Default)") .. (current_mount == "" and " ✓" or ""),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("library_mount_dir", "")
+                        LibraryHook.refreshFileManager()
+                        self:showLibraryFoldersMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = active_fm_dir and (_("Use Current Folder: ") .. active_fm_dir) or _("Use Current Folder (open File Browser first)"),
+                    enabled = active_fm_dir ~= nil and active_fm_dir ~= "",
+                    callback = function()
+                        UIManager:close(dlg)
+                        if active_fm_dir then
+                            self.config:set("library_mount_dir", active_fm_dir)
+                            LibraryHook.refreshFileManager()
+                        end
+                        self:showLibraryFoldersMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Enter Custom Device Path…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        local idlg
+                        idlg = InputDialog:new{
+                            title = _("Custom Library Mount Folder"),
+                            description = _("Local directory on device where the two Drive folders should appear (blank = KOReader Home folder)."),
+                            input = target_dir,
+                            buttons = {
+                                {
+                                    {
+                                        text = _("Cancel"),
+                                        id = "close",
+                                        callback = function()
+                                            UIManager:close(idlg)
+                                            self:showLibraryFoldersMenu()
+                                        end,
+                                    },
+                                    {
+                                        text = _("Save"),
+                                        is_enter_default = true,
+                                        callback = function()
+                                            local p = LibraryHook.normalizePath(idlg:getInputText())
+                                            UIManager:close(idlg)
+                                            self.config:set("library_mount_dir", p)
+                                            LibraryHook.refreshFileManager()
+                                            self:showLibraryFoldersMenu()
+                                        end,
+                                    },
+                                },
+                            },
+                        }
+                        UIManager:show(idlg)
+                        idlg:onShowKeyboard()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+end
+
+function Browser:showLibraryFoldersMenu()
+    local books = self.config:getLibraryFolder("books")
+    local audio = self.config:getLibraryFolder("audiobooks")
+    local visible = self.config:get("library_show_folders") ~= false
+    local target_dir = LibraryHook.getTargetDir(self.config)
+    local dlg
+    dlg = ButtonDialog:new{
+        title = string.format(
+            _("Library Tab Folders\nShown in: %s\nBooks: %s\nAudiobooks: %s"),
+            target_dir ~= "" and target_dir or _("(Home folder)"),
+            books and books.name or _("Not selected"),
+            audio and audio.name or _("Not selected")
+        ),
+        buttons = {
+            {
+                {
+                    text = _("Show in Library Tab: ") .. (visible and _("ON") or _("OFF")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("library_show_folders", not visible)
+                        LibraryHook.refreshFileManager()
+                        self:showLibraryFoldersMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("📚 Select Books Folder from Drive…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:openFolderPicker("books")
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Books URL / ID…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptLibraryFolderLink("books")
+                    end,
+                },
+                {
+                    text = _("Clear Books"),
+                    enabled = books ~= nil,
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:clearLibraryFolder("books")
+                        LibraryHook.refreshFileManager()
+                        self:showLibraryFoldersMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("🎧 Select Audiobooks Folder from Drive…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:openFolderPicker("audiobooks")
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Audiobooks URL / ID…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptLibraryFolderLink("audiobooks")
+                    end,
+                },
+                {
+                    text = _("Clear Audio"),
+                    enabled = audio ~= nil,
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:clearLibraryFolder("audiobooks")
+                        LibraryHook.refreshFileManager()
+                        self:showLibraryFoldersMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Library Location: ") .. (Config.trim(self.config:get("library_mount_dir") or "") == "" and _("Home Folder") or target_dir),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showLibraryLocationMenu()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+end
+
+function Browser:showLibraryEntryDialog(item)
+    if not item or not item._gds_library_kind then
+        return
+    end
+    local kind = item._gds_library_kind
+    local label = item._gds_folder_name or ((kind == "audiobooks") and _("Google Drive Audiobooks") or _("Google Drive Books"))
+    local kind_desc = (kind == "audiobooks") and _("Google Drive Audiobooks Folder") or _("Google Drive Books Folder")
+    local buttons = {
+        {
+            {
+                text = _("Open Folder"),
+                callback = function()
+                    UIManager:close(self._lib_entry_dlg)
+                    self:openLibraryFolder(kind)
+                end,
+            },
+        },
+    }
+    if kind == "audiobooks" and self.audio_ui and self.audio_ui.engine:currentTrack() then
+        table.insert(buttons, {
+            {
+                text = _("🎧 Now Playing"),
+                callback = function()
+                    UIManager:close(self._lib_entry_dlg)
+                    self.audio_ui:showNowPlaying()
+                end,
+            },
+        })
+    end
+    table.insert(buttons, {
+        {
+            text = _("Change Google Drive Folder…"),
+            callback = function()
+                UIManager:close(self._lib_entry_dlg)
+                self:openFolderPicker(kind)
+            end,
+        },
+    })
+    table.insert(buttons, {
+        {
+            text = _("Manage Library Tab Folders…"),
+            callback = function()
+                UIManager:close(self._lib_entry_dlg)
+                self:showLibraryFoldersMenu()
+            end,
+        },
+    })
+    table.insert(buttons, {
+        {
+            text = _("Remove from Library Tab"),
+            callback = function()
+                UIManager:close(self._lib_entry_dlg)
+                self.config:clearLibraryFolder(kind)
+                LibraryHook.refreshFileManager()
+            end,
+        },
+    })
+    self._lib_entry_dlg = ButtonDialog:new{
+        title = label .. "\n" .. kind_desc,
+        buttons = buttons,
+    }
+    UIManager:show(self._lib_entry_dlg)
 end
 
 return Browser

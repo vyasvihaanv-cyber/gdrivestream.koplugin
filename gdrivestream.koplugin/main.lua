@@ -17,6 +17,7 @@ local ProgressStore = require("gds_progress")
 local Browser = require("gds_browser")
 local Audio = require("gds_audio")
 local AudioUI = require("gds_audio_ui")
+local LibraryHook = require("gds_library_hook")
 
 local GDriveStream = WidgetContainer:extend{
     name = "gdrivestream",
@@ -36,6 +37,7 @@ function GDriveStream:_getPluginDir()
 end
 
 function GDriveStream:init()
+    self._closed = false
     self.plugin_dir = self:_getPluginDir()
     self.config = Config:new()
     self.api = DriveAPI:new(self.config)
@@ -66,6 +68,8 @@ function GDriveStream:init()
         end
     end
 
+    LibraryHook.install(self)
+
     self:onDispatcherRegisterActions()
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
@@ -82,6 +86,18 @@ function GDriveStream:onDispatcherRegisterActions()
             category = "none",
             event = "OpenGDriveStream",
             title = _("Google Drive Stream: Browse"),
+            general = true,
+        })
+        Dispatcher:registerAction("gdrivestream_open_books", {
+            category = "none",
+            event = "OpenGDriveLibraryBooks",
+            title = _("Google Drive Stream: Open Library Books Folder"),
+            general = true,
+        })
+        Dispatcher:registerAction("gdrivestream_open_audiobooks", {
+            category = "none",
+            event = "OpenGDriveLibraryAudio",
+            title = _("Google Drive Stream: Open Library Audiobooks Folder"),
             general = true,
         })
         Dispatcher:registerAction("gdrivestream_purge", {
@@ -163,6 +179,16 @@ function GDriveStream:onOpenGDriveStream()
     return true
 end
 
+function GDriveStream:onOpenGDriveLibraryBooks()
+    self.browser:openLibraryFolder("books")
+    return true
+end
+
+function GDriveStream:onOpenGDriveLibraryAudio()
+    self.browser:openLibraryFolder("audiobooks")
+    return true
+end
+
 function GDriveStream:onPurgeGDriveRamBuffer()
     RamBuffer.purgeAll()
     UIManager:show(InfoMessage:new{
@@ -182,6 +208,13 @@ function GDriveStream:addToMainMenu(menu_items)
                 keep_menu_open = false,
                 callback = function()
                     self.browser:open()
+                end,
+            },
+            {
+                text = _("Library Tab Folders (Books & Audio)…"),
+                keep_menu_open = false,
+                callback = function()
+                    self.browser:showLibraryFoldersMenu()
                 end,
             },
             {
@@ -339,6 +372,7 @@ function GDriveStream:onExit()
 end
 
 function GDriveStream:onCloseWidget()
+    self._closed = true
     if self.browser and self.browser.web_setup then
         self.browser.web_setup:stop()
     end
