@@ -167,7 +167,7 @@ function NowPlayingScreen:_computeViewModel(content_w)
         time_summary = pos_label .. "   ·   " .. (pct_label ~= "" and (pct_label .. "   ·   ") or "") .. tot_label .. "   ·   " .. speed_or_vol,
         play_label = playing and _("Pause") or _("Play"),
         vol_label = vol_btn,
-        sleep_label = st.sleep_at and _("Timer On") or _("Sleep"),
+        sleep_label = (st.sleep_at or st.sleep_track) and _("Timer On") or _("Sleep"),
         tracks_label = (st.track_count or 0) > 1 and string.format(_("Tracks (%d)"), st.track_count) or _("Tracks"),
     }
 end
@@ -328,6 +328,12 @@ function NowPlayingScreen:_buildLayout()
         refresh = function()
             self:refreshView()
         end,
+        bookmarks = function()
+            if ui and ui.showBookmarks then
+                self:close()
+                ui:showBookmarks()
+            end
+        end,
         stop = function()
             self:close()
             if ui and ui.stopAndForget then
@@ -456,13 +462,15 @@ function NowPlayingScreen:_buildLayout()
         tracks_box,
     }
 
-    local w3 = math.floor((content_w - 2 * gap) / 3)
+    local w3 = math.floor((content_w - 3 * gap) / 4)
     local util_row2 = HorizontalGroup:new{
-        self:_makeButtonBox("refresh", _("Refresh"), w3, row3_h, 18, false),
+        self:_makeButtonBox("bookmarks", _("Bookmarks"), w3, row3_h, 17, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("stop", _("Stop & Forget"), w3, row3_h, 18, false),
+        self:_makeButtonBox("refresh", _("Refresh"), w3, row3_h, 17, false),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 18, false),
+        self:_makeButtonBox("stop", _("Stop"), w3, row3_h, 17, false),
+        HorizontalSpan:new{ width = gap },
+        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 17, false),
     }
 
     local title_w = TextBoxWidget:new{
@@ -538,6 +546,8 @@ function NowPlayingScreen:_buildLayout()
     self:_registerZone("tracks", x, row2_y, w4, row2_h, action_fns.tracks)
 
     x = pad_x
+    self:_registerZone("bookmarks", x, row3_y, w3, row3_h, action_fns.bookmarks)
+    x = x + w3 + gap
     self:_registerZone("refresh", x, row3_y, w3, row3_h, action_fns.refresh)
     x = x + w3 + gap
     self:_registerZone("stop", x, row3_y, w3, row3_h, action_fns.stop)

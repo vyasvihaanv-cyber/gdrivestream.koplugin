@@ -46,6 +46,8 @@ Config.DEFAULTS = {
     audio_rewind_seconds = 10,      -- Auto-rewind when resuming a saved position
     audio_speed = 1.0,              -- Playback speed (needs a player that supports it)
     audio_bitrate_kbps = 64,        -- Fallback bitrate for time estimates when it cannot be detected
+    audio_smart_rewind = true,      -- Rewind a few seconds when resuming after a long pause
+    audio_bookmarks = {},           -- Named listening positions keyed by audiobook key (numbers/text only)
     audio_progress = {},            -- Tiny listening positions keyed by Drive file/folder ID (numbers only, never audio)
 
     -- Library tab folders (virtual Books & Audiobooks folders inside KOReader File Browser home)
@@ -410,6 +412,47 @@ function Config:saveAudioProgress(key, rec)
         end
     end
     self:set("audio_progress", all)
+end
+
+--- Audiobook bookmarks (metadata only). Newest last; capped per audiobook.
+function Config:getAudioBookmarks(key)
+    local all = self:get("audio_bookmarks")
+    if type(all) ~= "table" or not key or type(all[key]) ~= "table" then
+        return {}
+    end
+    return all[key]
+end
+
+function Config:addAudioBookmark(key, bm)
+    if not key or type(bm) ~= "table" then
+        return nil
+    end
+    local all = self:get("audio_bookmarks")
+    if type(all) ~= "table" then
+        all = {}
+    end
+    local list = type(all[key]) == "table" and all[key] or {}
+    bm.created_at = bm.created_at or os.time()
+    table.insert(list, bm)
+    while #list > 50 do
+        table.remove(list, 1)
+    end
+    all[key] = list
+    self:set("audio_bookmarks", all)
+    return #list
+end
+
+function Config:removeAudioBookmark(key, idx)
+    local all = self:get("audio_bookmarks")
+    if type(all) ~= "table" or not key or type(all[key]) ~= "table" or not all[key][idx] then
+        return false
+    end
+    table.remove(all[key], idx)
+    if #all[key] == 0 then
+        all[key] = nil
+    end
+    self:set("audio_bookmarks", all)
+    return true
 end
 
 function Config:clearAudioProgress(key)

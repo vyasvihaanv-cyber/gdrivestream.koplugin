@@ -3199,6 +3199,46 @@ print("[TEST 20] Volume slider")
     package.loaded["gds_volume_slider"] = nil
 end)()
 
+-- TEST 21: bookmarks, smart rewind, sleep-at-end-of-track, ranged slider
+print("[TEST 21] Bookmarks / smart rewind / sleep end-of-track")
+;(function()
+    local c = Config:new{ settings_path = test_root .. "/settings/bm_cfg.lua" }
+    assert_eq(#c:getAudioBookmarks("B1"), 0, "no bookmarks initially")
+    c:addAudioBookmark("B1", { track_index = 2, pos_seconds = 90, name = "Ch 2" })
+    c:addAudioBookmark("B1", { track_index = 3, pos_seconds = 5 })
+    assert_eq(#c:getAudioBookmarks("B1"), 2, "two bookmarks stored")
+    assert_eq(c:getAudioBookmarks("B1")[1].name, "Ch 2", "bookmark name kept")
+    for i = 1, 60 do c:addAudioBookmark("B2", { track_index = 1, pos_seconds = i }) end
+    assert_eq(#c:getAudioBookmarks("B2"), 50, "bookmarks capped at 50 per audiobook")
+    assert_eq(c:getAudioBookmarks("B2")[1].pos_seconds, 11, "oldest bookmarks dropped first")
+    assert_true(c:removeAudioBookmark("B1", 1), "remove bookmark")
+    assert_eq(#c:getAudioBookmarks("B1"), 1, "one bookmark left")
+    assert_true(not c:removeAudioBookmark("B1", 9), "remove missing bookmark is false")
+
+    assert_eq(Audio.smartRewindSeconds(10), 0, "short pause: no rewind")
+    assert_eq(Audio.smartRewindSeconds(120), 5, "medium pause: 5s")
+    assert_eq(Audio.smartRewindSeconds(1800), 10, "long pause: 10s")
+    assert_eq(Audio.smartRewindSeconds(7200), 20, "very long pause: 20s")
+
+    local e = Audio:new{ config = c }
+    e:setSleepTimer("track")
+    assert_true(e.sleep_end_of_track == true, "end-of-track sleep armed")
+    assert_true(e:getStatus().sleep_track == true, "status exposes end-of-track sleep")
+    e:setSleepTimer(0)
+    assert_true(not e.sleep_end_of_track, "timer off clears end-of-track sleep")
+
+    package.loaded["gds_volume_slider"] = nil
+    local saved = {}
+    local function stub(name, mod) saved[name] = package.preload[name]; package.loaded[name] = nil; package.preload[name] = mod end
+    stub("ui/widget/buttontable", function() return { new = function(_, o) return o end } end)
+    stub("ui/widget/progresswidget", function() return { new = function(_, o) return o end } end)
+    local Slider = require("gds_volume_slider")
+    assert_eq(Slider.pctFromX(200, 100, 200, 0, 180), 90, "ranged slider midpoint")
+    assert_eq(Slider.pctFromX(999, 100, 200, 0, 180), 180, "ranged slider clamps to max")
+    for name, v in pairs(saved) do package.preload[name] = v end
+    package.loaded["gds_volume_slider"] = nil
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

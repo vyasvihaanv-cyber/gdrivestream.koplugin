@@ -630,9 +630,50 @@ function AudioUI:showSpeedMenu()
     UIManager:show(dlg)
 end
 
+function AudioUI:_refreshNowPlaying()
+    local np = self.now_playing_screen
+    if np and not np._closed and np.refreshView then
+        pcall(function() np:refreshView() end)
+    end
+end
+
 function AudioUI:showSleepMenu()
     self:_closePopupDialog()
     local engine = self.engine
+    local ok_sl, Slider = pcall(require, "gds_volume_slider")
+    if ok_sl and Slider then
+        local st = engine:getStatus()
+        local cur = 0
+        if st.sleep_at then
+            cur = math.max(1, math.ceil((st.sleep_at - os.time()) / 60))
+        end
+        local ok_new, dlg = pcall(function()
+            return Slider:new{
+                title = _("Sleep timer"),
+                unit = _(" min"),
+                value = cur,
+                max_value = 180,
+                steps = { -15, -5, 5, 15 },
+                extra_buttons = {
+                    { text = _("Off"), callback = function(sl) sl:_setValue(0, true) end },
+                    { text = _("End of track"), callback = function(sl)
+                        engine:setSleepTimer("track")
+                        sl:onClose()
+                        self:_refreshNowPlaying()
+                    end },
+                },
+                on_change = function(minutes)
+                    engine:setSleepTimer(minutes)
+                    self:_refreshNowPlaying()
+                end,
+            }
+        end)
+        if ok_new and dlg then
+            self.dialog = dlg
+            UIManager:show(dlg)
+            return
+        end
+    end
     local row = {}
     for _i, m in ipairs({ 15, 30, 45, 60, 90 }) do
         table.insert(row, {
@@ -650,6 +691,13 @@ function AudioUI:showSleepMenu()
             row,
             {
                 {
+                    text = _("End of track"),
+                    callback = function()
+                        engine:setSleepTimer("track")
+                        self:showNowPlaying()
+                    end,
+                },
+                {
                     text = _("Off"),
                     callback = function()
                         engine:setSleepTimer(0)
@@ -661,6 +709,73 @@ function AudioUI:showSleepMenu()
     }
     self.dialog = dlg
     UIManager:show(dlg)
+end
+
+local function fmtClock(sec)
+    sec = math.max(0, math.floor(tonumber(sec) or 0))
+    local h = math.floor(sec / 3600)
+    local m = math.floor((sec % 3600) / 60)
+    local s = sec % 60
+    if h > 0 then
+        return string.format("%d:%02d:%02d", h, m, s)
+    end
+    return string.format("%d:%02d", m, s)
+end
+AudioUI.fmtClock = fmtClock
+
+--- Bookmarks list: first row adds one at the current position; tap jumps; hold deletes.
+function AudioUI:showBookmarks()
+    self:_closePopupDialog()
+    local engine = self.engine
+    if not engine:currentTrack() then
+        UIManager:show(InfoMessage:new{ text = _("Nothing is playing.") })
+        return
+    end
+    local items = {
+        { text = _("+ Add bookmark at current position"), _add = true },
+    }
+    local list = engine:getBookmarks()
+    for i = #list, 1, -1 do
+        local bm = list[i]
+        local label = bm.name or string.format("%s %s", fmtClock(bm.pos_seconds), tostring(bm.track_name or ""))
+        table.insert(items, {
+            text = label,
+            mandatory = (#engine.tracks > 1 and ("#" .. tostring(bm.track_index) .. "  ") or "") .. fmtClock(bm.pos_seconds),
+            _bm = bm,
+            _idx = i,
+        })
+    end
+    local menu
+    menu = Menu:new{
+        title = _("Bookmarks (hold to delete)"),
+        item_table = items,
+        is_borderless = true,
+        is_popout = false,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+        onMenuSelect = function(_menu, row)
+            if not row then return end
+            UIManager:close(menu)
+            if row._add then
+                local bm, err = engine:addBookmark()
+                UIManager:show(InfoMessage:new{
+                    text = bm and string.format(_("Bookmarked at %s"), fmtClock(bm.pos_seconds)) or tostring(err),
+                    timeout = 2,
+                })
+            elseif row._bm then
+                self:_act(function() return engine:jumpToBookmark(row._bm) end)
+            end
+        end,
+        onMenuHold = function(_menu, row)
+            if row and row._idx and self.config and self.config.removeAudioBookmark then
+                UIManager:close(menu)
+                self.config:removeAudioBookmark(engine.key, row._idx)
+                UIManager:show(InfoMessage:new{ text = _("Bookmark deleted."), timeout = 2 })
+            end
+            return true
+        end,
+    }
+    UIManager:show(menu)
 end
 
 function AudioUI:showTrackList()

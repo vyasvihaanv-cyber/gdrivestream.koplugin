@@ -883,6 +883,7 @@ function Audio:getStatus()
         volume = self:getVolume(),
         seekable = self:canSeek(),
         sleep_at = self.sleep_at,
+        sleep_track = self.sleep_end_of_track and true or nil,
         error = self.last_error,
         notice = self.notice,
     }
@@ -1211,6 +1212,19 @@ function Audio:_startStream(index, opts)
 end
 
 function Audio:_onTrackFinished()
+    if self.sleep_end_of_track then
+        -- "Sleep at end of track": stop here but leave the next track ready to resume.
+        self.sleep_end_of_track = false
+        local nxt = math.min(self.index + 1, #self.tracks)
+        self:_teardownStream(true)
+        self.index = nxt
+        self.resume_seconds = 0
+        self:_saveProgress()
+        self:_allowStandby()
+        self.state = "idle"
+        self:_emit("info", "Sleep timer: stopped at end of track.")
+        return
+    end
     if self.index < #self.tracks then
         local nxt = self.index + 1
         self:_teardownStream(true)
@@ -1515,6 +1529,7 @@ function Audio:pause()
         self.handle:pause()
     end
     self.state = "paused"
+    self.paused_at = self.now_fn()
     self:_unschedule(self._tick_fn)
     self:_saveProgress(true)
     if self.bt_watcher and (not self.config or self.config:get("audio_bt_avrcp") ~= false) then
@@ -1523,12 +1538,34 @@ function Audio:pause()
     return true
 end
 
+--- Seconds to rewind when resuming after `paused_for` seconds of pause.
+function Audio.smartRewindSeconds(paused_for)
+    paused_for = tonumber(paused_for) or 0
+    if paused_for < 30 then
+        return 0
+    elseif paused_for < 300 then
+        return 5
+    elseif paused_for < 3600 then
+        return 10
+    end
+    return 20
+end
+
 function Audio:resume()
     if self.state == "paused" and self.handle then
         self:_unschedule(self._bt_poll_fn)
         self.handle:resume()
         self.state = "playing"
         self:_schedule(TICK_SECONDS, self._tick_fn)
+        local back = Audio.smartRewindSeconds(self.paused_at and (self.now_fn() - self.paused_at) or 0)
+        self.paused_at = nil
+        if back > 0 and (not self.config or self.config:get("audio_smart_rewind") ~= false) then
+            pcall(function()
+                if self:canSeek() and self:getPositionSeconds() > back then
+                    self:seekRelative(-back)
+                end
+            end)
+        end
         return true
     end
     if (self.state == "error" or self.state == "finished" or self.state == "idle") and self:currentTrack() then
@@ -1555,6 +1592,7 @@ function Audio:stop(save)
     self:_unschedule(self._sleep_fn)
     self:_stopBluetoothWatcher()
     self.sleep_at = nil
+    self.sleep_end_of_track = false
     self:_teardownStream()
     self:_allowStandby()
     self.state = "idle"
@@ -1620,6 +1658,44 @@ function Audio:jumpToTrack(index)
     return self:_startStream(index, { start_byte = 0 })
 end
 
+--- Save a bookmark at the current position. Returns bookmark table or nil, err.
+function Audio:addBookmark(name)
+    local track = self:currentTrack()
+    if not self.key or not self.config or not track then
+        return nil, "Nothing is playing"
+    end
+    local pos = math.floor(self:getPositionSeconds())
+    local bm = {
+        track_index = self.index,
+        track_name = track.name,
+        pos_seconds = pos,
+        name = (name and name ~= "") and name or nil,
+    }
+    self.config:addAudioBookmark(self.key, bm)
+    return bm
+end
+
+function Audio:getBookmarks()
+    if not self.key or not self.config then
+        return {}
+    end
+    return self.config:getAudioBookmarks(self.key)
+end
+
+--- Jump to a saved bookmark (may switch track).
+function Audio:jumpToBookmark(bm)
+    if type(bm) ~= "table" or not bm.track_index or bm.track_index < 1 or bm.track_index > #self.tracks then
+        return nil, "Bookmark is no longer valid for this audiobook"
+    end
+    if bm.track_index == self.index then
+        return self:seekTo(tonumber(bm.pos_seconds) or 0)
+    end
+    self:_teardownStream()
+    self.index = bm.track_index
+    self:_saveProgress(true)
+    return self:_startStream(bm.track_index, { start_seconds = tonumber(bm.pos_seconds) or 0 })
+end
+
 function Audio:getVolume()
     if self.handle and self.handle.get_volume then
         return self.handle:get_volume()
@@ -1658,6 +1734,11 @@ end
 function Audio:setSleepTimer(minutes)
     self:_unschedule(self._sleep_fn)
     self.sleep_at = nil
+    self.sleep_end_of_track = false
+    if minutes == "track" then
+        self.sleep_end_of_track = true
+        return
+    end
     minutes = tonumber(minutes) or 0
     if minutes > 0 then
         self.sleep_at = self.now_fn() + minutes * 60

@@ -33,38 +33,58 @@ end
 local VolumeSlider = InputContainer:extend{
     name = "gdrivestream_volume_slider",
     title = "Volume",
-    value = 100,       -- 0..100
+    value = 100,       -- 0..max
+    max_value = 100,
+    min_value = 0,
+    unit = "%",
+    steps = { -10, -5, 5, 10 },
+    extra_buttons = nil, -- optional second-row buttons; each callback(slider)
     on_change = nil,   -- function(pct) applied on commit
 }
 
-local function clampPct(v)
-    v = tonumber(v) or 0
-    if v < 0 then return 0 end
-    if v > 100 then return 100 end
+local function clampTo(v, lo, hi)
+    v = tonumber(v) or lo
+    if v < lo then return lo end
+    if v > hi then return hi end
     return math.floor(v + 0.5)
 end
 
-function VolumeSlider.pctFromX(x, bar_x, bar_w)
+--- Map an x coordinate on the bar to a value in [min_value, max_value].
+function VolumeSlider.pctFromX(x, bar_x, bar_w, min_value, max_value)
     if not bar_w or bar_w <= 0 then
         return nil
     end
-    return clampPct(((x - bar_x) / bar_w) * 100)
+    min_value = min_value or 0
+    max_value = max_value or 100
+    local frac = (x - bar_x) / bar_w
+    if frac < 0 then frac = 0 elseif frac > 1 then frac = 1 end
+    return clampTo(min_value + frac * (max_value - min_value), min_value, max_value)
+end
+
+function VolumeSlider:_frac()
+    local span = self.max_value - self.min_value
+    if span <= 0 then return 0 end
+    return (self.value - self.min_value) / span
+end
+
+function VolumeSlider:_labelText()
+    return string.format("%s: %d%s", self.title, self.value, self.unit or "")
 end
 
 function VolumeSlider:init()
-    self.value = clampPct(self.value)
+    self.value = clampTo(self.value, self.min_value, self.max_value)
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local pad = scale(16)
     local inner_w = math.floor(sw * 0.8) - 2 * pad
 
     self.label = TextWidget:new{
-        text = string.format("%s: %d%%", self.title, self.value),
+        text = self:_labelText(),
         face = Font:getFace("tfont", 22),
     }
     self.bar = ProgressWidget:new{
         width = inner_w,
         height = scale(40),
-        percentage = self.value / 100,
+        percentage = self:_frac(),
         margin_h = 0,
         margin_v = 0,
         radius = 0,
@@ -78,23 +98,35 @@ function VolumeSlider:init()
             self:_setValue(self.value + delta, true)
         end
     end
+    local step_row = {}
+    for _i, d in ipairs(self.steps) do
+        step_row[#step_row + 1] = {
+            text = (d > 0 and "+" or "") .. tostring(d),
+            callback = step(d),
+        }
+    end
+    local rows = { step_row }
+    local row2 = {}
+    if self.extra_buttons then
+        for _i, b in ipairs(self.extra_buttons) do
+            row2[#row2 + 1] = {
+                text = b.text,
+                callback = function() b.callback(self) end,
+            }
+        end
+    else
+        row2 = {
+            { text = _("Mute"), callback = function() self:_setValue(self.min_value, true) end },
+            { text = _("50%"), callback = function() self:_setValue(math.floor((self.min_value + self.max_value) / 2), true) end },
+            { text = _("Max"), callback = function() self:_setValue(self.max_value, true) end },
+        }
+    end
+    row2[#row2 + 1] = { text = _("Close"), callback = function() self:onClose() end }
+    rows[#rows + 1] = row2
     self.buttons = ButtonTable:new{
         width = inner_w,
         show_parent = self,
-        buttons = {
-            {
-                { text = "-10", callback = step(-10) },
-                { text = "-5", callback = step(-5) },
-                { text = "+5", callback = step(5) },
-                { text = "+10", callback = step(10) },
-            },
-            {
-                { text = _("Mute"), callback = function() self:_setValue(0, true) end },
-                { text = _("50%"), callback = function() self:_setValue(50, true) end },
-                { text = _("Max"), callback = function() self:_setValue(100, true) end },
-                { text = _("Close"), callback = function() self:onClose() end },
-            },
-        },
+        buttons = rows,
     }
 
     self.frame = FrameContainer:new{
@@ -125,8 +157,8 @@ function VolumeSlider:init()
 end
 
 function VolumeSlider:_refresh()
-    self.label:setText(string.format("%s: %d%%", self.title, self.value))
-    self.bar:setPercentage(self.value / 100)
+    self.label:setText(self:_labelText())
+    self.bar:setPercentage(self:_frac())
     UIManager:setDirty(self, function()
         return "ui", self.frame.dimen
     end)
@@ -139,7 +171,7 @@ function VolumeSlider:_commit()
 end
 
 function VolumeSlider:_setValue(pct, commit)
-    self.value = clampPct(pct)
+    self.value = clampTo(pct, self.min_value, self.max_value)
     self:_refresh()
     if commit then
         self:_commit()
@@ -156,7 +188,7 @@ function VolumeSlider:_onBar(ges)
     if ges.pos.y < d.y - slop or ges.pos.y > d.y + d.h + slop then
         return false
     end
-    local pct = VolumeSlider.pctFromX(ges.pos.x, d.x, d.w)
+    local pct = VolumeSlider.pctFromX(ges.pos.x, d.x, d.w, self.min_value, self.max_value)
     if pct == nil then
         return false
     end
