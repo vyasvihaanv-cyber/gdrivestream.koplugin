@@ -1,0 +1,420 @@
+-- Audiobook sleep screen overlay ("Playing audio") with backlight shutoff
+-- and unlock via Power button or 4 corner buttons pressed in order (1 -> 2 -> 3 -> 4).
+
+local Blitbuffer = require("ffi/blitbuffer")
+local CenterContainer = require("ui/widget/container/centercontainer")
+local Device = require("device")
+local Font = require("ui/font")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local Size = require("ui/size")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local TextWidget = require("ui/widget/textwidget")
+local UIManager = require("ui/uimanager")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
+local logger = require("logger")
+local _ = require("gettext")
+
+local Screen = Device.screen
+
+local AudioSleepScreen = InputContainer:extend{
+    name = "gdrivestream_audio_sleep_screen",
+    covers_fullscreen = true,
+    is_always_active = true,
+}
+
+AudioSleepScreen.CORNER_NAMES = {
+    "Top-Left",
+    "Top-Right",
+    "Bottom-Right",
+    "Bottom-Left",
+}
+
+AudioSleepScreen.SEQUENCE_TIMEOUT = 10
+AudioSleepScreen.KEEPALIVE_INTERVAL = 45
+AudioSleepScreen.active_instance = nil
+
+local function defaultHintText()
+    return _("Unlock: press the power button, or tap the 4 corner buttons in order (1 -> 2 -> 3 -> 4).")
+end
+
+--- Map screen coordinates `(x, y)` into corner index 1..4 (clockwise from top-left) or nil.
+function AudioSleepScreen.detectCorner(x, y, sw, sh, hit_w, hit_h)
+    if type(x) ~= "number" or type(y) ~= "number" or not sw or not sh then
+        return nil
+    end
+    hit_w = hit_w or math.max(96, math.floor(sw * 0.22))
+    hit_h = hit_h or math.max(96, math.floor(sh * 0.18))
+    local left = x <= hit_w
+    local right = x >= (sw - hit_w)
+    local top = y <= hit_h
+    local bottom = y >= (sh - hit_h)
+    if top and left then
+        return 1
+    elseif top and right then
+        return 2
+    elseif bottom and right then
+        return 3
+    elseif bottom and left then
+        return 4
+    end
+    return nil
+end
+
+function AudioSleepScreen:_getPowerD()
+    local dev = self.device or Device
+    if self.power_device ~= nil then
+        return self.power_device
+    end
+    if dev and dev.getPowerDevice then
+        local ok, pd = pcall(function() return dev:getPowerDevice() end)
+        if ok and pd then
+            return pd
+        end
+    end
+    return dev and dev.powerd or nil
+end
+
+function AudioSleepScreen:_scale(n)
+    local scr = self.screen or Screen
+    if scr and scr.scaleBySize then
+        local ok, v = pcall(function() return scr:scaleBySize(n) end)
+        if ok and type(v) == "number" then
+            return v
+        end
+    end
+    return n
+end
+
+function AudioSleepScreen:_makeCornerButton(label, size)
+    return FrameContainer:new{
+        width = size,
+        height = size,
+        bordersize = (Size and Size.border and Size.border.window) or 2,
+        padding = 0,
+        margin = 0,
+        color = Blitbuffer.COLOR_BLACK,
+        background = Blitbuffer.COLOR_WHITE,
+        [1] = CenterContainer:new{
+            dimen = Geom:new{ w = size, h = size },
+            [1] = TextWidget:new{
+                text = label,
+                face = Font:getFace("cfont", 22),
+                fgcolor = Blitbuffer.COLOR_BLACK,
+            },
+        },
+    }
+end
+
+function AudioSleepScreen:init()
+    self.now_fn = self.now_fn or os.time
+    self.device = self.device or Device
+    self.screen = self.screen or Screen
+    self.sw = self.sw or (self.screen and self.screen.getWidth and self.screen:getWidth()) or 1072
+    self.sh = self.sh or (self.screen and self.screen.getHeight and self.screen:getHeight()) or 1448
+    self.btn_size = math.max(52, self:_scale(56))
+    self.hit_w = math.max(self.btn_size + 24, math.floor(self.sw * 0.22))
+    self.hit_h = math.max(self.btn_size + 24, math.floor(self.sh * 0.18))
+    self.unlock_step = 0
+    self.last_tap_at = 0
+    self.fl_was_on = false
+    self.unlocked = false
+    self._keepalive_fn = function()
+        self:_keepAwakeTick()
+    end
+
+    local status_line = ""
+    if self.engine and self.engine.getStatus then
+        local ok, st = pcall(function() return self.engine:getStatus() end)
+        if ok and st then
+            local parts = {}
+            if st.title and st.title ~= "" then
+                table.insert(parts, tostring(st.title))
+            end
+            if st.track_name and st.track_name ~= "" and st.track_name ~= st.title then
+                local prefix = (st.track_count or 1) > 1 and string.format("[%d/%d] ", st.track_index or 1, st.track_count) or ""
+                table.insert(parts, prefix .. tostring(st.track_name))
+            end
+            status_line = table.concat(parts, "\n")
+        end
+    end
+
+    local text_w = math.floor(self.sw * 0.78)
+    self.title_widget = TextWidget:new{
+        text = _("Playing audio"),
+        face = Font:getFace("tfont", 32),
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+    self.subtitle_widget = TextBoxWidget:new{
+        text = status_line,
+        face = Font:getFace("smallinfofont", 18),
+        width = text_w,
+        alignment = "center",
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+    self.hint_widget = TextBoxWidget:new{
+        text = defaultHintText(),
+        face = Font:getFace("smallinfofont", 16),
+        width = text_w,
+        alignment = "center",
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+
+    local span_w = math.max(0, self.sw - 2 * self.btn_size)
+    local top_row = HorizontalGroup:new{
+        self:_makeCornerButton("1", self.btn_size),
+        HorizontalSpan:new{ width = span_w },
+        self:_makeCornerButton("2", self.btn_size),
+    }
+    local bottom_row = HorizontalGroup:new{
+        self:_makeCornerButton("4", self.btn_size),
+        HorizontalSpan:new{ width = span_w },
+        self:_makeCornerButton("3", self.btn_size),
+    }
+
+    local center_h = math.max(120, self.sh - 2 * self.btn_size)
+    local center_items = VerticalGroup:new{
+        align = "center",
+        self.title_widget,
+    }
+    if status_line ~= "" then
+        table.insert(center_items, VerticalSpan:new{ width = self:_scale(14) })
+        table.insert(center_items, self.subtitle_widget)
+    end
+    table.insert(center_items, VerticalSpan:new{ width = self:_scale(22) })
+    table.insert(center_items, self.hint_widget)
+
+    local center_box = CenterContainer:new{
+        dimen = Geom:new{ w = self.sw, h = center_h },
+        [1] = center_items,
+    }
+
+    self.dimen = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
+    self[1] = FrameContainer:new{
+        width = self.sw,
+        height = self.sh,
+        bordersize = 0,
+        padding = 0,
+        margin = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        [1] = VerticalGroup:new{
+            top_row,
+            center_box,
+            bottom_row,
+        },
+    }
+
+    local full = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
+    self.ges_events = {
+        Tap = { GestureRange:new{ ges = "tap", range = full } },
+        Hold = { GestureRange:new{ ges = "hold", range = full } },
+        Swipe = { GestureRange:new{ ges = "swipe", range = full } },
+        Pan = { GestureRange:new{ ges = "pan", range = full } },
+        DoubleTap = { GestureRange:new{ ges = "double_tap", range = full } },
+        TwoFingerTap = { GestureRange:new{ ges = "two_finger_tap", range = full } },
+    }
+    self.key_events = {
+        Power = { { "Power" } },
+        PowerPress = { { "PowerPress" } },
+        PowerRelease = { { "PowerRelease" } },
+        Back = { { "Back" } },
+    }
+end
+
+function AudioSleepScreen:_turnOffBacklight()
+    local powerd = self:_getPowerD()
+    if not powerd then
+        return
+    end
+    local has_fl = true
+    local dev = self.device or Device
+    if dev and dev.hasFrontlight then
+        local ok, v = pcall(function() return dev:hasFrontlight() end)
+        if ok then
+            has_fl = v
+        end
+    end
+    if not has_fl then
+        return
+    end
+    if powerd.isFrontlightOn then
+        local ok, on = pcall(function() return powerd:isFrontlightOn() end)
+        if ok and on then
+            self.fl_was_on = true
+            if powerd.turnOffFrontlight then
+                pcall(function() powerd:turnOffFrontlight() end)
+            end
+        end
+    end
+end
+
+function AudioSleepScreen:_restoreBacklight()
+    if not self.fl_was_on then
+        return
+    end
+    local powerd = self:_getPowerD()
+    self.fl_was_on = false
+    if powerd and powerd.turnOnFrontlight then
+        pcall(function() powerd:turnOnFrontlight() end)
+    end
+end
+
+function AudioSleepScreen:_keepAwakeTick()
+    if self.unlocked then
+        return
+    end
+    local powerd = self:_getPowerD()
+    if powerd and powerd.resetT1Timeout then
+        pcall(function() powerd:resetT1Timeout() end)
+        if UIManager and UIManager.scheduleIn then
+            UIManager:scheduleIn(AudioSleepScreen.KEEPALIVE_INTERVAL, self._keepalive_fn)
+        end
+    end
+end
+
+function AudioSleepScreen:onShow()
+    AudioSleepScreen.active_instance = self
+    self:_turnOffBacklight()
+    local powerd = self:_getPowerD()
+    if powerd and powerd.resetT1Timeout and UIManager and UIManager.scheduleIn then
+        pcall(function() powerd:resetT1Timeout() end)
+        UIManager:scheduleIn(AudioSleepScreen.KEEPALIVE_INTERVAL, self._keepalive_fn)
+    end
+    if UIManager and UIManager.setDirty then
+        UIManager:setDirty(self, "full")
+    end
+    return true
+end
+
+function AudioSleepScreen:_setHint(msg)
+    self._hint_text = msg
+    if self.hint_widget and self.hint_widget.setText then
+        pcall(function() self.hint_widget:setText(msg) end)
+    end
+    if UIManager and UIManager.setDirty then
+        UIManager:setDirty(self, "ui")
+    end
+end
+
+--- Process a single corner index (`1`..`4`) or `nil` (outside corners). Returns true if unlocked.
+function AudioSleepScreen:handleCornerTap(idx)
+    if self.unlocked then
+        return true
+    end
+    local now = self.now_fn()
+    if self.unlock_step > 0 and (now - (self.last_tap_at or 0)) > AudioSleepScreen.SEQUENCE_TIMEOUT then
+        self.unlock_step = 0
+    end
+    if idx == self.unlock_step + 1 then
+        self.unlock_step = idx
+        self.last_tap_at = now
+        if self.unlock_step >= 4 then
+            self:unlock()
+            return true
+        end
+        self:_setHint(string.format(_("Unlock: %d/4 -> tap corner %d (%s)"),
+            self.unlock_step, self.unlock_step + 1, AudioSleepScreen.CORNER_NAMES[self.unlock_step + 1]))
+        return false
+    end
+
+    if idx == 1 then
+        self.unlock_step = 1
+        self.last_tap_at = now
+        self:_setHint(string.format(_("Unlock: 1/4 -> tap corner 2 (%s)"), AudioSleepScreen.CORNER_NAMES[2]))
+    elseif self.unlock_step > 0 then
+        self.unlock_step = 0
+        self.last_tap_at = 0
+        self:_setHint(_("Sequence reset — press Power or tap corners 1 -> 2 -> 3 -> 4."))
+    end
+    return false
+end
+
+function AudioSleepScreen:onTap(_arg, ges)
+    local pos = ges and ges.pos
+    if pos then
+        local idx = AudioSleepScreen.detectCorner(pos.x, pos.y, self.sw, self.sh, self.hit_w, self.hit_h)
+        self:handleCornerTap(idx)
+    end
+    return true
+end
+
+function AudioSleepScreen:onHold() return true end
+function AudioSleepScreen:onSwipe() return true end
+function AudioSleepScreen:onPan() return true end
+function AudioSleepScreen:onDoubleTap() return true end
+function AudioSleepScreen:onTwoFingerTap() return true end
+function AudioSleepScreen:onBack() return true end
+
+function AudioSleepScreen:onPower()
+    logger.dbg("GDriveStream: Unlocking audio sleep screen via Power key")
+    self:unlock()
+    return true
+end
+
+function AudioSleepScreen:onPowerPress()
+    logger.dbg("GDriveStream: Unlocking audio sleep screen via PowerPress")
+    self:unlock()
+    return true
+end
+
+function AudioSleepScreen:onPowerRelease()
+    return true
+end
+
+function AudioSleepScreen:onResume()
+    if self.unlocked then
+        return
+    end
+    -- Unlock cleanly right after KindlePowerD:afterResume() finishes its frontlight pass.
+    if UIManager and UIManager.scheduleIn then
+        UIManager:scheduleIn(0.15, function()
+            if not self.unlocked then
+                self:unlock()
+            end
+        end)
+    else
+        self:unlock()
+    end
+end
+
+function AudioSleepScreen:unlock()
+    if self.unlocked then
+        return
+    end
+    self.unlocked = true
+    if AudioSleepScreen.active_instance == self then
+        AudioSleepScreen.active_instance = nil
+    end
+    if UIManager and UIManager.unschedule then
+        pcall(function() UIManager:unschedule(self._keepalive_fn) end)
+    end
+    self:_restoreBacklight()
+    if UIManager and UIManager.close then
+        UIManager:close(self)
+    end
+    if UIManager and UIManager.setDirty then
+        UIManager:setDirty("all", "ui")
+    end
+    if self.on_unlock then
+        local cb = self.on_unlock
+        self.on_unlock = nil
+        cb()
+    end
+end
+
+function AudioSleepScreen:onCloseWidget()
+    if UIManager and UIManager.unschedule then
+        pcall(function() UIManager:unschedule(self._keepalive_fn) end)
+    end
+    if AudioSleepScreen.active_instance == self then
+        AudioSleepScreen.active_instance = nil
+    end
+    self:_restoreBacklight()
+end
+
+return AudioSleepScreen

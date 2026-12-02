@@ -382,6 +382,34 @@ package.preload["ui/widget/multiinputdialog"] = function()
     function C:onShowKeyboard() end
     return C
 end
+package.preload["ui/widget/container/inputcontainer"] = make_widget_class
+package.preload["ui/widget/container/framecontainer"] = make_widget_class
+package.preload["ui/widget/container/centercontainer"] = make_widget_class
+package.preload["ui/widget/verticalgroup"] = make_widget_class
+package.preload["ui/widget/horizontalgroup"] = make_widget_class
+package.preload["ui/widget/verticalspan"] = make_widget_class
+package.preload["ui/widget/horizontalspan"] = make_widget_class
+package.preload["ui/widget/textwidget"] = function()
+    local C = make_widget_class()
+    function C:setText(t) self.text = t end
+    return C
+end
+package.preload["ui/widget/textboxwidget"] = function()
+    local C = make_widget_class()
+    function C:setText(t) self.text = t end
+    return C
+end
+package.preload["ffi/blitbuffer"] = function()
+    return { COLOR_WHITE = 0, COLOR_BLACK = 15 }
+end
+package.preload["ui/font"] = function()
+    return { getFace = function(_, name, size) return { name = name, size = size } end }
+end
+package.preload["ui/size"] = function()
+    return { border = { window = 2 }, padding = { large = 10 }, margin = { default = 10 } }
+end
+package.preload["ui/geometry"] = make_widget_class
+package.preload["ui/gesturerange"] = make_widget_class
 package.preload["ui/widget/menu"] = function()
     local C = make_widget_class()
     function C:switchItemTable(title, items, _, _, subtitle)
@@ -1484,6 +1512,123 @@ k_engine:stop(true)
 assert_eq(k_cmds[#k_cmds], "stop", "sent stop on stop()")
 assert_eq(MockLFS.attributes(m4b_ram_file), nil, "RAM M4B purged on stop")
 assert_eq(MockLFS.attributes(test_root .. "/audio_dir/kinamp_book.m3u"), nil, "RAM m3u purged on stop")
+
+--------------------------------------------------------------------------------
+-- TEST 8: Audiobook Sleep Screen (backlight off, "Playing audio", corner order & Power)
+--------------------------------------------------------------------------------
+print("[TEST 8] Audiobook Sleep Screen")
+;(function()
+local AudioSleepScreen = require("gds_sleep_screen")
+
+local fl_on = true
+local fl_off_calls, fl_on_calls, t1_resets = 0, 0, 0
+local mock_powerd = {
+    isFrontlightOn = function() return fl_on end,
+    turnOffFrontlight = function() fl_on = false; fl_off_calls = fl_off_calls + 1 end,
+    turnOnFrontlight = function() fl_on = true; fl_on_calls = fl_on_calls + 1 end,
+    resetT1Timeout = function() t1_resets = t1_resets + 1 end,
+}
+
+local s_now = 1000
+local unlock_cb_count = 0
+local fake_audio_ui = {
+    currentTrack = function() return { id = "T1", name = "Chapter 1.mp3" } end,
+    getStatus = function()
+        return { state = "playing", title = "My Audiobook", track_name = "Chapter 1.mp3", track_index = 1, track_count = 3 }
+    end,
+}
+local ss1 = AudioSleepScreen:new{
+    engine = fake_audio_ui,
+    power_device = mock_powerd,
+    now_fn = function() return s_now end,
+    on_unlock = function() unlock_cb_count = unlock_cb_count + 1 end,
+}
+assert_eq(ss1.title_widget.text, "Playing audio", "sleep screen shows 'Playing audio'")
+ss1:onShow()
+assert_false(fl_on, "turns off backlight when sleep screen shown")
+assert_eq(fl_off_calls, 1, "turnOffFrontlight called once")
+assert_true(t1_resets >= 1, "resets Kindle T1 screensaver timeout while awake")
+
+-- Middle tap and wrong-order corner taps do NOT unlock
+ss1:onTap(nil, { pos = { x = 500, y = 700 } }) -- center
+assert_false(ss1.unlocked, "center tap ignored")
+assert_eq(ss1.unlock_step, 0, "step stays 0 on center tap")
+ss1:onTap(nil, { pos = { x = 1050, y = 20 } }) -- corner 2 out of order
+assert_false(ss1.unlocked, "corner 2 before 1 does not advance")
+assert_eq(ss1.unlock_step, 0, "step stays 0")
+
+-- Partial progress (1 -> 2 -> wrong 4 resets cleanly)
+ss1:onTap(nil, { pos = { x = 20, y = 20 } }) -- corner 1 (TL)
+assert_eq(ss1.unlock_step, 1, "corner 1 advances to step 1")
+ss1:onTap(nil, { pos = { x = 1050, y = 20 } }) -- corner 2 (TR)
+assert_eq(ss1.unlock_step, 2, "corner 2 advances to step 2")
+ss1:onTap(nil, { pos = { x = 20, y = 1430 } }) -- corner 4 out of order!
+assert_false(ss1.unlocked, "skipping corner 3 resets sequence")
+assert_eq(ss1.unlock_step, 0, "step reset to 0")
+
+-- Sequence timeout > 10s resets cleanly
+ss1:onTap(nil, { pos = { x = 20, y = 20 } }) -- corner 1
+assert_eq(ss1.unlock_step, 1, "started step 1")
+s_now = s_now + 15
+ss1:onTap(nil, { pos = { x = 1050, y = 20 } }) -- corner 2 after timeout -> treated as wrong step 1
+assert_eq(ss1.unlock_step, 0, "timed-out step resets")
+
+-- Full correct corner order: 1 (TL) -> 2 (TR) -> 3 (BR) -> 4 (BL)
+ss1:onTap(nil, { pos = { x = 20, y = 20 } })     -- 1
+ss1:onTap(nil, { pos = { x = 1050, y = 20 } })   -- 2
+ss1:onTap(nil, { pos = { x = 1050, y = 1430 } }) -- 3
+assert_false(ss1.unlocked, "still locked after 3 corners")
+ss1:onTap(nil, { pos = { x = 20, y = 1430 } })   -- 4
+assert_true(ss1.unlocked, "unlocks on 4th corner in order")
+assert_true(ss1._closed, "closes sleep screen widget on unlock")
+assert_true(fl_on, "restores backlight on unlock")
+assert_eq(fl_on_calls, 1, "turnOnFrontlight called once")
+assert_eq(unlock_cb_count, 1, "invokes on_unlock callback")
+
+-- Power button unlocks immediately and restores backlight
+fl_on = true
+local ss2 = AudioSleepScreen:new{ engine = fake_audio_ui, power_device = mock_powerd }
+ss2:onShow()
+assert_false(fl_on, "turns off backlight on ss2")
+ss2:onPower()
+assert_true(ss2.unlocked, "Power key unlocks sleep screen")
+assert_true(fl_on, "restores backlight after Power unlock")
+
+-- Resume after hardware suspend also unlocks and restores backlight
+fl_on = true
+local ss3 = AudioSleepScreen:new{ engine = fake_audio_ui, power_device = mock_powerd }
+ss3:onShow()
+assert_false(fl_on, "turns off backlight on ss3")
+ss3:onResume()
+flush_next_ticks()
+assert_true(ss3.unlocked, "Resume unlocks sleep screen")
+assert_true(fl_on, "restores backlight after Resume unlock")
+
+-- Backlight stays OFF on unlock if it was originally OFF
+fl_on = false
+local prev_on_calls = fl_on_calls
+local ss4 = AudioSleepScreen:new{ engine = fake_audio_ui, power_device = mock_powerd }
+ss4:onShow()
+ss4:onPowerPress()
+assert_true(ss4.unlocked, "PowerPress unlocks")
+assert_false(fl_on, "does not turn backlight on if it was originally off")
+assert_eq(fl_on_calls, prev_on_calls, "no turnOnFrontlight when fl_was_on=false")
+
+-- Dispatcher registration & AudioUI:showNowPlaying includes Sleep screen button
+local AudioUI = require("gds_audio_ui")
+local ui_inst = AudioUI:new{ engine = fake_audio_ui, config = Config:new(), api = {} }
+ui_inst:showNowPlaying()
+local np_dlg = shown_widgets[#shown_widgets]
+local has_sleep_btn = false
+for _, row in ipairs(np_dlg.buttons or {}) do
+    for _, btn in ipairs(row) do
+        if btn.text == "Sleep screen" then has_sleep_btn = true end
+    end
+end
+assert_true(has_sleep_btn, "Now Playing menu includes Sleep screen button")
+local ss_ui = ui_inst:showSleepScreen({ power_device = mock_powerd })
+assert_true(ss_ui ~= nil, "AudioUI:showSleepScreen creates and shows sleep screen")
+end)()
 
 -- Clean up all test files
 RamBuffer.purgeAll()

@@ -13,6 +13,7 @@ local _ = require("gettext")
 local Screen = Device.screen
 
 local Audio = require("gds_audio")
+local AudioSleepScreen = require("gds_sleep_screen")
 local KinAMP = require("gds_kinamp")
 local RamBuffer = require("gds_ram_buffer")
 
@@ -426,10 +427,47 @@ function AudioUI:showNowPlaying()
                     end,
                 },
             },
+            {
+                {
+                    text = _("Sleep screen"),
+                    callback = function()
+                        self:showSleepScreen()
+                    end,
+                },
+            },
         },
     }
     self.dialog = dlg
     UIManager:show(dlg)
+end
+
+function AudioUI:showSleepScreen(opts)
+    opts = opts or {}
+    if not self.engine:currentTrack() then
+        UIManager:show(InfoMessage:new{ text = _("Nothing is playing.") })
+        return nil
+    end
+    self:_closeDialog()
+    if self.sleep_screen and not self.sleep_screen.unlocked then
+        self.sleep_screen:unlock()
+    end
+    local ss
+    ss = AudioSleepScreen:new{
+        engine = self.engine,
+        power_device = opts.power_device,
+        now_fn = opts.now_fn,
+        on_unlock = function()
+            if self.sleep_screen == ss then
+                self.sleep_screen = nil
+            end
+            if opts.reopen_player ~= false and self.engine:currentTrack() then
+                self:showNowPlaying()
+            end
+        end,
+    }
+    self.sleep_screen = ss
+    UIManager:show(ss)
+    return ss
 end
 
 function AudioUI:showVolumeMenu()

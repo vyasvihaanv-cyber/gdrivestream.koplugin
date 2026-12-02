@@ -110,6 +110,12 @@ function GDriveStream:onDispatcherRegisterActions()
             title = _("Google Drive Stream: Audiobook Now Playing"),
             general = true,
         })
+        Dispatcher:registerAction("gdrivestream_audio_sleep", {
+            category = "none",
+            event = "ShowGDriveAudioSleepScreen",
+            title = _("Google Drive Stream: Audiobook Sleep Screen"),
+            general = true,
+        })
     end)
 end
 
@@ -140,6 +146,11 @@ end
 
 function GDriveStream:onShowGDriveNowPlaying()
     self.audio_ui:showNowPlaying()
+    return true
+end
+
+function GDriveStream:onShowGDriveAudioSleepScreen()
+    self.audio_ui:showSleepScreen()
     return true
 end
 
