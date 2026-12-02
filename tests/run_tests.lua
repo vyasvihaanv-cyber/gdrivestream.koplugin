@@ -1628,6 +1628,60 @@ end
 assert_true(has_sleep_btn, "Now Playing menu includes Sleep screen button")
 local ss_ui = ui_inst:showSleepScreen({ power_device = mock_powerd })
 assert_true(ss_ui ~= nil, "AudioUI:showSleepScreen creates and shows sleep screen")
+
+-- IPv4-only socket guard: DriveAPI:_performHttp swaps socket.tcp -> tcp4 and restores cleanly
+local tcp4_calls = 0
+local orig_sock_mod = package.loaded["socket"]
+local fake_sock_obj = { settimeout = function() end }
+local function orig_tcp_fn() return fake_sock_obj end
+local fake_sock_mod = {
+    tcp = orig_tcp_fn,
+    tcp4 = function() tcp4_calls = tcp4_calls + 1; return fake_sock_obj end,
+}
+package.loaded["socket"] = fake_sock_mod
+local orig_http_mod = package.loaded["socket.http"]
+package.loaded["socket.http"] = {
+    request = function()
+        local s = package.loaded["socket"].tcp()
+        assert_true(s == fake_sock_obj, "received tcp4 socket")
+        return 1, 200, {}
+    end,
+}
+package.loaded["gds_api"] = nil
+local DriveAPI4 = require("gds_api")
+local api4 = DriveAPI4:new(Config:new())
+local r4, c4 = api4:_performHttp({ url = "http://127.0.0.1/test", method = "GET" })
+assert_eq(c4, 200, "DriveAPI request succeeds with tcp4")
+assert_eq(tcp4_calls, 1, "DriveAPI used socket.tcp4 during request")
+assert_true(fake_sock_mod.tcp == orig_tcp_fn, "DriveAPI restored original socket.tcp after request")
+package.loaded["socket"] = orig_sock_mod
+package.loaded["socket.http"] = orig_http_mod
+
+-- KinAMP defaultBind uses tcp4 before socket.bind fallback
+local kbind_tcp4_host = nil
+package.loaded["socket"] = {
+    tcp4 = function()
+        return {
+            setoption = function() end,
+            bind = function(_, h, p) kbind_tcp4_host = h; return true end,
+            listen = function() return true end,
+            settimeout = function() end,
+            getsockname = function() return "127.0.0.1", 19999 end,
+            close = function() end,
+        }
+    end,
+    bind = function() error("should not hit dual-stack sock.bind when tcp4 succeeds") end,
+}
+package.loaded["gds_kinamp"] = nil
+local KinAMP4 = require("gds_kinamp")
+local ks4, kerr4 = KinAMP4.createHttpSession({
+    ext = "mp3",
+    is_running_fn = function() return true end,
+})
+assert_true(ks4 ~= nil, "KinAMP createHttpSession succeeds with tcp4 defaultBind: " .. tostring(kerr4))
+assert_eq(kbind_tcp4_host, "127.0.0.1", "defaultBind bound 127.0.0.1 via tcp4")
+ks4:kill()
+package.loaded["socket"] = orig_sock_mod
 end)()
 
 -- Clean up all test files

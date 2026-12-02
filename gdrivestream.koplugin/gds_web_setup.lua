@@ -59,9 +59,9 @@ local function htmlEscape(s)
 end
 
 function WebSetup.detectLanIp()
-    if ok_socket and socket and socket.udp then
+    if ok_socket and socket and (socket.udp4 or socket.udp) then
         local ok, ip = pcall(function()
-            local udp = socket.udp()
+            local udp = socket.udp4 and socket.udp4() or socket.udp()
             udp:settimeout(1)
             udp:setpeername("8.8.8.8", 80)
             local local_ip = udp:getsockname()
@@ -583,6 +583,24 @@ function WebSetup:_acceptOnce()
     end
 end
 
+local function bindIpv4Port(p)
+    local ctor = socket.tcp4 or socket.tcp
+    if ctor then
+        local s = ctor()
+        if s then
+            pcall(function() s:setoption("reuseaddr", true) end)
+            if s:bind("0.0.0.0", p) and s:listen(16) then
+                return s
+            end
+            pcall(function() s:close() end)
+        end
+    end
+    if socket.bind then
+        return socket.bind("0.0.0.0", p) or socket.bind("*", p)
+    end
+    return nil
+end
+
 function WebSetup:start()
     if not ok_socket or not socket then
         UIManager:show(InfoMessage:new{
@@ -593,7 +611,7 @@ function WebSetup:start()
 
     local server, bound_port
     for p = PORT_START, PORT_END do
-        local s = socket.bind("*", p)
+        local s = bindIpv4Port(p)
         if s then
             server = s
             bound_port = p

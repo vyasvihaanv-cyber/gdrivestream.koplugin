@@ -444,6 +444,34 @@ function KinAMP.defaultLaunch(install, extra_args)
     return os.execute(cmd) == 0
 end
 
+local function bindIpv4(sock, host, port)
+    local ctor = sock.tcp4 or sock.tcp
+    if ctor then
+        local s, cerr = ctor()
+        if s then
+            pcall(function() s:setoption("reuseaddr", true) end)
+            local ok, berr = s:bind(host, port)
+            if ok then
+                local lok, lerr = s:listen(16)
+                if lok then
+                    return s
+                end
+                pcall(function() s:close() end)
+                return nil, lerr
+            end
+            pcall(function() s:close() end)
+            return nil, berr
+        end
+        if not sock.bind then
+            return nil, cerr
+        end
+    end
+    if sock.bind then
+        return sock.bind(host, port)
+    end
+    return nil, "LuaSocket is unavailable"
+end
+
 local function defaultBind(host, port)
     local sock = ok_socket and socket
     if not sock then
@@ -452,13 +480,13 @@ local function defaultBind(host, port)
             sock = s
         end
     end
-    if not sock or not sock.bind then
+    if not sock or (not sock.bind and not sock.tcp4 and not sock.tcp) then
         return nil, "LuaSocket is unavailable"
     end
-    local s, err = sock.bind(host, port)
+    local s, err = bindIpv4(sock, host, port)
     if not s and port == 0 then
         for p = 18765, 18785 do
-            s, err = sock.bind(host, p)
+            s, err = bindIpv4(sock, host, p)
             if s then
                 break
             end

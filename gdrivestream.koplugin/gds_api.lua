@@ -233,6 +233,25 @@ function DriveAPI:_performHttp(req)
         socketutil:set_timeout(block_timeout, total_timeout)
     end
 
+    -- Kindle kernels are frequently built without IPv6; LuaSocket's default tcp()
+    -- switches to AF_INET6 on AAAA DNS records and fails with EAFNOSUPPORT
+    -- ("address family not supported by protocol"). Force tcp4 during the request.
+    local ok_sock, sock = pcall(require, "socket")
+    local orig_tcp = ok_sock and type(sock) == "table" and sock.tcp or nil
+    local orig_tcp4 = ok_sock and type(sock) == "table" and sock.tcp4 or nil
+    if orig_tcp and orig_tcp4 then
+        sock.tcp = function(...)
+            local s, cerr = orig_tcp4(...)
+            if s and ok_socketutil and socketutil and socketutil.block_timeout then
+                pcall(function()
+                    s:settimeout(socketutil.block_timeout, "b")
+                    s:settimeout(socketutil.total_timeout, "t")
+                end)
+            end
+            return s, cerr
+        end
+    end
+
     local ok, res, code, headers, status = pcall(client.request, {
         url = req.url,
         method = req.method or "GET",
@@ -244,6 +263,9 @@ function DriveAPI:_performHttp(req)
         options = is_https and { "all", "no_sslv2", "no_sslv3" } or nil,
     })
 
+    if orig_tcp then
+        sock.tcp = orig_tcp
+    end
     if ok_socketutil and socketutil and socketutil.reset_timeout then
         socketutil:reset_timeout()
     end
