@@ -14,13 +14,17 @@ Usage:
 
 import argparse
 import base64
+import glob
 import hashlib
 import http.server
 import json
 import os
 import re
 import secrets
+import shutil
+import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -47,12 +51,34 @@ def parse_folder_id(raw: str) -> str:
     raise ValueError(f"Invalid Google Drive folder URL or Folder ID: {raw!r}")
 
 
+def find_client_secret_file() -> str | None:
+    """Auto-detect a downloaded client_secret*.json in cwd or script parent folder."""
+    search_dirs = [os.getcwd(), os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
+    seen = set()
+    for d in search_dirs:
+        if not d or d in seen:
+            continue
+        seen.add(d)
+        for pattern in ("client_secret*.json", "client_secrets*.json"):
+            matches = sorted(glob.glob(os.path.join(d, pattern)))
+            if matches:
+                return matches[0]
+    return None
+
+
 def load_client_credentials(args):
     client_id = (args.client_id or "").strip()
     client_secret = (args.client_secret or "").strip()
 
-    if args.client_secret_file:
-        with open(args.client_secret_file, "r", encoding="utf-8") as fh:
+    secret_path = args.client_secret_file
+    if not secret_path and not client_id:
+        detected = find_client_secret_file()
+        if detected:
+            print(f"[INFO] Found client secret file: {detected}")
+            secret_path = detected
+
+    if secret_path:
+        with open(secret_path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
         section = data.get("installed") or data.get("web") or data
         client_id = section.get("client_id", client_id).strip()
@@ -64,7 +90,9 @@ def load_client_credentials(args):
         client_secret = input("Google OAuth Client Secret (leave blank if none): ").strip()
 
     if not client_id:
-        raise ValueError("OAuth Client ID is required.")
+        raise ValueError(
+            "OAuth Client ID is required. Pass --client-secret-file path/to/client_secret.json"
+        )
     return client_id, client_secret
 
 
@@ -75,15 +103,53 @@ def generate_pkce_pair():
     return verifier, challenge
 
 
-def run_oauth_loopback(client_id: str, client_secret: str, scopes: list[str]) -> dict:
+def try_open_browser(url: str) -> bool:
+    """Attempt to open URL in a GUI browser, including WSL / Linux / macOS / Windows fallbacks."""
+    try:
+        if webbrowser.open(url, new=2):
+            return True
+    except Exception:
+        pass
+
+    # WSL & cross-platform CLI fallbacks when Python's webbrowser returns False
+    for cmd in (
+        ["wslview", url],
+        ["cmd.exe", "/c", "start", "", url.replace("&", "^&")],
+        ["xdg-open", url],
+        ["open", url],
+    ):
+        exe = shutil.which(cmd[0])
+        if exe:
+            try:
+                rc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode
+                if rc == 0:
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def extract_code_from_input(raw: str) -> str:
+    s = (raw or "").strip()
+    if "code=" in s:
+        parsed = urllib.parse.urlparse(s if "://" in s else ("http://localhost/?" + s.lstrip("?")))
+        qs = urllib.parse.parse_qs(parsed.query)
+        if qs.get("code"):
+            return qs["code"][0]
+    return s
+
+
+def run_oauth_loopback(client_id: str, client_secret: str, scopes: list[str], manual: bool = False) -> dict:
     state = secrets.token_urlsafe(16)
     verifier, challenge = generate_pkce_pair()
     result = {"code": None, "error": None}
+    done = threading.Event()
 
     class CallbackHandler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path != "/callback":
+                # Ignore browser requests like /favicon.ico instead of aborting OAuth!
                 self.send_response(404)
                 self.end_headers()
                 return
@@ -109,11 +175,13 @@ def run_oauth_loopback(client_id: str, client_secret: str, scopes: list[str]) ->
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            done.set()
 
         def log_message(self, format, *args):
             pass
 
     server = http.server.HTTPServer(("127.0.0.1", 0), CallbackHandler)
+    server.timeout = 0.5
     port = server.server_address[1]
     redirect_uri = f"http://127.0.0.1:{port}/callback"
 
@@ -130,15 +198,62 @@ def run_oauth_loopback(client_id: str, client_secret: str, scopes: list[str]) ->
     })
     auth_url = f"{AUTH_ENDPOINT}?{query}"
 
-    print("\nOpening Google sign-in in your browser…")
-    print(f"If it doesn't open automatically, visit:\n  {auth_url}\n")
+    def serve_loop():
+        while not done.is_set():
+            server.handle_request()
+
+    t = threading.Thread(target=serve_loop, daemon=True)
+    t.start()
+
+    opened = False if manual else try_open_browser(auth_url)
+    print("\n" + "=" * 68)
+    if opened:
+        print("Opened Google sign-in in your browser.")
+    else:
+        print("Could not open a browser automatically on this machine/terminal.")
+    print("Open this URL in ANY browser (your PC or phone) and approve access:\n")
+    print(f"  {auth_url}\n")
+    print("=" * 68)
+
+    if opened:
+        print("Waiting for Google sign-in callback in browser… (Ctrl+C to cancel)")
+        try:
+            while not done.wait(timeout=0.5):
+                pass
+        except KeyboardInterrupt:
+            done.set()
+            server.server_close()
+            raise RuntimeError("Cancelled by user.")
+    else:
+        print(
+            "After clicking Allow, if the callback doesn't auto-complete (or opens an\n"
+            "'Unable to connect' 127.0.0.1 page in another browser), copy the FULL\n"
+            "redirected URL from the address bar and paste it below:\n"
+        )
+        # Allow either the background loopback server OR manual paste to succeed
+        paste_box = {"val": None}
+
+        def read_paste():
+            try:
+                paste_box["val"] = input("Paste redirected URL (or code) here: ").strip()
+                done.set()
+            except EOFError:
+                pass
+
+        rt = threading.Thread(target=read_paste, daemon=True)
+        rt.start()
+        while not done.wait(timeout=0.5):
+            pass
+        if result["code"] is None and paste_box["val"]:
+            extracted = extract_code_from_input(paste_box["val"])
+            if extracted:
+                result["code"] = extracted
+
+    done.set()
     try:
-        webbrowser.open(auth_url)
+        server.server_close()
     except Exception:
         pass
-
-    server.handle_request()
-    server.server_close()
 
     if result["error"]:
         raise RuntimeError(f"OAuth failed: {result['error']}")
@@ -177,7 +292,10 @@ def run_oauth_loopback(client_id: str, client_secret: str, scopes: list[str]) ->
 
 
 def push_to_kindle(portal_url: str, payload: dict):
-    parsed = urllib.parse.urlparse(portal_url)
+    url = (portal_url or "").strip()
+    if url and "://" not in url:
+        url = "http://" + url
+    parsed = urllib.parse.urlparse(url)
     qs = urllib.parse.parse_qs(parsed.query)
     pin = qs.get("pin", [""])[0]
     if not pin:
@@ -233,6 +351,11 @@ def main(argv=None):
         "--push",
         help="Optional Kindle Wi-Fi Setup Portal URL (e.g. http://192.168.1.42:8765/?pin=123456) to push wirelessly",
     )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not auto-open browser; print URL and allow pasting the redirected callback URL",
+    )
     args = parser.parse_args(argv)
 
     folder_id = parse_folder_id(args.folder)
@@ -241,7 +364,7 @@ def main(argv=None):
     if args.sync_progress:
         scopes.append(SCOPE_APPDATA)
 
-    token_data = run_oauth_loopback(client_id, client_secret, scopes)
+    token_data = run_oauth_loopback(client_id, client_secret, scopes, manual=args.no_browser)
 
     payload = {
         "auth_mode": "oauth",
@@ -254,7 +377,10 @@ def main(argv=None):
 
     with open(args.output, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
-    os.chmod(args.output, 0o600)
+    try:
+        os.chmod(args.output, 0o600)
+    except Exception:
+        pass
     print(f"\n[OK] Saved credentials to {args.output}")
 
     if args.push:
@@ -264,7 +390,7 @@ def main(argv=None):
     else:
         print("\nNext step (choose one):")
         print("  A) Wi-Fi (no USB): Open Tools -> Google Drive Stream -> Connect via Phone/PC Browser")
-        print(f"     on your Kindle, then paste the contents of {args.output} into the Quick Paste box.")
+        print(f"     on your Kindle, then pick/paste {args.output} and click Save to Kindle.")
         print(f"  B) USB: Copy {args.output} into your Kindle's koreader/settings/ folder,")
         print("     then tap Tools -> Google Drive Stream -> Setup & Settings -> Import gdrivestream_auth.json.")
 

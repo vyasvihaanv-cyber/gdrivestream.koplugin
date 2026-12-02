@@ -209,6 +209,19 @@ function Config:applyCredentialsTable(tbl)
         return false, "Unsupported auth_mode: " .. tostring(mode)
     end
 
+    local effective_rt = Config.trim(tbl.refresh_token ~= nil and tbl.refresh_token or self:get("refresh_token"))
+    local effective_at = Config.trim(tbl.access_token ~= nil and tbl.access_token or self:get("access_token"))
+    if mode == Config.AUTH_MODES.OAUTH and effective_rt == "" and effective_at == "" then
+        if tbl.client_id ~= nil then
+            self:set("client_id", Config.trim(tbl.client_id), true)
+        end
+        if tbl.client_secret ~= nil then
+            self:set("client_secret", Config.trim(tbl.client_secret), true)
+        end
+        self:flush()
+        return false, "This JSON only has your OAuth Client ID/Secret (client_secret_*.json) — it does NOT contain a Google sign-in token yet.\n\nTo finish signing in:\n1. Open the Wi-Fi Setup page on your phone or PC, load this JSON there, and click 'Sign in with Google', OR\n2. Run tools/gdrive_auth.py on your computer to create gdrivestream_auth.json."
+    end
+
     self:set("auth_mode", mode, true)
 
     if tbl.client_id ~= nil then

@@ -71,8 +71,14 @@ def test_python_auth_helper():
     t = threading.Thread(target=srv.handle_request, daemon=True)
     t.start()
 
+    assert (
+        gdrive_auth.extract_code_from_input("http://127.0.0.1:1234/callback?state=abc&code=4%2F0TestCode&scope=x")
+        == "4/0TestCode"
+    )
+    assert gdrive_auth.extract_code_from_input("raw-code-123") == "raw-code-123"
+
     res = gdrive_auth.push_to_kindle(
-        f"http://127.0.0.1:{port}/?pin=654321",
+        f"127.0.0.1:{port}/?pin=654321",
         {"auth_mode": "oauth", "client_id": "cid", "refresh_token": "rt"},
     )
     t.join(timeout=5)
@@ -81,7 +87,7 @@ def test_python_auth_helper():
     assert res["ok"] is True
     assert received["pin"] == "654321"
     assert received["body"]["refresh_token"] == "rt"
-    print("  [OK] parse_folder_id, PKCE generation, and Wi-Fi push_to_kindle")
+    print("  [OK] parse_folder_id, PKCE generation, code extraction, and Wi-Fi push_to_kindle")
 
 
 def test_packaging():

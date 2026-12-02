@@ -321,6 +321,74 @@ function DriveAPI:refreshAccessToken()
     return decoded.access_token
 end
 
+--- Exchange a one-time Google OAuth authorization code (+ PKCE verifier) for tokens.
+-- Used by the built-in Wi-Fi Setup Portal so users can sign in from a phone/PC browser
+-- without running Python on a desktop.
+function DriveAPI:exchangeAuthCode(opts)
+    opts = opts or {}
+    local client_id = Config.trim(opts.client_id or self.config:get("client_id"))
+    local client_secret = Config.trim(opts.client_secret or self.config:get("client_secret"))
+    local code = Config.trim(opts.code)
+    local verifier = Config.trim(opts.code_verifier)
+    local redirect_uri = Config.trim(opts.redirect_uri)
+
+    if client_id == "" or code == "" or redirect_uri == "" then
+        return nil, "Missing client_id, authorization code, or redirect_uri."
+    end
+
+    local params = {
+        client_id = client_id,
+        code = code,
+        grant_type = "authorization_code",
+        redirect_uri = redirect_uri,
+    }
+    if client_secret ~= "" then
+        params.client_secret = client_secret
+    end
+    if verifier ~= "" then
+        params.code_verifier = verifier
+    end
+
+    local body = DriveAPI.buildQuery(params)
+    local chunks = {}
+    local ok, status_code, _, status = self:_performHttp({
+        url = self.token_url,
+        method = "POST",
+        headers = {
+            ["Content-Type"] = "application/x-www-form-urlencoded",
+            ["Content-Length"] = tostring(#body),
+            ["Accept"] = "application/json",
+        },
+        source = ltn12.source.string(body),
+        sink = ltn12.sink.table(chunks),
+    })
+
+    if not ok then
+        return nil, "OAuth token exchange network error: " .. tostring(status_code)
+    end
+
+    local raw = table.concat(chunks)
+    local parsed_ok, decoded = pcall(json.decode, raw)
+    if tonumber(status_code) ~= 200 or not parsed_ok or type(decoded) ~= "table" or not decoded.access_token then
+        local msg = (parsed_ok and type(decoded) == "table" and (decoded.error_description or decoded.error))
+            or tostring(status or status_code)
+        return nil, "OAuth token exchange failed (" .. tostring(status_code) .. "): " .. tostring(msg)
+    end
+
+    if not decoded.refresh_token or decoded.refresh_token == "" then
+        return nil, "Google did not return a refresh_token. Revoke prior access for this app in your Google Account security settings and sign in again."
+    end
+
+    local expires_in = tonumber(decoded.expires_in) or 3600
+    return {
+        client_id = client_id,
+        client_secret = client_secret,
+        refresh_token = decoded.refresh_token,
+        access_token = decoded.access_token,
+        token_expires_at = self.now_fn() + math.max(60, expires_in - 60),
+    }
+end
+
 --- Return valid OAuth access token (refreshing if expired or forced).
 function DriveAPI:getAccessToken(force_refresh)
     local access_token = Config.trim(self.config:get("access_token"))

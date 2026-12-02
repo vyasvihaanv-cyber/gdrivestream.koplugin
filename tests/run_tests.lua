@@ -688,6 +688,48 @@ assert_eq(cfg:get("api_key"), "AIzaSyTestKey12345", "saved api_key")
 assert_eq(cfg:get("root_folder_id"), "1SharedFolderABCDE", "saved shared folder ID")
 assert_eq(cfg:get("max_ram_mb"), 32, "saved max_ram_mb")
 
+-- Reject raw client_secret_*.json (no refresh_token yet!) instead of silently accepting it
+local fresh_cfg = Config:new{ settings_path = test_root .. "/settings/fresh_oauth_check.lua" }
+local ok_cs, err_cs = fresh_cfg:applyCredentialsTable({
+    installed = { client_id = "cid-only", client_secret = "csec-only" },
+})
+assert_false(ok_cs, "raw client_secret.json without refresh_token must NOT pretend to succeed")
+assert_true(err_cs:find("refresh_token", 1, true) ~= nil or err_cs:find("Sign in with Google", 1, true) ~= nil,
+    "explains missing token: " .. tostring(err_cs))
+assert_eq(fresh_cfg:get("client_id"), "cid-only", "saves client_id to prefill the portal")
+
+-- Built-in browser OAuth code exchange via /api/oauth_exchange (no Python needed!)
+local ex_api = DriveAPI:new(fresh_cfg, {
+    now_fn = function() return 1000000 end,
+    http_request = function(req)
+        assert_eq(req.url, DriveAPI.DEFAULT_TOKEN_URL, "exchanges code at Google token endpoint")
+        local body = MockJSON.encode({
+            access_token = "exchanged-at",
+            refresh_token = "exchanged-rt",
+            expires_in = 3600,
+        })
+        req.sink(body)
+        req.sink(nil)
+        return 1, 200, {}
+    end,
+})
+local ex_saved = false
+local ws_ex = WebSetup:new(fresh_cfg, function() ex_saved = true end, { api = ex_api })
+local ex_st, _, ex_resp = ws_ex:_handleRequest("POST", "/api/oauth_exchange?pin=" .. ws_ex.pin, {}, MockJSON.encode({
+    client_id = "cid-only",
+    client_secret = "csec-only",
+    code = "4/0A_MOCK_CODE",
+    code_verifier = "mock-verifier",
+    redirect_uri = "http://127.0.0.1:1/callback",
+    folder_url = "root",
+}))
+assert_eq(ex_st, "200 OK", "oauth_exchange succeeds: " .. tostring(ex_resp))
+flush_next_ticks()
+assert_true(ex_saved, "oauth_exchange triggers on_saved callback")
+assert_eq(fresh_cfg:get("refresh_token"), "exchanged-rt", "refresh_token stored after code exchange")
+assert_eq(fresh_cfg:get("access_token"), "exchanged-at", "access_token stored after code exchange")
+assert_true(fresh_cfg:isConfigured(), "config is now ready")
+
 --------------------------------------------------------------------------------
 -- TEST 6: Audiobook streaming (format sniffing, Range fetch, engine, real FIFO)
 --------------------------------------------------------------------------------

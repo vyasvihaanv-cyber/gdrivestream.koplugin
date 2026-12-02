@@ -59,26 +59,24 @@ Google's TV/Device OAuth flow does not permit reading existing Drive files, so y
    4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
       - Choose **Desktop app**, click **Create**, and download the `client_secret_*.json` file.
 2. **Start the Wi-Fi Setup Portal on your Kindle:**
-   1. Make sure Kindle Wi-Fi is on and on the same network as your computer.
+   1. Make sure Kindle Wi-Fi is on and on the same network as your phone or PC.
    2. In KOReader, open **Tools → Google Drive Stream → Connect via Phone / PC Browser (Wi-Fi + QR)**.
-   3. Note the URL displayed (e.g. `http://192.168.1.42:8765/?pin=123456`). Keep this screen open.
-3. **Authorize on your computer and push wirelessly:**
-   - Link **entire My Drive**:
+   3. The Kindle displays the setup URL (e.g. `http://192.168.1.42:8765/?pin=123456`) **and** a **Show QR Code** button.
+3. **Complete Google Sign-In (choose either Browser-Only OR Python Script):**
+   - **Option 1 — In your phone or PC browser (No Python required):**
+     1. Open that `http://<kindle-ip>:8765/?pin=...` URL (or scan the QR code) on your phone or PC.
+     2. Under **Load JSON File**, pick your downloaded `client_secret_*.json` (or paste its contents).
+     3. Click **1. Open Google Sign-In** and approve access. Google will redirect to a `http://127.0.0.1:1/callback?code=...` error page (*expected!*).
+     4. Copy the **full URL** from that error tab's address bar, paste it into **2. Redirected URL**, and click **Complete Sign-In & Save to Kindle**. Your Kindle exchanges the code directly and opens your Drive.
+   - **Option 2 — Computer Python helper (`tools/gdrive_auth.py`):**
      ```bash
      python3 tools/gdrive_auth.py \
        --client-secret-file client_secret.json \
        --push "http://192.168.1.42:8765/?pin=123456"
      ```
-   - Link **a single folder only** (add `--folder`):
-     ```bash
-     python3 tools/gdrive_auth.py \
-       --client-secret-file client_secret.json \
-       --folder "https://drive.google.com/drive/folders/YOUR_FOLDER_ID" \
-       --push "http://192.168.1.42:8765/?pin=123456"
-     ```
-   - *(Optional)* Add `--sync-progress` to also request `drive.appdata` scope if you want reading progress synced across devices via Google Drive's hidden app folder.
-   - Approve access in the browser window that opens. The script writes `gdrivestream_auth.json` locally and pushes the credentials over Wi-Fi straight to your Kindle, which immediately opens your Drive folder.
-   - **No Wi-Fi push / USB alternative:** Omit `--push`, copy the generated `gdrivestream_auth.json` to `koreader/settings/gdrivestream_auth.json` (or `koreader/` or inside `gdrivestream.koplugin/`), then on Kindle tap **Tools → Google Drive Stream → Setup & Settings… → Import gdrivestream_auth.json from Device**.
+     - Add `--folder "https://drive.google.com/drive/folders/YOUR_FOLDER_ID"` to link a single folder only, or `--sync-progress` to enable hidden `appDataFolder` sync.
+     - If your terminal/OS cannot auto-open a browser (or you run `--no-browser`), copy the printed URL into any browser and paste the redirected `http://127.0.0.1:.../callback?code=...` URL back into the terminal.
+     - Without `--push`, it saves `gdrivestream_auth.json`: load that file in the Wi-Fi Setup page, or copy it to `koreader/settings/gdrivestream_auth.json` and tap **Setup & Settings… → Import gdrivestream_auth.json from Device**. *(Note: Google's raw `client_secret_*.json` alone does not contain a sign-in token — you must authorize via Option 1 or Option 2 first.)*
 
 #### Method B: Link-Shared Public Folder Only (API Key — No OAuth)
 

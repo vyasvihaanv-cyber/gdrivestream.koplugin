@@ -894,7 +894,7 @@ function Browser:launchWebSetup()
                 timeout = 2,
             })
             self:open()
-        end)
+        end, { api = self.api })
         self.web_setup:start()
     end)
 end

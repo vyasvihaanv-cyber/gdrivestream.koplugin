@@ -1,10 +1,12 @@
 -- Ephemeral Wi-Fi Setup Portal for Google Drive Stream (gdrivestream.koplugin).
--- Lets the user configure OAuth tokens, API Key, or a Google Drive Folder URL
--- from a phone or PC browser on the same Wi-Fi — zero typing on the Kindle e-ink keyboard.
+-- Lets the user configure OAuth (including browser-based Google sign-in with NO Python
+-- needed), API Key, or a Google Drive Folder URL from a phone or PC browser on the same
+-- Wi-Fi — zero typing on the Kindle e-ink keyboard.
 -- Automatically shuts down as soon as credentials are saved or the dialog is closed.
 
-local UIManager = require("ui/uimanager")
+local ButtonDialog = require("ui/widget/buttondialog")
 local InfoMessage = require("ui/widget/infomessage")
+local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local _ = require("gettext")
 
@@ -16,6 +18,7 @@ if not ok_json then
 end
 
 local Config = require("gds_config")
+local DriveAPI = require("gds_api")
 
 local WebSetup = {}
 
@@ -56,7 +59,6 @@ local function htmlEscape(s)
 end
 
 function WebSetup.detectLanIp()
-    -- Non-sending UDP connect trick works on Kindle/Kobo/Linux/macOS without external commands
     if ok_socket and socket and socket.udp then
         local ok, ip = pcall(function()
             local udp = socket.udp()
@@ -71,7 +73,6 @@ function WebSetup.detectLanIp()
         end
     end
 
-    -- Fallback: parse `ip` or `ifconfig`
     local p = io.popen("ip route get 1.1.1.1 2>/dev/null || ifconfig 2>/dev/null", "r")
     if p then
         local out = p:read("*a") or ""
@@ -99,14 +100,17 @@ function WebSetup.generatePin()
     return string.format("%06d", math.random(100000, 999999))
 end
 
-function WebSetup:new(config, on_saved)
+function WebSetup:new(config, on_saved, opts)
+    opts = opts or {}
     local o = {
         config = config,
+        api = opts.api,
         on_saved = on_saved,
         server = nil,
         port = nil,
         pin = WebSetup.generatePin(),
         dialog = nil,
+        qr_dialog = nil,
         running = false,
         poll_fn = nil,
     }
@@ -115,12 +119,20 @@ function WebSetup:new(config, on_saved)
     return o
 end
 
+function WebSetup:_getApi()
+    if not self.api then
+        self.api = DriveAPI:new(self.config)
+    end
+    return self.api
+end
+
 function WebSetup:_renderHtml(status_msg, is_error)
     local mode = self.config:get("auth_mode")
     local root_id = self.config:get("root_folder_id")
     local cid = self.config:get("client_id")
     local api_key = self.config:get("api_key")
     local max_ram = self.config:get("max_ram_mb")
+    local pin_esc = htmlEscape(self.pin)
 
     local banner = ""
     if status_msg and status_msg ~= "" then
@@ -135,27 +147,31 @@ function WebSetup:_renderHtml(status_msg, is_error)
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>KOReader Google Drive Stream Setup</title>
 <style>
-body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;background:#f8f8f6;color:#1a1a1a;line-height:1.45}
+body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f8f8f6;color:#1a1a1a;line-height:1.45}
 h1{font-size:1.35rem;margin:0 0 6px}
 .sub{color:#555;font-size:.9rem;margin-bottom:18px}
 .card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:16px;margin-bottom:16px}
+.oauth-box{background:#f3f6fb;border:1px solid #c9d8f0;border-radius:8px;padding:12px;margin-top:14px}
 label{display:block;font-weight:600;font-size:.88rem;margin:12px 0 4px}
 input,select,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:6px;font-size:.95rem;font-family:inherit}
 textarea{min-height:84px;font-family:monospace;font-size:.82rem}
-button{width:100%;padding:12px;background:#111;color:#fff;border:none;border-radius:8px;font-size:1rem;font-weight:600;margin-top:16px;cursor:pointer}
-button:hover{background:#333}
-.hint{color:#666;font-size:.8rem;margin-top:4px}
-.banner{padding:12px;border-radius:8px;margin-bottom:16px;font-weight:500}
+button{width:100%;padding:12px;background:#111;color:#fff;border:none;border-radius:8px;font-size:1rem;font-weight:600;margin-top:12px;cursor:pointer}
+button.secondary{background:#1a56db}
+button:hover{opacity:.9}
+.hint{color:#555;font-size:.82rem;margin-top:4px}
+.banner{padding:12px;border-radius:8px;margin-bottom:16px;font-weight:500;white-space:pre-wrap}
 .banner.ok{background:#e7f6ec;border:1px solid #34a853;color:#135d29}
 .banner.err{background:#fdeceb;border:1px solid #d93025;color:#8c1d18}
 .hidden{display:none}
+code{background:#eee;padding:1px 4px;border-radius:4px}
 </style>
 </head>
 <body>
 <h1>Google Drive Stream for KOReader</h1>
-<div class="sub">Zero-storage RAM streaming setup. Books never download to your Kindle flash storage.</div>
+<div class="sub">Zero-storage RAM streaming setup. Books &amp; audiobooks never download to Kindle flash storage.</div>
 ]] .. banner .. [[
-<form method="POST" action="/save?pin=]] .. htmlEscape(self.pin) .. [[" class="card">
+<div id="js_banner" class="banner hidden"></div>
+<form method="POST" action="/save?pin=]] .. pin_esc .. [[" class="card" id="setup_form">
   <label for="auth_mode">Connection Mode</label>
   <select id="auth_mode" name="auth_mode" onchange="toggleMode()">
     <option value="oauth"]] .. (mode == "oauth" and " selected" or "") .. [[>Private Google Drive (OAuth 2.0)</option>
@@ -167,16 +183,30 @@ button:hover{background:#333}
   <div class="hint">Leave as <code>root</code> for your entire My Drive, or paste any Google Drive folder link.</div>
 
   <div id="oauth_fields">
-    <label for="raw_json">Quick Paste: gdrivestream_auth.json (optional)</label>
-    <textarea id="raw_json" name="raw_json" placeholder='Paste output from tools/gdrive_auth.py here, OR fill individual fields below'></textarea>
+    <label for="json_file">Load JSON File (<code>client_secret_*.json</code> OR <code>gdrivestream_auth.json</code>)</label>
+    <input id="json_file" type="file" accept=".json,application/json" onchange="handleFilePick(this)">
+    <div class="hint">Pick Google's downloaded <code>client_secret_*.json</code> to sign in right below (no Python needed), or pick <code>gdrivestream_auth.json</code>.</div>
+
+    <label for="raw_json">Or Paste JSON Contents</label>
+    <textarea id="raw_json" name="raw_json" oninput="handleJsonPaste()" placeholder='Paste client_secret_*.json or gdrivestream_auth.json here'></textarea>
 
     <label for="client_id">OAuth Client ID</label>
     <input id="client_id" name="client_id" value="]] .. htmlEscape(cid) .. [[" placeholder="xxxx.apps.googleusercontent.com">
 
     <label for="client_secret">OAuth Client Secret</label>
-    <input id="client_secret" name="client_secret" type="password" placeholder="Leave blank to keep existing">
+    <input id="client_secret" name="client_secret" type="password" placeholder="GOCSPX-... (or leave blank to keep existing)">
 
-    <label for="refresh_token">OAuth Refresh Token</label>
+    <div class="oauth-box" id="browser_oauth_box">
+      <strong>Sign in with Google directly (no Python needed)</strong>
+      <div class="hint">If you loaded <code>client_secret_*.json</code> and don't have a Refresh Token yet:</div>
+      <button type="button" class="secondary" onclick="startGoogleOAuth()">1. Open Google Sign-In</button>
+      <div class="hint" id="oauth_step2_hint">After approving access, Google redirects to <code>http://127.0.0.1:1/callback?code=...</code> (an error page — that's expected!). Copy the <b>entire URL</b> from that tab's address bar and paste it below:</div>
+      <label for="callback_url">2. Redirected URL (or <code>code=...</code>)</label>
+      <input id="callback_url" placeholder="http://127.0.0.1:1/callback?state=...&code=4/0A...">
+      <button type="button" onclick="finishGoogleOAuth()">Complete Sign-In &amp; Save to Kindle</button>
+    </div>
+
+    <label for="refresh_token">OAuth Refresh Token (if already generated via <code>gdrive_auth.py</code>)</label>
     <input id="refresh_token" name="refresh_token" type="password" placeholder="1//0g...">
   </div>
 
@@ -192,10 +222,147 @@ button:hover{background:#333}
   <button type="submit">Save to Kindle</button>
 </form>
 <script>
-function toggleMode(){
-  var m=document.getElementById('auth_mode').value;
-  document.getElementById('oauth_fields').className=(m==='oauth')?'':'hidden';
-  document.getElementById('apikey_fields').className=(m==='api_key')?'':'hidden';
+var PIN = "]] .. pin_esc .. [[";
+var _verifier = "";
+var _redirectUri = "http://127.0.0.1:1/callback";
+
+function showBanner(msg, isErr) {
+  var b = document.getElementById('js_banner');
+  b.textContent = msg;
+  b.className = 'banner ' + (isErr ? 'err' : 'ok');
+}
+function toggleMode() {
+  var m = document.getElementById('auth_mode').value;
+  document.getElementById('oauth_fields').className = (m === 'oauth') ? '' : 'hidden';
+  document.getElementById('apikey_fields').className = (m === 'api_key') ? '' : 'hidden';
+}
+function applyJsonText(txt) {
+  try {
+    var d = JSON.parse(txt);
+    var sec = d.installed || d.web || d;
+    if (sec.client_id) document.getElementById('client_id').value = sec.client_id;
+    if (sec.client_secret) document.getElementById('client_secret').value = sec.client_secret;
+    if (d.refresh_token) {
+      document.getElementById('refresh_token').value = d.refresh_token;
+      if (d.root_folder_id) document.getElementById('folder_url').value = d.root_folder_id;
+      showBanner('Loaded gdrivestream_auth.json with refresh_token — click "Save to Kindle" below!', false);
+    } else if (sec.client_id) {
+      showBanner('Loaded OAuth Client ID/Secret! Now click "1. Open Google Sign-In" below to authorize Google Drive.', false);
+    }
+  } catch (e) {
+    showBanner('Invalid JSON: ' + e.message, true);
+  }
+}
+function handleFilePick(inp) {
+  if (!inp.files || !inp.files[0]) return;
+  var r = new FileReader();
+  r.onload = function() {
+    document.getElementById('raw_json').value = r.result;
+    applyJsonText(r.result);
+  };
+  r.readAsText(inp.files[0]);
+}
+function handleJsonPaste() {
+  var v = (document.getElementById('raw_json').value || '').trim();
+  if (v.charAt(0) === '{') applyJsonText(v);
+}
+
+// Pure-JS SHA-256 so PKCE S256 works over plain http://192.168.x.x LAN URLs
+function sha256Bytes(ascii) {
+  function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
+  var pow = Math.pow, maxWord = pow(2, 32), i, j, res = [], words = [], bitLen = ascii.length * 8;
+  var hash = sha256Bytes.h = sha256Bytes.h || [], k = sha256Bytes.k = sha256Bytes.k || [], pc = k.length, isC = {};
+  for (var cand = 2; pc < 64; cand++) {
+    if (!isC[cand]) {
+      for (i = 0; i < 313; i += cand) isC[i] = cand;
+      hash[pc] = (pow(cand, .5) * maxWord) | 0;
+      k[pc++] = (pow(cand, 1/3) * maxWord) | 0;
+    }
+  }
+  ascii += '\x80';
+  while (ascii.length % 64 - 56) ascii += '\x00';
+  for (i = 0; i < ascii.length; i++) {
+    j = ascii.charCodeAt(i);
+    if (j >> 8) return [];
+    words[i >> 2] |= j << ((3 - i) % 4) * 8;
+  }
+  words[words.length] = ((bitLen / maxWord) | 0);
+  words[words.length] = (bitLen);
+  for (j = 0; j < words.length;) {
+    var w = words.slice(j, j += 16), oh = hash;
+    hash = hash.slice(0, 8);
+    for (i = 0; i < 64; i++) {
+      var w15 = w[i - 15], w2 = w[i - 2];
+      var a = hash[0], e = hash[4];
+      var t1 = hash[7] + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & hash[5]) ^ ((~e) & hash[6])) + k[i]
+        + (w[i] = (i < 16) ? w[i] : (w[i - 16] + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))) | 0);
+      var t2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+      hash = [(t1 + t2) | 0].concat(hash);
+      hash[4] = (hash[4] + t1) | 0;
+    }
+    for (i = 0; i < 8; i++) hash[i] = (hash[i] + oh[i]) | 0;
+  }
+  for (i = 0; i < 8; i++) for (j = 3; j + 1; j--) res.push((hash[i] >> (j * 8)) & 255);
+  return res;
+}
+function b64url(bytes) {
+  var s = '';
+  for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function startGoogleOAuth() {
+  var cid = (document.getElementById('client_id').value || '').trim();
+  if (!cid) { showBanner('Load client_secret_*.json or enter your OAuth Client ID first.', true); return; }
+  var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  _verifier = '';
+  for (var i = 0; i < 64; i++) _verifier += chars.charAt(Math.floor(Math.random() * chars.length));
+  var challenge = b64url(sha256Bytes(_verifier));
+  var url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: cid,
+    redirect_uri: _redirectUri,
+    response_type: 'code',
+    scope: 'https://www.googleapis.com/auth/drive.readonly',
+    access_type: 'offline',
+    prompt: 'consent',
+    code_challenge: challenge,
+    code_challenge_method: 'S256'
+  }).toString();
+  window.open(url, '_blank');
+  showBanner('Google sign-in opened in a new tab. After approving, copy the redirected URL (http://127.0.0.1:1/callback?code=...) into Step 2.', false);
+}
+function extractCode(raw) {
+  raw = (raw || '').trim();
+  var m = raw.match(/[?&]code=([^&]+)/);
+  if (m) return decodeURIComponent(m[1]);
+  return raw;
+}
+function finishGoogleOAuth() {
+  var cid = (document.getElementById('client_id').value || '').trim();
+  var csec = (document.getElementById('client_secret').value || '').trim();
+  var code = extractCode(document.getElementById('callback_url').value);
+  if (!cid || !code) { showBanner('Paste the redirected URL (containing code=...) into Step 2 first.', true); return; }
+  showBanner('Sending code to Kindle to exchange for refresh token…', false);
+  fetch('/api/oauth_exchange?pin=' + encodeURIComponent(PIN), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      client_id: cid,
+      client_secret: csec,
+      code: code,
+      code_verifier: _verifier,
+      redirect_uri: _redirectUri,
+      folder_url: document.getElementById('folder_url').value,
+      max_ram_mb: parseInt(document.getElementById('max_ram_mb').value, 10) || 24
+    })
+  }).then(function(r) { return r.json(); }).then(function(res) {
+    if (res && res.ok) {
+      showBanner('Connected! Your Google Drive is opening on the Kindle now.', false);
+    } else {
+      showBanner('Sign-in failed: ' + ((res && res.error) || 'Unknown error'), true);
+    }
+  }).catch(function(err) {
+    showBanner('Request to Kindle failed: ' + err, true);
+  });
 }
 toggleMode();
 </script>
@@ -217,7 +384,6 @@ function WebSetup:_handleRequest(method, path, headers, body)
     local route, qs = path:match("^([^%?]+)%??(.*)$")
     local qparams = parseFormUrlEncoded(qs)
 
-    -- Verify one-time PIN for security on shared Wi-Fi networks
     if qparams.pin ~= self.pin and (headers["x-gds-pin"] or "") ~= self.pin then
         return "403 Forbidden", "text/plain; charset=utf-8", "Invalid or missing setup PIN. Open the exact URL shown on your Kindle."
     end
@@ -247,6 +413,40 @@ function WebSetup:_handleRequest(method, path, headers, body)
         return "200 OK", "application/json", '{"ok":true,"message":"Saved to Kindle"}'
     end
 
+    if method == "POST" and route == "/api/oauth_exchange" then
+        if not ok_json or not json then
+            return "500 Internal Server Error", "application/json", '{"error":"JSON unavailable"}'
+        end
+        local ok, payload = pcall(json.decode, body or "")
+        if not ok or type(payload) ~= "table" then
+            return "400 Bad Request", "application/json", '{"error":"Invalid JSON body"}'
+        end
+        local tokens, terr = self:_getApi():exchangeAuthCode({
+            client_id = payload.client_id,
+            client_secret = payload.client_secret,
+            code = payload.code,
+            code_verifier = payload.code_verifier,
+            redirect_uri = payload.redirect_uri,
+        })
+        if not tokens then
+            return "400 Bad Request", "application/json", json.encode({ error = terr })
+        end
+        tokens.auth_mode = Config.AUTH_MODES.OAUTH
+        tokens.folder_url = payload.folder_url
+        tokens.max_ram_mb = payload.max_ram_mb
+        local applied, aerr = self.config:applyCredentialsTable(tokens)
+        if not applied then
+            return "400 Bad Request", "application/json", json.encode({ error = aerr })
+        end
+        UIManager:nextTick(function()
+            self:stop()
+            if self.on_saved then
+                self.on_saved()
+            end
+        end)
+        return "200 OK", "application/json", '{"ok":true,"message":"Google Drive connected!"}'
+    end
+
     if method == "POST" and route == "/save" then
         local form = parseFormUrlEncoded(body or "")
         local payload = {}
@@ -254,7 +454,7 @@ function WebSetup:_handleRequest(method, path, headers, body)
         if raw_json ~= "" and ok_json and json then
             local ok, decoded = pcall(json.decode, raw_json)
             if not ok or type(decoded) ~= "table" then
-                return "400 Bad Request", "text/html; charset=utf-8", self:_renderHtml("Invalid JSON pasted in Quick Paste box.", true)
+                return "400 Bad Request", "text/html; charset=utf-8", self:_renderHtml("Invalid JSON pasted in JSON box.", true)
             end
             for k, v in pairs(decoded) do
                 payload[k] = v
@@ -325,7 +525,7 @@ function WebSetup:_acceptOnce()
             end
             local body = ""
             local clen = tonumber(headers["content-length"]) or 0
-            if clen > 0 and clen <= 65536 then
+            if clen > 0 and clen <= 131072 then
                 body = client:receive(clen) or ""
             end
             if method and path then
@@ -384,26 +584,41 @@ function WebSetup:start()
     self.poll_fn = poll
     UIManager:scheduleIn(0.25, poll)
 
-    local close_cb = function()
-        self:stop()
-    end
-
+    local ws = self
+    local buttons = {}
     if ok_qr and QRMessage then
-        local ok_dev, Device = pcall(require, "device")
-        local w = ok_dev and Device and Device.screen and Device.screen:getWidth() or nil
-        local h = ok_dev and Device and Device.screen and Device.screen:getHeight() or nil
-        self.dialog = QRMessage:new{
-            text = url,
-            width = w,
-            height = h,
-            dismiss_callback = close_cb,
-        }
-    else
-        self.dialog = InfoMessage:new{
-            text = _("Open this URL on your phone or PC (same Wi-Fi) to configure Google Drive:\n\n") .. url .. _("\n\nTap to stop the setup server."),
-            dismiss_callback = close_cb,
-        }
+        table.insert(buttons, {
+            {
+                text = _("Show QR Code (Phone Camera)"),
+                callback = function()
+                    local ok_dev, Device = pcall(require, "device")
+                    local w = ok_dev and Device and Device.screen and Device.screen:getWidth() or nil
+                    local h = ok_dev and Device and Device.screen and Device.screen:getHeight() or nil
+                    ws.qr_dialog = QRMessage:new{
+                        text = url,
+                        width = w,
+                        height = h,
+                    }
+                    UIManager:show(ws.qr_dialog)
+                end,
+            },
+        })
     end
+    table.insert(buttons, {
+        {
+            text = _("Stop Setup Server"),
+            callback = function()
+                ws:stop()
+            end,
+        },
+    })
+
+    self.dialog = ButtonDialog:new{
+        title = _("Wi-Fi Setup Portal running!\n\nOpen this URL on your phone or PC (same Wi-Fi):\n\n")
+            .. url
+            .. _("\n\nOn that page you can load client_secret_*.json and sign in directly — or use tools/gdrive_auth.py --push."),
+        buttons = buttons,
+    }
 
     UIManager:show(self.dialog)
     logger.info("GDriveStream: Wi-Fi Setup Portal started at", url)
@@ -422,6 +637,11 @@ function WebSetup:stop()
     if self.server then
         pcall(self.server.close, self.server)
         self.server = nil
+    end
+    if self.qr_dialog then
+        local qd = self.qr_dialog
+        self.qr_dialog = nil
+        pcall(UIManager.close, UIManager, qd)
     end
     if self.dialog then
         local d = self.dialog
