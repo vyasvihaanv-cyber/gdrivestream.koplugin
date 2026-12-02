@@ -53,9 +53,13 @@ function GDriveStream:init()
         plugin_dir = self.plugin_dir,
     }
 
-    -- Clean up any stale RAM buffer from a previous unexpected crash on first launch
+    -- Clean up any stale RAM buffer or sleep lock from a previous unexpected crash on first launch
     if not _startup_cleaned then
         _startup_cleaned = true
+        local ok_ss, AudioSleepScreen = pcall(require, "gds_sleep_screen")
+        if ok_ss and AudioSleepScreen and AudioSleepScreen.recoverStaleLock then
+            pcall(function() AudioSleepScreen.recoverStaleLock() end)
+        end
         local current_doc = self.ui and self.ui.document and self.ui.document.file
         if not (current_doc and RamBuffer.isStreamedPath(current_doc)) then
             RamBuffer.purgeAll()

@@ -1949,6 +1949,83 @@ assert_eq(closed_raw, 1, "closeConnections closed pooled socket")
 package.loaded["socket"] = orig_sock
 package.loaded["socket.http"] = orig_http
 package.loaded["ssl"] = orig_ssl
+
+-- 9f. Kindle hardware Power button intercept (preventScreenSaver + KEY_POWER evdev + IntoSS)
+local function pack_u16(n) return string.char(n % 256, math.floor(n / 256) % 256) end
+local function pack_i32(n)
+    local b1 = n % 256
+    local b2 = math.floor(n / 256) % 256
+    local b3 = math.floor(n / 65536) % 256
+    local b4 = math.floor(n / 16777216) % 256
+    return string.char(b1, b2, b3, b4)
+end
+-- Build 32-bit ARM input_event (16B): EV_KEY(1), KEY_POWER(116), value(1)
+local arm32_release = string.rep("\0", 8) .. pack_u16(1) .. pack_u16(116) .. pack_i32(0)
+assert_false(AudioSleepScreen.parseInputEvents(arm32_release, 4), "ignores key release value=0")
+local arm32_press = string.rep("\0", 8) .. pack_u16(1) .. pack_u16(116) .. pack_i32(1)
+assert_true(AudioSleepScreen.parseInputEvents(arm32_press, 4), "detects 32-bit ARM KEY_POWER press")
+local x64_press = string.rep("\0", 16) .. pack_u16(1) .. pack_u16(116) .. pack_i32(1)
+assert_true(AudioSleepScreen.parseInputEvents(x64_press, 8), "detects 64-bit KEY_POWER press")
+
+local lipc_state = { preventScreenSaver = 0, abortSuspend = 0, wakeUp = 0 }
+local mock_kdev = {
+    isKindle = function() return true end,
+    _lipc_get = function(_, prop) return lipc_state[prop] end,
+    _lipc_set = function(_, prop, val) lipc_state[prop] = val; return true end,
+    input = { fake_event_args = { IntoSS = { 2 } } },
+}
+local lock_flag = test_root .. "/sleep_lock_flag"
+local ev_file = test_root .. "/fake_event0"
+local ef = assert(io.open(ev_file, "wb"))
+ef:write("")
+ef:close()
+
+local uimgr = require("ui/uimanager")
+local orig_into_called = 0
+uimgr.event_handlers = {
+    IntoSS = function() orig_into_called = orig_into_called + 1 end,
+}
+
+local ss_pwr = AudioSleepScreen:new{
+    device = mock_kdev,
+    lock_flag_path = lock_flag,
+    input_paths = { ev_file },
+}
+ss_pwr:onShow()
+assert_eq(lipc_state.preventScreenSaver, 1, "sets preventScreenSaver=1 on Kindle sleep screen")
+assert_true(MockLFS.attributes(lock_flag) ~= nil, "writes volatile RAM lock flag")
+
+-- Append a host-arch input_event representing KEY_POWER press and poll it cleanly
+local ffi = require("ffi")
+local host_ev = (ffi.sizeof("long") == 8) and x64_press or arm32_press
+local ef2 = assert(io.open(ev_file, "ab"))
+ef2:write(host_ev)
+ef2:close()
+ss_pwr:_pollPowerKeyTick()
+assert_true(ss_pwr.unlocked, "evdev KEY_POWER press unlocks sleep screen")
+assert_eq(lipc_state.preventScreenSaver, 0, "restores preventScreenSaver=0 on unlock")
+assert_eq(MockLFS.attributes(lock_flag), nil, "removes lock flag on unlock")
+
+-- Verify IntoSS(2) (BUTTON_SUSPEND fallback) aborts suspend and unlocks without sleeping
+local ss_intoss = AudioSleepScreen:new{
+    device = mock_kdev,
+    lock_flag_path = lock_flag,
+    input_paths = {},
+}
+ss_intoss:onShow()
+uimgr.event_handlers.IntoSS("IntoSS")
+assert_true(ss_intoss.unlocked, "IntoSS(2) unlocks sleep screen instead of suspending")
+assert_eq(orig_into_called, 0, "did not enter native Kindle screensaver on Power button")
+assert_eq(lipc_state.abortSuspend, 1, "sent abortSuspend=1 to powerd")
+
+-- Verify recoverStaleLock resets preventScreenSaver=0 after simulated crash
+local sf_crash = assert(io.open(lock_flag, "w"))
+sf_crash:write("1\n")
+sf_crash:close()
+lipc_state.preventScreenSaver = 1
+assert_true(AudioSleepScreen.recoverStaleLock(lock_flag, mock_kdev), "recovered stale sleep lock")
+assert_eq(lipc_state.preventScreenSaver, 0, "recoverStaleLock reset preventScreenSaver=0")
+uimgr.event_handlers = nil
 end)()
 
 -- Clean up all test files

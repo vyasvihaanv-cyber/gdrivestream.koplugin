@@ -124,8 +124,12 @@ function AudioSleepScreen:init()
     self.last_tap_at = 0
     self.fl_was_on = false
     self.unlocked = false
+    self.evdev_fds = {}
     self._keepalive_fn = function()
         self:_keepAwakeTick()
+    end
+    self._evdev_poll_fn = function()
+        self:_pollPowerKeyTick()
     end
 
     local status_line = ""
@@ -298,6 +302,268 @@ function AudioSleepScreen:_restoreHallSensor()
     end
 end
 
+local SLEEP_LOCK_FLAG = "/tmp/gdrivestream_sleep_lock"
+local EV_KEY = 1
+local KEY_POWER = 116
+local O_RDONLY = 0
+local O_NONBLOCK = 2048
+
+local function setLipcIntProp(service, prop, val, dev)
+    if type(dev) == "table" and dev._lipc_set then
+        return dev._lipc_set(service, prop, val)
+    end
+    local is_k = (dev and dev.isKindle and pcall(function() return dev:isKindle() end) and dev:isKindle())
+    if not is_k then
+        return false
+    end
+    local has_lipc, lipc = pcall(require, "liblipclua")
+    if has_lipc and lipc then
+        local ok, res = pcall(function()
+            local h = lipc.init("com.github.koreader.gdrivestream")
+            if not h then return false end
+            h:set_int_property(service, prop, val)
+            h:close()
+            return true
+        end)
+        if ok and res then
+            return true
+        end
+    end
+    local cmd = string.format("lipc-set-prop -i %s %s %d >/dev/null 2>&1", service, prop, tonumber(val) or 0)
+    return os.execute(cmd) == 0
+end
+
+local function getLipcIntProp(service, prop, dev)
+    if type(dev) == "table" and dev._lipc_get then
+        return dev._lipc_get(service, prop)
+    end
+    local is_k = (dev and dev.isKindle and pcall(function() return dev:isKindle() end) and dev:isKindle())
+    if not is_k then
+        return nil
+    end
+    local has_lipc, lipc = pcall(require, "liblipclua")
+    if has_lipc and lipc then
+        local ok, val = pcall(function()
+            local h = lipc.init("com.github.koreader.gdrivestream")
+            if not h then return nil end
+            local v = h:get_int_property(service, prop)
+            h:close()
+            return v
+        end)
+        if ok and val ~= nil then
+            return tonumber(val)
+        end
+    end
+    local p = io.popen(string.format("lipc-get-prop -i %s %s 2>/dev/null", service, prop), "r")
+    if p then
+        local out = p:read("*a")
+        p:close()
+        return tonumber(out and out:match("%-?%d+"))
+    end
+    return nil
+end
+
+function AudioSleepScreen.recoverStaleLock(flag_path, dev)
+    flag_path = flag_path or SLEEP_LOCK_FLAG
+    local f = io.open(flag_path, "r")
+    if not f then
+        return false
+    end
+    f:close()
+    os.remove(flag_path)
+    setLipcIntProp("com.lab126.powerd", "preventScreenSaver", 0, dev or Device)
+    return true
+end
+
+function AudioSleepScreen:_enablePreventSuspend()
+    local dev = self.device or Device
+    local prev = getLipcIntProp("com.lab126.powerd", "preventScreenSaver", dev)
+    self._prev_prevent_ss = prev
+    if setLipcIntProp("com.lab126.powerd", "preventScreenSaver", 1, dev) then
+        self._prevent_ss_set = true
+        local f = io.open(self.lock_flag_path or SLEEP_LOCK_FLAG, "w")
+        if f then
+            f:write("1\n")
+            f:close()
+        end
+    end
+end
+
+function AudioSleepScreen:_restorePreventSuspend()
+    os.remove(self.lock_flag_path or SLEEP_LOCK_FLAG)
+    if not self._prevent_ss_set then
+        return
+    end
+    self._prevent_ss_set = false
+    local restore_val = (self._prev_prevent_ss ~= nil) and self._prev_prevent_ss or 0
+    setLipcIntProp("com.lab126.powerd", "preventScreenSaver", restore_val, self.device or Device)
+end
+
+function AudioSleepScreen:_hookIntoSS()
+    if not UIManager or type(UIManager.event_handlers) ~= "table" or self._orig_into_ss then
+        return
+    end
+    local orig = UIManager.event_handlers.IntoSS
+    if type(orig) ~= "function" then
+        return
+    end
+    self._orig_into_ss = orig
+    local ss = self
+    UIManager.event_handlers.IntoSS = function(input_event, ...)
+        local dev = ss.device or Device
+        local args_q = dev and dev.input and dev.input.fake_event_args and dev.input.fake_event_args[input_event]
+        local source = args_q and args_q[#args_q] or nil
+        if not ss.unlocked and (source == 2 or source == 4 or source == nil) then
+            if args_q then table.remove(args_q) end
+            setLipcIntProp("com.lab126.powerd", "abortSuspend", 1, dev)
+            setLipcIntProp("com.lab126.powerd", "wakeUp", 1, dev)
+            ss:unlock()
+            return
+        end
+        return orig(input_event, ...)
+    end
+end
+
+function AudioSleepScreen:_unhookIntoSS()
+    if self._orig_into_ss and UIManager and type(UIManager.event_handlers) == "table" then
+        UIManager.event_handlers.IntoSS = self._orig_into_ss
+        self._orig_into_ss = nil
+    end
+end
+
+local _ev_ffi = nil
+local function getEvFfi()
+    if _ev_ffi ~= nil then
+        return _ev_ffi
+    end
+    local ok, ffi = pcall(require, "ffi")
+    if not ok then
+        _ev_ffi = false
+        return false
+    end
+    for _, d in ipairs({
+        "int open(const char *pathname, int flags, ...);",
+        "int close(int fd);",
+        "long read(int fd, void *buf, unsigned long count);",
+        "typedef struct { long tv_sec; long tv_usec; uint16_t type; uint16_t code; int32_t value; } gds_input_event_t;",
+    }) do
+        pcall(ffi.cdef, d)
+    end
+    _ev_ffi = ffi
+    return ffi
+end
+
+local function u16le(s, i)
+    local b1, b2 = s:byte(i, i + 1)
+    if not b2 then return 0 end
+    return b1 + b2 * 256
+end
+
+local function i32le(s, i)
+    local b1, b2, b3, b4 = s:byte(i, i + 3)
+    if not b4 then return 0 end
+    local v = b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
+    if v >= 2147483648 then v = v - 4294967296 end
+    return v
+end
+
+--- Inspect raw Linux `struct input_event` bytes and return true if KEY_POWER (116) was pressed.
+function AudioSleepScreen.parseInputEvents(raw, ptr_bytes)
+    if type(raw) ~= "string" or #raw < 16 then
+        return false
+    end
+    if not ptr_bytes then
+        local ffi = getEvFfi()
+        ptr_bytes = ffi and ffi.sizeof("long") or 4
+    end
+    local ev_size = (ptr_bytes == 8) and 24 or 16
+    local type_off = (ptr_bytes == 8) and 17 or 9
+    local pos = 1
+    while pos + ev_size - 1 <= #raw do
+        local ev_type = u16le(raw, pos + type_off - 1)
+        local ev_code = u16le(raw, pos + type_off + 1)
+        local ev_val  = i32le(raw, pos + type_off + 3)
+        if ev_type == EV_KEY and ev_code == KEY_POWER and ev_val == 1 then
+            return true
+        end
+        pos = pos + ev_size
+    end
+    return false
+end
+
+function AudioSleepScreen:_openPowerKeyWatcher()
+    self:_closePowerKeyWatcher()
+    local ffi = getEvFfi()
+    if not ffi then
+        return
+    end
+    local paths = self.input_paths
+    if not paths then
+        local dev = self.device or Device
+        local is_k = dev and dev.isKindle and pcall(function() return dev:isKindle() end) and dev:isKindle()
+        if not is_k then
+            return
+        end
+        paths = {}
+        for i = 0, 7 do
+            table.insert(paths, "/dev/input/event" .. tostring(i))
+        end
+    end
+    local buf = ffi.new("char[512]")
+    for _, p in ipairs(paths) do
+        local fd = tonumber(ffi.C.open(p, O_RDONLY + O_NONBLOCK))
+        if fd and fd >= 0 then
+            -- Drain any queued old events so only new presses after locking count
+            for _ = 1, 16 do
+                local n = tonumber(ffi.C.read(fd, buf, 512))
+                if not n or n <= 0 then
+                    break
+                end
+            end
+            table.insert(self.evdev_fds, fd)
+        end
+    end
+end
+
+function AudioSleepScreen:_closePowerKeyWatcher()
+    local ffi = getEvFfi()
+    if self.evdev_fds and ffi then
+        for _, fd in ipairs(self.evdev_fds) do
+            pcall(function() ffi.C.close(fd) end)
+        end
+    end
+    self.evdev_fds = {}
+end
+
+function AudioSleepScreen:_pollPowerKeyTick()
+    if self.unlocked then
+        return
+    end
+    local ffi = getEvFfi()
+    if not ffi or not self.evdev_fds or #self.evdev_fds == 0 then
+        return
+    end
+    local buf = ffi.new("char[512]")
+    local ptr_bytes = ffi.sizeof("long")
+    for _, fd in ipairs(self.evdev_fds) do
+        while true do
+            local n = tonumber(ffi.C.read(fd, buf, 512))
+            if not n or n <= 0 then
+                break
+            end
+            local raw = ffi.string(buf, n)
+            if AudioSleepScreen.parseInputEvents(raw, ptr_bytes) then
+                logger.dbg("GDriveStream: Detected hardware KEY_POWER press, unlocking sleep screen")
+                self:unlock()
+                return
+            end
+        end
+    end
+    if not self.unlocked and UIManager and UIManager.scheduleIn then
+        UIManager:scheduleIn(0.2, self._evdev_poll_fn)
+    end
+end
+
 function AudioSleepScreen:_turnOffBacklight()
     local powerd = self:_getPowerD()
     if not powerd then
@@ -353,6 +619,12 @@ function AudioSleepScreen:onShow()
     AudioSleepScreen.active_instance = self
     self:_turnOffBacklight()
     self:_disableHallSensor()
+    self:_enablePreventSuspend()
+    self:_hookIntoSS()
+    self:_openPowerKeyWatcher()
+    if #self.evdev_fds > 0 and UIManager and UIManager.scheduleIn then
+        UIManager:scheduleIn(0.2, self._evdev_poll_fn)
+    end
     local powerd = self:_getPowerD()
     if powerd and powerd.resetT1Timeout and UIManager and UIManager.scheduleIn then
         pcall(function() powerd:resetT1Timeout() end)
@@ -466,7 +738,11 @@ function AudioSleepScreen:unlock()
     end
     if UIManager and UIManager.unschedule then
         pcall(function() UIManager:unschedule(self._keepalive_fn) end)
+        pcall(function() UIManager:unschedule(self._evdev_poll_fn) end)
     end
+    self:_closePowerKeyWatcher()
+    self:_unhookIntoSS()
+    self:_restorePreventSuspend()
     self:_restoreHallSensor()
     self:_restoreBacklight()
     if UIManager and UIManager.close then
@@ -485,10 +761,14 @@ end
 function AudioSleepScreen:onCloseWidget()
     if UIManager and UIManager.unschedule then
         pcall(function() UIManager:unschedule(self._keepalive_fn) end)
+        pcall(function() UIManager:unschedule(self._evdev_poll_fn) end)
     end
     if AudioSleepScreen.active_instance == self then
         AudioSleepScreen.active_instance = nil
     end
+    self:_closePowerKeyWatcher()
+    self:_unhookIntoSS()
+    self:_restorePreventSuspend()
     self:_restoreHallSensor()
     self:_restoreBacklight()
 end
