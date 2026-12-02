@@ -87,6 +87,23 @@ function DriveAPI.isAudioItem(item)
     return tostring(item.mimeType or ""):sub(1, 6) == "audio/"
 end
 
+function DriveAPI.isDownloadableBook(item)
+    if type(item) ~= "table" or not item.id or item.id == "" then
+        return false
+    end
+    if item.is_folder or item.mimeType == DriveAPI.FOLDER_MIME then
+        return false
+    end
+    if item.is_audio or DriveAPI.isAudioItem(item) then
+        return false
+    end
+    local mime = tostring(item.mimeType or "")
+    if mime:sub(1, 6) == "video/" then
+        return false
+    end
+    return true
+end
+
 function DriveAPI.urlEncode(str)
     if str == nil then
         return ""
@@ -875,12 +892,10 @@ function DriveAPI:searchFiles(query_text, parent_folder_id, page_token)
     }
 end
 
---- Stream a Google Drive file directly into a RAM tmpfs file path with strict byte cap.
--- Never writes anywhere else; deletes partial RAM file on error or cap overflow.
--- Returns: true, bytes_written  OR  nil, error_message
-function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
-    if not file_meta or not file_meta.id then
-        return nil, "Invalid file metadata"
+--- Internal helper: stream a Drive file (or GDoc->EPUB export) into `target_path`.
+function DriveAPI:_streamToPath(file_meta, target_path, max_bytes, on_progress)
+    if not file_meta or not file_meta.id or not target_path or target_path == "" then
+        return nil, "Invalid file metadata or destination path"
     end
 
     local function runStream(force_refresh)
@@ -906,8 +921,7 @@ function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
         local current_headers = headers
 
         while redirects <= 5 do
-            -- First open a byte-capped RAM sink for this hop
-            local sink, tracker = RamBuffer.createCappedFileSink(ram_path, max_bytes, on_progress)
+            local sink, tracker = RamBuffer.createCappedFileSink(target_path, max_bytes, on_progress)
             if not sink then
                 return nil, tracker, 0
             end
@@ -923,7 +937,7 @@ function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
             tracker.close()
 
             if not ok then
-                os.remove(ram_path)
+                os.remove(target_path)
                 local aborted, reason = tracker.wasAborted()
                 if aborted and reason then
                     return nil, reason, 0
@@ -933,8 +947,7 @@ function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
 
             local status_code = tonumber(code) or 0
             if status_code == 301 or status_code == 302 or status_code == 303 or status_code == 307 or status_code == 308 then
-                -- Discard redirect body from RAM immediately and follow Location
-                os.remove(ram_path)
+                os.remove(target_path)
                 local location = getHeaderCaseInsensitive(resp_headers, "location")
                 if not location or location == "" then
                     return nil, "Redirect without Location header", status_code
@@ -953,34 +966,33 @@ function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
             elseif status_code >= 200 and status_code < 300 then
                 local aborted, reason = tracker.wasAborted()
                 if aborted then
-                    os.remove(ram_path)
+                    os.remove(target_path)
                     return nil, reason or "Stream aborted", status_code
                 end
                 local content_len = tonumber(getHeaderCaseInsensitive(resp_headers, "content-length"))
                 local written = tracker.getBytesWritten()
                 if content_len and max_bytes and max_bytes > 0 and content_len > max_bytes then
-                    os.remove(ram_path)
+                    os.remove(target_path)
                     return nil, "File exceeds safe RAM stream limit (" .. RamBuffer.formatBytes(max_bytes) .. ")", status_code
                 end
                 if written == 0 then
-                    os.remove(ram_path)
+                    os.remove(target_path)
                     return nil, "Google Drive returned an empty file", status_code
                 end
                 return true, written, status_code
             else
-                -- Read small error response body from RAM file, then immediately delete it
                 local err_body = ""
-                local efh = io.open(ram_path, "rb")
+                local efh = io.open(target_path, "rb")
                 if efh then
                     err_body = efh:read(2048) or ""
                     efh:close()
                 end
-                os.remove(ram_path)
+                os.remove(target_path)
                 return nil, self:_extractApiError(status_code, err_body), status_code
             end
         end
 
-        os.remove(ram_path)
+        os.remove(target_path)
         return nil, "Too many HTTP redirects while streaming from Google Drive", 0
     end
 
@@ -991,6 +1003,39 @@ function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
         end
     end
     return ok, result_or_err
+end
+
+--- Stream a Google Drive file directly into a RAM tmpfs file path with strict byte cap.
+-- Never writes anywhere else; deletes partial RAM file on error or cap overflow.
+-- Returns: true, bytes_written  OR  nil, error_message
+function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
+    return self:_streamToPath(file_meta, ram_path, max_bytes, on_progress)
+end
+
+--- Download a text/ebook file atomically to local device storage (`dest_path`).
+-- Rejects folders and audiobooks so audiobooks remain strictly streaming-only.
+-- Returns: true, bytes_written  OR  nil, error_message
+function DriveAPI:downloadBookToFile(file_meta, dest_path, on_progress)
+    if not DriveAPI.isDownloadableBook(file_meta) then
+        return nil, "Only text/ebook files can be downloaded (audiobooks are streaming-only)."
+    end
+    if type(dest_path) ~= "string" or dest_path == "" then
+        return nil, "Invalid download destination path"
+    end
+    local tmp_part = dest_path .. ".part"
+    os.remove(tmp_part)
+    local ok, bytes_or_err = self:_streamToPath(file_meta, tmp_part, 0, on_progress)
+    if not ok then
+        os.remove(tmp_part)
+        return nil, bytes_or_err
+    end
+    os.remove(dest_path)
+    local renamed, rename_err = os.rename(tmp_part, dest_path)
+    if not renamed then
+        os.remove(tmp_part)
+        return nil, "Failed to finalize downloaded file: " .. tostring(rename_err)
+    end
+    return true, bytes_or_err
 end
 
 --- List every audio file inside a folder (all pages), natural-name ordered.

@@ -692,4 +692,6 @@ function RamBuffer._resetStateForTests()
     }
 end
 
+RamBuffer.ensureDir = ensureDir
+
 return RamBuffer

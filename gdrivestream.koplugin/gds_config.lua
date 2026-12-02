@@ -55,6 +55,7 @@ Config.DEFAULTS = {
     library_audio_folder_id = "",   -- Google Drive Folder ID for Library Audiobooks folder
     library_audio_folder_name = "", -- Display name for Library Audiobooks folder
     library_mount_dir = "",         -- Optional local path override ("" = KOReader home_dir)
+    download_dir = "",              -- Optional folder for downloaded ebooks ("" = KOReader home_dir; audiobooks never downloaded)
 }
 
 local SETTINGS_FILENAME = "gdrivestream.lua"

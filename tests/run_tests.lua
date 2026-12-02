@@ -2283,6 +2283,119 @@ assert_true(m_inst._closed, "onCloseWidget sets _closed flag")
 package.preload["apps/filemanager/filemanager"] = nil
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 11: Download Books (Text/Ebooks Only, Not Audiobooks)
+--------------------------------------------------------------------------------
+print("[TEST 11] Download Books (Text/Ebooks Only, Not Audiobooks)")
+;(function()
+local DriveAPI = require("gds_api")
+local Browser = require("gds_browser")
+local ProgressStore = require("gds_progress")
+
+local epub_item = { id = "bk_1", name = "Dune: Messiah?.epub", ext = "epub", mimeType = "application/epub+zip" }
+local gdoc_item = { id = "gd_1", name = "My Novel Notes", ext = "epub", is_gdoc = true, mimeType = DriveAPI.GDOC_MIME }
+local txt_item = { id = "tx_1", name = "Readme.txt", ext = "txt", mimeType = "text/plain" }
+local mp3_item = { id = "au_1", name = "Chapter01.mp3", ext = "mp3", is_audio = true, mimeType = "audio/mpeg" }
+local m4b_item = { id = "au_2", name = "Book.m4b", ext = "m4b", is_audio = false } -- even if flag unset, ext triggers check
+local audio_mime = { id = "au_3", name = "StreamTrack", ext = "", mimeType = "audio/aac" }
+local folder_item = { id = "fl_1", name = "Folder", is_folder = true, mimeType = DriveAPI.FOLDER_MIME }
+local vid_item = { id = "vd_1", name = "Clip.mp4", ext = "mp4", mimeType = "video/mp4" }
+
+assert_true(DriveAPI.isDownloadableBook(epub_item), "EPUB is downloadable")
+assert_true(DriveAPI.isDownloadableBook(gdoc_item), "Google Doc is downloadable as EPUB")
+assert_true(DriveAPI.isDownloadableBook(txt_item), "TXT is downloadable")
+assert_false(DriveAPI.isDownloadableBook(mp3_item), "MP3 audiobook is NOT downloadable")
+assert_false(DriveAPI.isDownloadableBook(m4b_item), "M4B audiobook is NOT downloadable even without is_audio flag")
+assert_false(DriveAPI.isDownloadableBook(audio_mime), "audio/* MIME is NOT downloadable")
+assert_false(DriveAPI.isDownloadableBook(folder_item), "Folder is NOT downloadable")
+assert_false(DriveAPI.isDownloadableBook(vid_item), "Video is NOT downloadable")
+
+local cfg_dl = Config:new{ settings_path = test_root .. "/settings/dl_test.lua" }
+local dl_dir = test_root .. "/downloaded_books"
+cfg_dl:set("download_dir", dl_dir)
+local api_dl = DriveAPI:new(cfg_dl)
+local stream_calls = 0
+api_dl._streamToPath = function(_, meta, target_path)
+    stream_calls = stream_calls + 1
+    local f = assert(io.open(target_path, "wb"))
+    f:write("BOOKDATA:" .. tostring(meta.id))
+    f:close()
+    return true, #("BOOKDATA:" .. tostring(meta.id))
+end
+
+-- Direct API check: reject audio BEFORE streaming
+local ok_au, err_au = api_dl:downloadBookToFile(mp3_item, dl_dir .. "/Chapter01.mp3")
+assert_eq(ok_au, nil, "downloadBookToFile rejects audiobooks")
+assert_true(tostring(err_au):find("audiobooks"), "rejection explains audiobooks are streaming-only")
+assert_eq(stream_calls, 0, "did not issue stream for rejected audiobook")
+
+-- Direct API check: atomic download of book
+assert_true(RamBuffer.ensureDir(dl_dir), "creates download directory")
+local ok_bk, bytes_bk = api_dl:downloadBookToFile(epub_item, dl_dir .. "/Dune_ Messiah_.epub")
+assert_true(ok_bk, "downloadBookToFile downloads book cleanly")
+assert_true(bytes_bk > 0, "returns written byte count")
+assert_eq(MockLFS.attributes(dl_dir .. "/Dune_ Messiah_.epub.part"), nil, "cleans .part temp file")
+
+-- Browser UI tests: _onRowHold buttons (book has Download; audio does NOT)
+local progress_dl = ProgressStore:new(cfg_dl, api_dl)
+progress_dl:saveLocal("gd_1", { doc_state = { last_page = 4, percent_finished = 0.25 }, file_name = "My Novel Notes" })
+
+local dl_browser = Browser:new{
+    config = cfg_dl,
+    api = api_dl,
+    progress = progress_dl,
+    audio_ui = { startSingle = function() end, startFolder = function() end },
+}
+
+dl_browser:_onRowHold({ _drive_item = epub_item })
+local has_dl_btn = false
+for _, row in ipairs(dl_browser._last_row_hold_dlg.buttons or {}) do
+    for _, btn in ipairs(row) do
+        if btn.text and btn.text:find("Download Book") then
+            has_dl_btn = true
+        end
+    end
+end
+assert_true(has_dl_btn, "book long-press menu includes Download Book option")
+
+dl_browser:_onRowHold({ _drive_item = mp3_item })
+local audio_has_dl_btn = false
+for _, row in ipairs(dl_browser._last_row_hold_dlg.buttons or {}) do
+    for _, btn in ipairs(row) do
+        if btn.text and btn.text:find("Download") then
+            audio_has_dl_btn = true
+        end
+    end
+end
+assert_false(audio_has_dl_btn, "audiobook long-press menu NEVER offers Download")
+
+-- Browser:downloadBook rejects audiobook cleanly
+assert_false(dl_browser:downloadBook(mp3_item), "Browser:downloadBook refuses audiobook")
+
+-- Browser:downloadBook downloads Google Doc as .epub, restores progress, refreshes FM, and offers Open Book
+assert_true(dl_browser:downloadBook(gdoc_item), "Browser:downloadBook accepts Google Doc book")
+flush_next_ticks()
+local expected_gdoc = dl_dir .. "/My Novel Notes.epub"
+assert_eq(dl_browser._last_download_path, expected_gdoc, "sanitized GDoc downloaded path ends in .epub")
+local dfh = assert(io.open(expected_gdoc, "rb"))
+assert_eq(dfh:read("*a"), "BOOKDATA:gd_1", "downloaded GDoc bytes match payload")
+dfh:close()
+assert_true(dl_browser._last_download_confirm ~= nil, "shows Open Book confirmation after download")
+
+-- Re-downloading same book triggers overwrite ConfirmBox instead of silent overwrite
+dl_browser._overwrite_confirm = nil
+assert_false(dl_browser:downloadBook(gdoc_item), "prompts before overwriting existing local book")
+assert_true(dl_browser._overwrite_confirm ~= nil, "overwrite ConfirmBox created")
+dl_browser._overwrite_confirm.ok_callback()
+flush_next_ticks()
+
+-- Confirming Open Book launches ReaderUI on local downloaded file
+local prev_count = #opened_reader_paths
+dl_browser._last_download_confirm.ok_callback()
+assert_eq(#opened_reader_paths, prev_count + 1, "Open Book launches ReaderUI")
+assert_eq(opened_reader_paths[#opened_reader_paths], expected_gdoc, "ReaderUI opens downloaded local file path")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

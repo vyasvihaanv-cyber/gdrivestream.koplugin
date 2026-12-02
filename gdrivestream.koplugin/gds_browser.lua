@@ -3,6 +3,7 @@
 
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
+local DataStorage = require("datastorage")
 local Device = require("device")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
@@ -10,12 +11,14 @@ local Menu = require("ui/widget/menu")
 local MultiInputDialog = require("ui/widget/multiinputdialog")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
+local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local _ = require("gettext")
 
 local Screen = Device.screen
 
 local Config = require("gds_config")
+local DriveAPI = require("gds_api")
 local LibraryHook = require("gds_library_hook")
 local RamBuffer = require("gds_ram_buffer")
 local WebSetup = require("gds_web_setup")
@@ -625,55 +628,69 @@ function Browser:_onRowHold(row)
     else
         local pct = self.progress and self.progress:getPercentFinished(item.id)
         local pct_str = pct and string.format("%d%%", math.floor(pct * 100 + 0.5)) or _("None")
-        dlg = ButtonDialog:new{
-            title = item.name,
-            buttons = {
+        local can_download = DriveAPI.isDownloadableBook(item)
+        local book_buttons = {
+            {
                 {
-                    {
-                        text = _("Stream & Read in RAM (Zero Storage)"),
-                        callback = function()
-                            UIManager:close(dlg)
-                            self:streamAndOpen(item)
-                        end,
-                    },
-                },
-                {
-                    {
-                        text = _("Book Details"),
-                        callback = function()
-                            UIManager:close(dlg)
-                            UIManager:show(InfoMessage:new{
-                                text = string.format(
-                                    _("Title: %s\nFormat: %s\nSize: %s\nSaved Progress: %s\nDrive ID: %s\n\nStreams into RAM tmpfs only and auto-purges when closed."),
-                                    item.name,
-                                    item.is_gdoc and "Google Doc (exports as EPUB)" or (item.ext or ""):upper(),
-                                    item.size and item.size > 0 and RamBuffer.formatBytes(item.size) or _("Dynamic"),
-                                    pct_str,
-                                    item.id or "?"
-                                ),
-                            })
-                        end,
-                    },
-                },
-                {
-                    {
-                        text = _("Clear Saved Reading Progress"),
-                        callback = function()
-                            UIManager:close(dlg)
-                            if self.progress then
-                                self.progress:clearProgress(item.id)
-                            end
-                            self:_refreshMenuWidget()
-                            UIManager:show(InfoMessage:new{
-                                text = _("Saved reading progress cleared."),
-                                timeout = 2,
-                            })
-                        end,
-                    },
+                    text = _("Stream & Read in RAM (Zero Storage)"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:streamAndOpen(item)
+                    end,
                 },
             },
         }
+        if can_download then
+            table.insert(book_buttons, {
+                {
+                    text = _("Download Book to Device"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:downloadBook(item)
+                    end,
+                },
+            })
+        end
+        table.insert(book_buttons, {
+            {
+                text = _("Book Details"),
+                callback = function()
+                    UIManager:close(dlg)
+                    UIManager:show(InfoMessage:new{
+                        text = string.format(
+                            _("Title: %s\nFormat: %s\nSize: %s\nSaved Progress: %s\nDrive ID: %s\n\nTap to stream into RAM tmpfs only, or download for offline reading."),
+                            item.name,
+                            item.is_gdoc and "Google Doc (exports as EPUB)" or (item.ext or ""):upper(),
+                            item.size and item.size > 0 and RamBuffer.formatBytes(item.size) or _("Dynamic"),
+                            pct_str,
+                            item.id or "?"
+                        ),
+                    })
+                end,
+            },
+        })
+        table.insert(book_buttons, {
+            {
+                text = _("Clear Saved Reading Progress"),
+                callback = function()
+                    UIManager:close(dlg)
+                    if self.progress then
+                        self.progress:clearProgress(item.id)
+                    end
+                    self:_refreshMenuWidget()
+                    UIManager:show(InfoMessage:new{
+                        text = _("Saved reading progress cleared."),
+                        timeout = 2,
+                    })
+                end,
+            },
+        })
+        dlg = ButtonDialog:new{
+            title = item.name,
+            buttons = book_buttons,
+        }
     end
+    self._last_row_hold_dlg = dlg
     UIManager:show(dlg)
 end
 
@@ -1308,6 +1325,15 @@ function Browser:showPreferencesMenu()
                     end,
                 },
             },
+            {
+                {
+                    text = _("Book Download Folder: ") .. self:getDownloadDir(),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptDownloadDir()
+                    end,
+                },
+            },
         },
     }
     UIManager:show(dlg)
@@ -1878,6 +1904,161 @@ function Browser:showLibraryEntryDialog(item)
         buttons = buttons,
     }
     UIManager:show(self._lib_entry_dlg)
+end
+
+function Browser:getDownloadDir()
+    local custom = self.config and Config.trim(self.config:get("download_dir") or "") or ""
+    if custom ~= "" then
+        return LibraryHook.normalizePath(custom)
+    end
+    local lib_dir = LibraryHook.getTargetDir(self.config)
+    if lib_dir ~= "" then
+        return lib_dir
+    end
+    local data_dir = DataStorage and DataStorage.getDataDir and DataStorage:getDataDir() or ""
+    if data_dir ~= "" then
+        return LibraryHook.normalizePath(data_dir)
+    end
+    return "/mnt/us"
+end
+
+function Browser:getDownloadFilePath(item)
+    local dir = self:getDownloadDir()
+    local fallback_ext = (item and item.is_gdoc) and "epub" or (item and item.ext)
+    local safe_name = RamBuffer.sanitizeFilename(item and item.name, fallback_ext)
+    return dir .. "/" .. safe_name
+end
+
+function Browser:promptDownloadDir()
+    local current = self:getDownloadDir()
+    local dlg
+    dlg = InputDialog:new{
+        title = _("Book Download Folder"),
+        description = _("Folder on device where downloaded books/text files are saved (blank = KOReader Home / Library folder). Audiobooks stay streaming-only."),
+        input = Config.trim(self.config:get("download_dir") or "") ~= "" and current or "",
+        input_hint = current,
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showPreferencesMenu()
+                    end,
+                },
+                {
+                    text = _("Reset to Home"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("download_dir", "")
+                        self:showPreferencesMenu()
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    is_enter_default = true,
+                    callback = function()
+                        local val = LibraryHook.normalizePath(dlg:getInputText())
+                        UIManager:close(dlg)
+                        self.config:set("download_dir", val)
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
+--- Download a text/ebook file to device storage (never audiobooks).
+function Browser:downloadBook(item, overwrite)
+    if not DriveAPI.isDownloadableBook(item) then
+        UIManager:show(InfoMessage:new{
+            text = _("Only text/ebook files can be downloaded. Audiobooks remain streaming-only."),
+            timeout = 3,
+        })
+        return false
+    end
+
+    local dest_dir = self:getDownloadDir()
+    local dest_path = self:getDownloadFilePath(item)
+
+    if not overwrite and lfs.attributes(dest_path, "mode") == "file" then
+        self._overwrite_confirm = ConfirmBox:new{
+            text = string.format(_("Book already exists on device:\n%s\n\nOverwrite with latest copy from Google Drive?"), dest_path),
+            ok_text = _("Overwrite"),
+            cancel_text = _("Cancel"),
+            ok_callback = function()
+                self:downloadBook(item, true)
+            end,
+        }
+        UIManager:show(self._overwrite_confirm)
+        return false
+    end
+
+    self:_runOnline(function()
+        local ok_dir, dir_err = RamBuffer.ensureDir(dest_dir)
+        if not ok_dir then
+            UIManager:show(InfoMessage:new{
+                text = _("Cannot create download folder:\n") .. tostring(dir_err),
+            })
+            return
+        end
+
+        local status_msg = InfoMessage:new{
+            text = string.format(
+                _("Downloading book to device…\n\n%s\n→ %s"),
+                item.name,
+                dest_path
+            ),
+        }
+        UIManager:show(status_msg)
+
+        UIManager:nextTick(function()
+            local ok, bytes_or_err = self.api:downloadBookToFile(item, dest_path)
+            UIManager:close(status_msg)
+
+            if not ok then
+                UIManager:show(InfoMessage:new{
+                    text = _("Book download failed:\n") .. tostring(bytes_or_err),
+                })
+                return
+            end
+
+            if self.progress then
+                local saved_pct = self.progress:getPercentFinished(item.id)
+                if saved_pct and saved_pct > 0 then
+                    pcall(function()
+                        self.progress:restoreBeforeOpen(item.id, dest_path)
+                    end)
+                end
+            end
+
+            LibraryHook.refreshFileManager()
+            self._last_download_path = dest_path
+
+            local open_dlg
+            open_dlg = ConfirmBox:new{
+                text = string.format(
+                    _("Downloaded (%s):\n%s\n\nOpen book now?"),
+                    RamBuffer.formatBytes(tonumber(bytes_or_err) or 0),
+                    dest_path
+                ),
+                ok_text = _("Open Book"),
+                cancel_text = _("Keep Browsing"),
+                ok_callback = function()
+                    self:close()
+                    local ReaderUI = require("apps/reader/readerui")
+                    ReaderUI:showReader(dest_path)
+                end,
+            }
+            self._last_download_confirm = open_dlg
+            UIManager:show(open_dlg)
+        end)
+    end)
+    return true
 end
 
 return Browser

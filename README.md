@@ -99,8 +99,8 @@ Google's TV/Device OAuth flow does not permit reading existing Drive files, so y
 5. **Open a book:** Tap any supported ebook (or Google Doc — exported as EPUB automatically).
    - The plugin verifies `/tmp` is `tmpfs` and checks free space against your **Max RAM Stream Cap** (default `24 MB`).
    - It streams the book straight into `/tmp/gdrivestream_ram/<id>/`, restores any saved progress/bookmarks, and opens KOReader's reader.
-   - Long-press a book for **Book Details** or **Clear Saved Reading Progress**.
-6. **Close a book:** When you close the book, KOReader's Read History entry and the `/tmp` file are automatically wiped while your reading position & bookmarks remain saved by Drive File ID.
+   - Long-press a book for **Download Book to Device** (optional offline save to your configured download/Library folder; **audiobooks remain streaming-only**), **Book Details**, or **Clear Saved Reading Progress**.
+6. **Close a book:** When you close a RAM-streamed book, KOReader's Read History entry and the `/tmp` file are automatically wiped while your reading position & bookmarks remain saved by Drive File ID. (Books explicitly downloaded via **Download Book to Device** remain stored in your download folder for offline reading.)
 7. **Resume later:** Tap **Tools → Google Drive Stream → Recently Streamed Books** for a 1-tap list of your last 25 streamed books.
 
 ---
