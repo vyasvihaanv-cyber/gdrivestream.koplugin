@@ -21,6 +21,8 @@ local WebSetup = require("gds_web_setup")
 
 local Browser = {}
 
+local FOLDER_CACHE_TTL = 300 -- seconds (in RAM only; cleared on Refresh or Settings change)
+
 function Browser:new(opts)
     local o = {
         plugin = opts.plugin,
@@ -36,10 +38,22 @@ function Browser:new(opts)
         next_page_token = nil,
         search_mode = false,
         search_query = nil,
+        folder_cache = {},
     }
     setmetatable(o, self)
     self.__index = self
     return o
+end
+
+function Browser:invalidateFolderCache()
+    self.folder_cache = {}
+end
+
+function Browser:_folderCacheKey(folder_id)
+    local sort_by = self.config and self.config:get("sort_by") or "name"
+    local show_all = self.config and self.config:get("show_all_files") == true and "1" or "0"
+    local mode = self.config and self.config:get("auth_mode") or "oauth"
+    return tostring(folder_id or "root") .. "|" .. tostring(sort_by) .. "|" .. show_all .. "|" .. tostring(mode)
 end
 
 function Browser:close()
@@ -177,8 +191,8 @@ function Browser:_ensureMenu()
         is_popout = false,
         width = Screen:getWidth(),
         height = Screen:getHeight(),
-        single_line = false,
-        multilines_forced = true,
+        single_line = true,
+        multilines_forced = false,
         title_bar_left_icon = "appbar.menu",
         onLeftButtonTap = function()
             browser:showActionsMenu()
@@ -205,7 +219,9 @@ function Browser:_refreshMenuWidget()
 end
 
 function Browser:_runOnline(fn)
-    if NetworkMgr and NetworkMgr.runWhenOnline then
+    if NetworkMgr and NetworkMgr.isOnline and NetworkMgr:isOnline() then
+        fn()
+    elseif NetworkMgr and NetworkMgr.runWhenOnline then
         NetworkMgr:runWhenOnline(fn)
     else
         fn()
@@ -228,7 +244,7 @@ function Browser:open()
     self:loadCurrentFolder(false)
 end
 
-function Browser:loadCurrentFolder(append_next_page)
+function Browser:loadCurrentFolder(append_next_page, force_refresh)
     local top = self.stack[#self.stack]
     if not top then
         local root_id = self.config:get("root_folder_id") or "root"
@@ -237,15 +253,34 @@ function Browser:loadCurrentFolder(append_next_page)
         top = self.stack[1]
     end
 
+    local cache_key = self:_folderCacheKey(top.id)
+    local now = os.time()
+    if not append_next_page and not force_refresh then
+        local cached = self.folder_cache and self.folder_cache[cache_key]
+        if cached and (now - (cached.cached_at or 0)) < FOLDER_CACHE_TTL then
+            self.current_items = cached.items
+            self.next_page_token = cached.next_page_token
+            self:_refreshMenuWidget()
+            return
+        end
+    end
+
     self:_runOnline(function()
-        local loading = InfoMessage:new{
-            text = _("Loading Google Drive folder…"),
-        }
-        UIManager:show(loading)
-        UIManager:nextTick(function()
+        local loading = nil
+        local use_popup = (self.menu == nil) or force_refresh
+        if use_popup then
+            loading = InfoMessage:new{
+                text = _("Loading Google Drive folder…"),
+            }
+            UIManager:show(loading)
+        end
+
+        local function fetch()
             local token = append_next_page and self.next_page_token or nil
             local res, err = self.api:listFolder(top.id, token)
-            UIManager:close(loading)
+            if loading then
+                UIManager:close(loading)
+            end
 
             if not res then
                 UIManager:show(InfoMessage:new{
@@ -265,8 +300,21 @@ function Browser:loadCurrentFolder(append_next_page)
                 self.current_items = res.items
             end
             self.next_page_token = res.next_page_token
+            if self.folder_cache then
+                self.folder_cache[cache_key] = {
+                    items = self.current_items,
+                    next_page_token = self.next_page_token,
+                    cached_at = os.time(),
+                }
+            end
             self:_refreshMenuWidget()
-        end)
+        end
+
+        if use_popup then
+            UIManager:nextTick(fetch)
+        else
+            fetch()
+        end
     end)
 end
 
@@ -656,7 +704,7 @@ function Browser:showActionsMenu()
                         if self.search_mode then
                             self:runSearch(self.search_query, false)
                         else
-                            self:loadCurrentFolder(false)
+                            self:loadCurrentFolder(false, true)
                         end
                     end,
                 },

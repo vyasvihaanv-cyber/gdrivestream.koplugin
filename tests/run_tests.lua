@@ -1682,6 +1682,49 @@ assert_true(ks4 ~= nil, "KinAMP createHttpSession succeeds with tcp4 defaultBind
 assert_eq(kbind_tcp4_host, "127.0.0.1", "defaultBind bound 127.0.0.1 via tcp4")
 ks4:kill()
 package.loaded["socket"] = orig_sock_mod
+
+-- Folder RAM cache: second loadCurrentFolder hits cache, force_refresh fetches fresh
+local Browser = require("gds_browser")
+local list_calls = 0
+local bcfg = Config:new()
+bcfg:set("auth_mode", "oauth")
+bcfg:set("client_id", "cid")
+bcfg:set("refresh_token", "rt")
+bcfg:set("save_progress", true)
+local bapi = {
+    listFolder = function(_, fid)
+        list_calls = list_calls + 1
+        return {
+            items = { { id = fid .. "_b" .. list_calls, name = "book.epub", ext = "epub" } },
+            next_page_token = nil,
+        }
+    end,
+}
+local bprog = ProgressStore:new(bcfg, bapi)
+local br = Browser:new{ config = bcfg, api = bapi, progress = bprog }
+br:open()
+flush_next_ticks()
+assert_eq(list_calls, 1, "initial Browser:open fetches folder once")
+assert_true(br.menu ~= nil, "Browser menu created")
+assert_true(br.menu.single_line == true, "Menu uses fast single_line rendering")
+br:loadCurrentFolder(false) -- cached hit (no nextTick/API call needed)
+assert_eq(list_calls, 1, "revisiting cached folder skips Drive API call")
+br:loadCurrentFolder(false, true) -- explicit refresh bypasses cache
+flush_next_ticks()
+assert_eq(list_calls, 2, "force_refresh bypasses folder_cache")
+
+-- ProgressStore percent_cache: saveLocal updates cache without disk re-reads
+local load_calls = 0
+local orig_load = bprog.loadLocal
+bprog.loadLocal = function(self, id)
+    load_calls = load_calls + 1
+    return orig_load(self, id)
+end
+bprog:saveLocal("F_CACHE_1", { updated_at = 1, doc_state = { percent_finished = 0.42 } })
+assert_eq(bprog:getPercentFinished("F_CACHE_1"), 0.42, "reads saved percent from cache")
+assert_eq(load_calls, 0, "did not re-read disk after saveLocal")
+bprog:clearProgress("F_CACHE_1")
+assert_eq(bprog:getPercentFinished("F_CACHE_1"), nil, "clearProgress updates percent_cache")
 end)()
 
 -- Clean up all test files

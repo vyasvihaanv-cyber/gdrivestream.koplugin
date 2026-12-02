@@ -73,6 +73,7 @@ function ProgressStore:new(config, api, opts)
         config = config,
         api = api,
         store_dir = base_dir,
+        percent_cache = {},
     }
     setmetatable(o, self)
     self.__index = self
@@ -110,6 +111,8 @@ function ProgressStore:saveLocal(file_id, snapshot)
     end
     ls.data = deepCopy(snapshot)
     ls:flush()
+    local pct = type(snapshot.doc_state) == "table" and tonumber(snapshot.doc_state.percent_finished) or nil
+    self.percent_cache[safeFileId(file_id)] = pct or false
     return true
 end
 
@@ -120,19 +123,24 @@ function ProgressStore:clearProgress(file_id)
     local path = self:getLocalPath(file_id)
     os.remove(path)
     os.remove(path .. ".old")
+    self.percent_cache[safeFileId(file_id)] = false
     self.config:updateRecentProgress(file_id, nil)
     return true
 end
 
 function ProgressStore:getPercentFinished(file_id)
-    if not self.config:get("save_progress") then
+    if not self.config:get("save_progress") or not file_id or file_id == "" then
         return nil
     end
-    local snap = self:loadLocal(file_id)
-    if snap and type(snap.doc_state) == "table" and snap.doc_state.percent_finished then
-        return tonumber(snap.doc_state.percent_finished)
+    local key = safeFileId(file_id)
+    local cached = self.percent_cache[key]
+    if cached ~= nil then
+        return cached ~= false and cached or nil
     end
-    return nil
+    local snap = self:loadLocal(file_id)
+    local pct = (snap and type(snap.doc_state) == "table" and tonumber(snap.doc_state.percent_finished)) or nil
+    self.percent_cache[key] = pct or false
+    return pct
 end
 
 --- Restore saved reading progress into KOReader's DocSettings for `ram_path` BEFORE opening it.

@@ -617,6 +617,12 @@ function RamBuffer.formatBytes(bytes)
     end
 end
 
+function RamBuffer.invalidateStatsCache()
+    _state.stats_cache = nil
+    _state.stats_ts = nil
+    _state.stats_dir = nil
+end
+
 function RamBuffer.getStatusLine(config)
     local strict = config and (config:get("strict_ram_only") ~= false) or true
     local base_dir, is_ram, fs_type = RamBuffer.getBaseDir(strict)
@@ -624,7 +630,14 @@ function RamBuffer.getStatusLine(config)
         return "RAM buffer unavailable"
     end
     local used_buf = RamBuffer.getCurrentBufferUsage(base_dir)
-    local stats = RamBuffer.getRamDiskStats(base_dir)
+    local now = os.time()
+    local stats = _state.stats_cache
+    if not stats or _state.stats_dir ~= base_dir or (now - (_state.stats_ts or 0)) >= 15 then
+        stats = RamBuffer.getRamDiskStats(base_dir)
+        _state.stats_cache = stats
+        _state.stats_ts = now
+        _state.stats_dir = base_dir
+    end
     local free_str = stats and RamBuffer.formatBytes(stats.avail_bytes) or "?"
     local tag = is_ram and ("RAM " .. (fs_type or "tmpfs")) or "ephemeral"
     return string.format("%s: %s active / %s free", tag, RamBuffer.formatBytes(used_buf), free_str)
@@ -638,6 +651,9 @@ function RamBuffer._resetStateForTests()
         fs_type = nil,
         is_ram_backed = false,
         active_session = nil,
+        stats_cache = nil,
+        stats_ts = nil,
+        stats_dir = nil,
     }
 end
 
