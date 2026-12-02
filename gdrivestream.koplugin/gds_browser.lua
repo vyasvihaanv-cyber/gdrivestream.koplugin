@@ -1,0 +1,1073 @@
+-- Native KOReader UI browser, streaming controller, and settings dialogs
+-- for Google Drive Stream (gdrivestream.koplugin).
+
+local ButtonDialog = require("ui/widget/buttondialog")
+local ConfirmBox = require("ui/widget/confirmbox")
+local Device = require("device")
+local InfoMessage = require("ui/widget/infomessage")
+local InputDialog = require("ui/widget/inputdialog")
+local Menu = require("ui/widget/menu")
+local MultiInputDialog = require("ui/widget/multiinputdialog")
+local NetworkMgr = require("ui/network/manager")
+local UIManager = require("ui/uimanager")
+local logger = require("logger")
+local _ = require("gettext")
+
+local Screen = Device.screen
+
+local Config = require("gds_config")
+local RamBuffer = require("gds_ram_buffer")
+local WebSetup = require("gds_web_setup")
+
+local Browser = {}
+
+function Browser:new(opts)
+    local o = {
+        plugin = opts.plugin,
+        config = opts.config,
+        api = opts.api,
+        progress = opts.progress,
+        plugin_dir = opts.plugin_dir,
+        menu = nil,
+        web_setup = nil,
+        stack = {}, -- breadcrumb stack of { id, name }
+        current_items = {},
+        next_page_token = nil,
+        search_mode = false,
+        search_query = nil,
+    }
+    setmetatable(o, self)
+    self.__index = self
+    return o
+end
+
+function Browser:close()
+    if self.web_setup then
+        self.web_setup:stop()
+        self.web_setup = nil
+    end
+    if self.menu then
+        local m = self.menu
+        self.menu = nil
+        UIManager:close(m)
+    end
+end
+
+function Browser:_formatBreadcrumb()
+    if self.search_mode then
+        return _("Search: ") .. (self.search_query or "")
+    end
+    if #self.stack == 0 then
+        return _("Google Drive Stream")
+    end
+    local names = {}
+    for _, entry in ipairs(self.stack) do
+        table.insert(names, entry.name)
+    end
+    local full = table.concat(names, " / ")
+    if #full > 42 then
+        full = "…" .. full:sub(-40)
+    end
+    return full
+end
+
+function Browser:_buildItemLabel(item)
+    if item.is_folder then
+        return "📁 " .. item.name .. "/"
+    elseif item.is_gdoc then
+        return "📄 " .. item.name
+    else
+        return item.name
+    end
+end
+
+function Browser:_buildItemMandatory(item)
+    if item.is_folder then
+        return _("Folder")
+    end
+    local parts = {}
+    if item.is_gdoc then
+        table.insert(parts, "GDOC→EPUB")
+    elseif item.ext and item.ext ~= "" then
+        table.insert(parts, item.ext:upper())
+    end
+    if item.size and item.size > 0 then
+        table.insert(parts, RamBuffer.formatBytes(item.size))
+    end
+    local pct = self.progress and self.progress:getPercentFinished(item.id)
+    if pct and pct > 0 then
+        table.insert(parts, string.format("%d%%", math.floor(pct * 100 + 0.5)))
+    end
+    return table.concat(parts, " · ")
+end
+
+function Browser:_buildMenuItems()
+    local rows = {}
+
+    if self.search_mode then
+        table.insert(rows, {
+            text = _("← Back to Folder"),
+            mandatory = _("Exit search"),
+            _action = "exit_search",
+        })
+    elseif #self.stack > 1 then
+        table.insert(rows, {
+            text = _(".. (Parent Folder)"),
+            mandatory = _("Up"),
+            _action = "parent",
+        })
+    end
+
+    for _, item in ipairs(self.current_items) do
+        table.insert(rows, {
+            text = self:_buildItemLabel(item),
+            mandatory = self:_buildItemMandatory(item),
+            _drive_item = item,
+        })
+    end
+
+    if #self.current_items == 0 then
+        table.insert(rows, {
+            text = _("(No supported ebooks or folders here)"),
+            mandatory = "",
+            _action = "noop",
+        })
+    end
+
+    if self.next_page_token and self.next_page_token ~= "" then
+        table.insert(rows, {
+            text = _("Load More Files…"),
+            mandatory = _("Next page"),
+            _action = "load_more",
+        })
+    end
+
+    return rows
+end
+
+function Browser:_ensureMenu()
+    if self.menu then
+        return self.menu
+    end
+    local browser = self
+    self.menu = Menu:new{
+        title = self:_formatBreadcrumb(),
+        subtitle = RamBuffer.getStatusLine(self.config),
+        item_table = {},
+        is_borderless = true,
+        is_popout = false,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+        single_line = false,
+        multilines_forced = true,
+        title_bar_left_icon = "appbar.menu",
+        onLeftButtonTap = function()
+            browser:showActionsMenu()
+        end,
+        onMenuSelect = function(_, row)
+            browser:_onRowSelect(row)
+        end,
+        onMenuHold = function(_, row)
+            browser:_onRowHold(row)
+        end,
+        close_callback = function()
+            browser.menu = nil
+        end,
+    }
+    UIManager:show(self.menu)
+    return self.menu
+end
+
+function Browser:_refreshMenuWidget()
+    local menu = self:_ensureMenu()
+    local title = self:_formatBreadcrumb()
+    local subtitle = RamBuffer.getStatusLine(self.config)
+    menu:switchItemTable(title, self:_buildMenuItems(), 1, nil, subtitle)
+end
+
+function Browser:_runOnline(fn)
+    if NetworkMgr and NetworkMgr.runWhenOnline then
+        NetworkMgr:runWhenOnline(fn)
+    else
+        fn()
+    end
+end
+
+--- Entry point when the user opens Google Drive Stream.
+function Browser:open()
+    if not self.config:isConfigured() then
+        self:showSetupMenu()
+        return
+    end
+
+    local root_id = self.config:get("root_folder_id") or "root"
+    local root_name = self.config:get("root_folder_name") or (root_id == "root" and "My Drive" or "Linked Folder")
+    if #self.stack == 0 then
+        self.stack = { { id = root_id, name = root_name } }
+    end
+    self.search_mode = false
+    self:loadCurrentFolder(false)
+end
+
+function Browser:loadCurrentFolder(append_next_page)
+    local top = self.stack[#self.stack]
+    if not top then
+        local root_id = self.config:get("root_folder_id") or "root"
+        local root_name = self.config:get("root_folder_name") or "My Drive"
+        self.stack = { { id = root_id, name = root_name } }
+        top = self.stack[1]
+    end
+
+    self:_runOnline(function()
+        local loading = InfoMessage:new{
+            text = _("Loading Google Drive folder…"),
+        }
+        UIManager:show(loading)
+        UIManager:nextTick(function()
+            local token = append_next_page and self.next_page_token or nil
+            local res, err = self.api:listFolder(top.id, token)
+            UIManager:close(loading)
+
+            if not res then
+                UIManager:show(InfoMessage:new{
+                    text = _("Failed to load Google Drive:\n") .. tostring(err),
+                })
+                if not self.menu then
+                    self:showSetupMenu()
+                end
+                return
+            end
+
+            if append_next_page then
+                for _, item in ipairs(res.items) do
+                    table.insert(self.current_items, item)
+                end
+            else
+                self.current_items = res.items
+            end
+            self.next_page_token = res.next_page_token
+            self:_refreshMenuWidget()
+        end)
+    end)
+end
+
+function Browser:runSearch(query_text, append_next_page)
+    local q = Config.trim(query_text)
+    if q == "" then
+        return
+    end
+    self:_runOnline(function()
+        local loading = InfoMessage:new{
+            text = _("Searching Google Drive…"),
+        }
+        UIManager:show(loading)
+        UIManager:nextTick(function()
+            local scope_folder = self.config:get("root_folder_id")
+            if self.config:get("auth_mode") == Config.AUTH_MODES.OAUTH and scope_folder == "root" then
+                scope_folder = nil
+            end
+            local token = append_next_page and self.next_page_token or nil
+            local res, err = self.api:searchFiles(q, scope_folder, token)
+            UIManager:close(loading)
+
+            if not res then
+                UIManager:show(InfoMessage:new{
+                    text = _("Search failed:\n") .. tostring(err),
+                })
+                return
+            end
+
+            self.search_mode = true
+            self.search_query = q
+            if append_next_page then
+                for _, item in ipairs(res.items) do
+                    table.insert(self.current_items, item)
+                end
+            else
+                self.current_items = res.items
+            end
+            self.next_page_token = res.next_page_token
+            self:_refreshMenuWidget()
+        end)
+    end)
+end
+
+function Browser:_onRowSelect(row)
+    if not row then
+        return
+    end
+    if row._action == "parent" then
+        if #self.stack > 1 then
+            table.remove(self.stack)
+            self:loadCurrentFolder(false)
+        end
+        return
+    elseif row._action == "exit_search" then
+        self.search_mode = false
+        self.search_query = nil
+        self:loadCurrentFolder(false)
+        return
+    elseif row._action == "load_more" then
+        if self.search_mode then
+            self:runSearch(self.search_query, true)
+        else
+            self:loadCurrentFolder(true)
+        end
+        return
+    elseif row._action == "noop" then
+        return
+    end
+
+    local item = row._drive_item
+    if not item then
+        return
+    end
+
+    if item.is_folder then
+        self.search_mode = false
+        table.insert(self.stack, { id = item.id, name = item.name })
+        self:loadCurrentFolder(false)
+    else
+        self:streamAndOpen(item)
+    end
+end
+
+function Browser:_onRowHold(row)
+    if not row or not row._drive_item then
+        return
+    end
+    local item = row._drive_item
+    local dlg
+    if item.is_folder then
+        dlg = ButtonDialog:new{
+            title = item.name,
+            buttons = {
+                {
+                    {
+                        text = _("Open Folder"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            self:_onRowSelect(row)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = _("Pin as Linked Root Folder"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            self.config:set("root_folder_id", item.id, true)
+                            self.config:set("root_folder_name", item.name, true)
+                            self.config:flush()
+                            self.stack = { { id = item.id, name = item.name } }
+                            self.search_mode = false
+                            UIManager:show(InfoMessage:new{
+                                text = _("Pinned linked root folder:\n") .. item.name,
+                                timeout = 2,
+                            })
+                            self:loadCurrentFolder(false)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = _("Folder Details"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            UIManager:show(InfoMessage:new{
+                                text = string.format(
+                                    _("Folder: %s\nDrive ID: %s\nModified: %s"),
+                                    item.name,
+                                    item.id or "?",
+                                    item.modifiedTime or "?"
+                                ),
+                            })
+                        end,
+                    },
+                },
+            },
+        }
+    else
+        local pct = self.progress and self.progress:getPercentFinished(item.id)
+        local pct_str = pct and string.format("%d%%", math.floor(pct * 100 + 0.5)) or _("None")
+        dlg = ButtonDialog:new{
+            title = item.name,
+            buttons = {
+                {
+                    {
+                        text = _("Stream & Read in RAM (Zero Storage)"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            self:streamAndOpen(item)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = _("Book Details"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            UIManager:show(InfoMessage:new{
+                                text = string.format(
+                                    _("Title: %s\nFormat: %s\nSize: %s\nSaved Progress: %s\nDrive ID: %s\n\nStreams into RAM tmpfs only and auto-purges when closed."),
+                                    item.name,
+                                    item.is_gdoc and "Google Doc (exports as EPUB)" or (item.ext or ""):upper(),
+                                    item.size and item.size > 0 and RamBuffer.formatBytes(item.size) or _("Dynamic"),
+                                    pct_str,
+                                    item.id or "?"
+                                ),
+                            })
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = _("Clear Saved Reading Progress"),
+                        callback = function()
+                            UIManager:close(dlg)
+                            if self.progress then
+                                self.progress:clearProgress(item.id)
+                            end
+                            self:_refreshMenuWidget()
+                            UIManager:show(InfoMessage:new{
+                                text = _("Saved reading progress cleared."),
+                                timeout = 2,
+                            })
+                        end,
+                    },
+                },
+            },
+        }
+    end
+    UIManager:show(dlg)
+end
+
+--- Stream a Google Drive file purely into RAM (/tmp tmpfs) and launch ReaderUI.
+function Browser:streamAndOpen(item)
+    if not item or not item.id then
+        return
+    end
+
+    self:_runOnline(function()
+        -- Step 1: Verify RAM tmpfs space BEFORE touching network
+        local ok_space, max_allowed, space_err = RamBuffer.checkSpaceForBook(item.size, self.config)
+        if not ok_space then
+            UIManager:show(InfoMessage:new{
+                text = tostring(space_err),
+            })
+            return
+        end
+
+        local status_msg = InfoMessage:new{
+            text = string.format(
+                _("Streaming to RAM (zero device storage)…\n\n%s\n%s"),
+                item.name,
+                item.size and item.size > 0 and RamBuffer.formatBytes(item.size) or _("Exporting Google Doc as EPUB")
+            ),
+        }
+        UIManager:show(status_msg)
+
+        -- Defer to nextTick so e-ink refreshes the status popup before streaming
+        UIManager:nextTick(function()
+            local session, prep_err = RamBuffer.prepareSession(item, self.config)
+            if not session then
+                UIManager:close(status_msg)
+                UIManager:show(InfoMessage:new{
+                    text = _("Cannot prepare RAM stream buffer:\n") .. tostring(prep_err),
+                })
+                return
+            end
+
+            local ok, bytes_or_err = self.api:streamFileToRam(item, session.ram_path, max_allowed)
+            UIManager:close(status_msg)
+
+            if not ok then
+                RamBuffer.purgeSession(session.ram_path)
+                UIManager:show(InfoMessage:new{
+                    text = _("Stream failed (nothing saved to storage):\n") .. tostring(bytes_or_err),
+                })
+                return
+            end
+
+            session.bytes = tonumber(bytes_or_err) or 0
+            RamBuffer.setActiveSession(session)
+
+            -- Restore lightweight reading progress/bookmarks into ephemeral sidecar
+            local saved_pct = nil
+            if self.progress then
+                self.progress:restoreBeforeOpen(item.id, session.ram_path)
+                saved_pct = self.progress:getPercentFinished(item.id)
+            end
+
+            self.config:recordRecentBook(item, saved_pct)
+
+            -- Close Drive browser cleanly before opening ReaderUI
+            self:close()
+
+            local ReaderUI = require("apps/reader/readerui")
+            logger.info("GDriveStream: Opening RAM-streamed book", session.ram_path, "bytes =", session.bytes)
+            ReaderUI:showReader(session.ram_path)
+        end)
+    end)
+end
+
+function Browser:showActionsMenu()
+    local dlg
+    dlg = ButtonDialog:new{
+        title = _("Google Drive Stream"),
+        buttons = {
+            {
+                {
+                    text = _("Recently Streamed Books"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showRecentBooks()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Search Google Drive"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptSearch()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Go to Linked Root Folder"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        local root_id = self.config:get("root_folder_id") or "root"
+                        local root_name = self.config:get("root_folder_name") or "My Drive"
+                        self.stack = { { id = root_id, name = root_name } }
+                        self.search_mode = false
+                        self:loadCurrentFolder(false)
+                    end,
+                },
+                {
+                    text = _("Refresh"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        if self.search_mode then
+                            self:runSearch(self.search_query, false)
+                        else
+                            self:loadCurrentFolder(false)
+                        end
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Purge RAM Buffer Now"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        RamBuffer.purgeAll()
+                        if self.menu then
+                            self:_refreshMenuWidget()
+                        end
+                        UIManager:show(InfoMessage:new{
+                            text = _("RAM stream buffer purged.\n") .. RamBuffer.getStatusLine(self.config),
+                            timeout = 2,
+                        })
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Settings & Connection…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showSetupMenu()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+end
+
+function Browser:showRecentBooks()
+    local recents = self.config:get("recent_books") or {}
+    if #recents == 0 then
+        UIManager:show(InfoMessage:new{
+            text = _("No recently streamed books yet.\nTap any book in Google Drive to stream it in RAM."),
+        })
+        return
+    end
+
+    local items = {}
+    for _, r in ipairs(recents) do
+        local pct = self.progress and self.progress:getPercentFinished(r.id) or r.percent_finished
+        local parts = {}
+        if r.is_gdoc then
+            table.insert(parts, "GDOC→EPUB")
+        elseif r.ext and r.ext ~= "" then
+            table.insert(parts, r.ext:upper())
+        end
+        if r.size and r.size > 0 then
+            table.insert(parts, RamBuffer.formatBytes(r.size))
+        end
+        if pct and pct > 0 then
+            table.insert(parts, string.format("%d%%", math.floor(pct * 100 + 0.5)))
+        end
+        table.insert(items, {
+            text = r.name or "Untitled",
+            mandatory = table.concat(parts, " · "),
+            _recent = r,
+        })
+    end
+
+    local recent_menu
+    recent_menu = Menu:new{
+        title = _("Recently Streamed (RAM Only)"),
+        subtitle = _("Tap to re-stream directly into RAM"),
+        item_table = items,
+        is_borderless = true,
+        is_popout = false,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+        onMenuSelect = function(_, row)
+            if row and row._recent then
+                UIManager:close(recent_menu)
+                self:streamAndOpen(row._recent)
+            end
+        end,
+    }
+    UIManager:show(recent_menu)
+end
+
+function Browser:promptSearch()
+    local dlg
+    dlg = InputDialog:new{
+        title = _("Search Google Drive"),
+        input = self.search_query or "",
+        input_hint = _("Book title or filename…"),
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(dlg)
+                    end,
+                },
+                {
+                    text = _("Search"),
+                    is_enter_default = true,
+                    callback = function()
+                        local text = dlg:getInputText()
+                        UIManager:close(dlg)
+                        self:runSearch(text, false)
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
+--- Setup & Settings Menu (works both on first launch and from inside Browser).
+function Browser:showSetupMenu()
+    local status = self.config:getStatusSummary()
+    local ram_status = RamBuffer.getStatusLine(self.config)
+    local dlg
+    dlg = ButtonDialog:new{
+        title = _("Google Drive Stream — Setup & Settings\n") .. status .. "\n" .. ram_status,
+        buttons = {
+            {
+                {
+                    text = _("Connect via Phone / PC Browser (Wi-Fi + QR)"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:launchWebSetup()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Import gdrivestream_auth.json from Device"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        local ok, path_or_err = self.config:importCredentialsFromDisk(self.plugin_dir)
+                        if ok then
+                            self.stack = {}
+                            UIManager:show(InfoMessage:new{
+                                text = _("Imported Google Drive credentials from:\n") .. tostring(path_or_err),
+                                timeout = 3,
+                            })
+                            self:open()
+                        else
+                            UIManager:show(InfoMessage:new{
+                                text = tostring(path_or_err),
+                            })
+                        end
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Link Specific Folder URL / ID"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptFolderLink()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Shared Folder Mode (API Key)"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptApiKeySetup()
+                    end,
+                },
+                {
+                    text = _("Manual OAuth"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptManualOAuth()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("RAM & Streaming Preferences…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Disconnect / Reset Credentials"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        UIManager:show(ConfirmBox:new{
+                            text = _("Clear saved Google Drive credentials and purge RAM stream buffer?"),
+                            ok_text = _("Reset"),
+                            ok_callback = function()
+                                self.config:clearAuth()
+                                RamBuffer.purgeAll()
+                                self.stack = {}
+                                self:close()
+                                UIManager:show(InfoMessage:new{
+                                    text = _("Google Drive disconnected and RAM buffer cleared."),
+                                    timeout = 2,
+                                })
+                            end,
+                        })
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+end
+
+function Browser:launchWebSetup()
+    self:_runOnline(function()
+        if self.web_setup then
+            self.web_setup:stop()
+        end
+        self.web_setup = WebSetup:new(self.config, function()
+            self.web_setup = nil
+            self.stack = {}
+            UIManager:show(InfoMessage:new{
+                text = _("Google Drive connected!\n") .. self.config:getStatusSummary(),
+                timeout = 2,
+            })
+            self:open()
+        end)
+        self.web_setup:start()
+    end)
+end
+
+function Browser:promptFolderLink()
+    local dlg
+    dlg = InputDialog:new{
+        title = _("Link Google Drive Folder"),
+        description = _("Paste a Google Drive folder URL, raw Folder ID, or leave as 'root' for your entire My Drive."),
+        input = self.config:get("root_folder_id") or "root",
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(dlg)
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    is_enter_default = true,
+                    callback = function()
+                        local raw = dlg:getInputText()
+                        UIManager:close(dlg)
+                        local parsed, err = Config.parseFolderId(raw)
+                        if not parsed then
+                            UIManager:show(InfoMessage:new{ text = tostring(err) })
+                            return
+                        end
+                        self.config:set("root_folder_id", parsed, true)
+                        self.config:set("root_folder_name", parsed == "root" and "My Drive" or "Linked Folder", true)
+                        self.config:flush()
+                        self.stack = { { id = parsed, name = self.config:get("root_folder_name") } }
+                        if self.config:isConfigured() then
+                            self:loadCurrentFolder(false)
+                        else
+                            UIManager:show(InfoMessage:new{
+                                text = _("Linked folder saved: ") .. parsed,
+                                timeout = 2,
+                            })
+                        end
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
+function Browser:promptApiKeySetup()
+    local dlg
+    dlg = MultiInputDialog:new{
+        title = _("Shared Google Drive Folder (API Key)"),
+        fields = {
+            {
+                text = self.config:get("api_key") or "",
+                hint = _("Google Drive API Key (AIza...)"),
+            },
+            {
+                text = self.config:get("root_folder_id") ~= "root" and self.config:get("root_folder_id") or "",
+                hint = _("Shared Folder URL or Folder ID"),
+            },
+        },
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(dlg)
+                    end,
+                },
+                {
+                    text = _("Connect"),
+                    callback = function()
+                        local fields = dlg:getFields()
+                        UIManager:close(dlg)
+                        local ok, err = self.config:applyCredentialsTable({
+                            auth_mode = Config.AUTH_MODES.API_KEY,
+                            api_key = fields[1],
+                            folder_url = fields[2],
+                        })
+                        if not ok then
+                            UIManager:show(InfoMessage:new{ text = tostring(err) })
+                            return
+                        end
+                        self.stack = {}
+                        self:open()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
+function Browser:promptManualOAuth()
+    local dlg
+    dlg = MultiInputDialog:new{
+        title = _("Private Google Drive (OAuth 2.0)"),
+        fields = {
+            {
+                text = self.config:get("client_id") or "",
+                hint = _("OAuth Client ID"),
+            },
+            {
+                text = self.config:get("client_secret") or "",
+                hint = _("OAuth Client Secret"),
+            },
+            {
+                text = self.config:get("refresh_token") or "",
+                hint = _("OAuth Refresh Token"),
+            },
+            {
+                text = self.config:get("root_folder_id") or "root",
+                hint = _("Folder URL / ID (or 'root')"),
+            },
+        },
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(dlg)
+                    end,
+                },
+                {
+                    text = _("Save & Connect"),
+                    callback = function()
+                        local fields = dlg:getFields()
+                        UIManager:close(dlg)
+                        local ok, err = self.config:applyCredentialsTable({
+                            auth_mode = Config.AUTH_MODES.OAUTH,
+                            client_id = fields[1],
+                            client_secret = fields[2],
+                            refresh_token = fields[3],
+                            folder_url = fields[4],
+                        })
+                        if not ok then
+                            UIManager:show(InfoMessage:new{ text = tostring(err) })
+                            return
+                        end
+                        self.stack = {}
+                        self:open()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
+function Browser:showPreferencesMenu()
+    local function yn(v)
+        return v and _("ON") or _("OFF")
+    end
+    local dlg
+    dlg = ButtonDialog:new{
+        title = _("RAM & Streaming Preferences\n") .. RamBuffer.getStatusLine(self.config),
+        buttons = {
+            {
+                {
+                    text = _("Strict RAM-Only (/tmp tmpfs): ") .. yn(self.config:get("strict_ram_only")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("strict_ram_only", not self.config:get("strict_ram_only"))
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = string.format(_("Max RAM Stream Cap: %d MB"), tonumber(self.config:get("max_ram_mb")) or 24),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptMaxRamMb()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Remember Progress & Bookmarks: ") .. yn(self.config:get("save_progress")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("save_progress", not self.config:get("save_progress"))
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Sync Progress to Drive AppData: ") .. yn(self.config:get("sync_progress_to_drive")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("sync_progress_to_drive", not self.config:get("sync_progress_to_drive"))
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Reopen Drive Browser on Close: ") .. yn(self.config:get("reopen_browser_on_close")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("reopen_browser_on_close", not self.config:get("reopen_browser_on_close"))
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Sort By: ") .. (self.config:get("sort_by") == "modified" and _("Modified") or _("Name")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        local next_sort = self.config:get("sort_by") == "modified" and "name" or "modified"
+                        self.config:set("sort_by", next_sort)
+                        self:showPreferencesMenu()
+                    end,
+                },
+                {
+                    text = _("Show All Files: ") .. yn(self.config:get("show_all_files")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("show_all_files", not self.config:get("show_all_files"))
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Purge RAM on Device Sleep: ") .. yn(self.config:get("purge_on_suspend")),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self.config:set("purge_on_suspend", not self.config:get("purge_on_suspend"))
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+end
+
+function Browser:promptMaxRamMb()
+    local dlg
+    dlg = InputDialog:new{
+        title = _("Max RAM Stream Buffer (MB)"),
+        description = _("Recommended: 16–32 MB on older Kindles (256–512 MB RAM), up to 64 MB on newer Kindles."),
+        input = tostring(self.config:get("max_ram_mb") or 24),
+        input_type = "number",
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showPreferencesMenu()
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    is_enter_default = true,
+                    callback = function()
+                        local val = tonumber(dlg:getInputText())
+                        UIManager:close(dlg)
+                        if val and val >= 4 and val <= 512 then
+                            self.config:set("max_ram_mb", math.floor(val))
+                        else
+                            UIManager:show(InfoMessage:new{
+                                text = _("Please enter a number between 4 and 512 MB."),
+                            })
+                        end
+                        self:showPreferencesMenu()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
+return Browser

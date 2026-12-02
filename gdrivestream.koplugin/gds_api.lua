@@ -1,0 +1,699 @@
+-- Google Drive API v3 client for Google Drive Stream (gdrivestream.koplugin).
+-- Supports:
+--   * OAuth 2.0 (private Google Drive / any folder) with automatic token refresh
+--   * API Key (link-shared public Google Drive folders, zero OAuth)
+--   * Folder listing, pagination, search, shortcut resolution
+--   * Streaming binary ebooks (alt=media) and Google Docs (export as EPUB)
+--     directly into a byte-capped RAM tmpfs sink with manual redirect safety.
+
+local ltn12 = require("ltn12")
+local logger = require("logger")
+
+local ok_https, https = pcall(require, "ssl.https")
+local ok_http, http = pcall(require, "socket.http")
+local ok_socketutil, socketutil = pcall(require, "socketutil")
+local ok_json, json = pcall(require, "rapidjson")
+if not ok_json then
+    ok_json, json = pcall(require, "json")
+end
+
+local Config = require("gds_config")
+local RamBuffer = require("gds_ram_buffer")
+
+local DriveAPI = {}
+
+DriveAPI.DEFAULT_API_BASE = "https://www.googleapis.com/drive/v3"
+DriveAPI.DEFAULT_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
+DriveAPI.DEFAULT_TOKEN_URL = "https://oauth2.googleapis.com/token"
+DriveAPI.FOLDER_MIME = "application/vnd.google-apps.folder"
+DriveAPI.SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
+DriveAPI.GDOC_MIME = "application/vnd.google-apps.document"
+
+-- Extensions natively supported by KOReader (crengine / MuPDF / DjVuLibre)
+DriveAPI.SUPPORTED_EXTS = {
+    epub = true,
+    pdf = true,
+    cbz = true,
+    cbr = true,
+    fb2 = true,
+    mobi = true,
+    azw = true,
+    azw3 = true,
+    prc = true,
+    djvu = true,
+    txt = true,
+    rtf = true,
+    doc = true,
+    docx = true,
+    html = true,
+    htm = true,
+    md = true,
+    xps = true,
+    chm = true,
+    pdb = true,
+    zip = true,
+}
+
+function DriveAPI.urlEncode(str)
+    if str == nil then
+        return ""
+    end
+    local s = tostring(str)
+    s = s:gsub("\n", "\r\n")
+    s = s:gsub("([^%w%-_%.~])", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end)
+    return s
+end
+
+function DriveAPI.buildQuery(params)
+    local keys = {}
+    for k in pairs(params) do
+        table.insert(keys, k)
+    end
+    table.sort(keys)
+    local parts = {}
+    for _, k in ipairs(keys) do
+        local v = params[k]
+        if v ~= nil and v ~= "" then
+            table.insert(parts, DriveAPI.urlEncode(k) .. "=" .. DriveAPI.urlEncode(v))
+        end
+    end
+    return table.concat(parts, "&")
+end
+
+function DriveAPI.escapeDriveQueryLiteral(str)
+    return tostring(str or ""):gsub("\\", "\\\\"):gsub("'", "\\'")
+end
+
+function DriveAPI.getExtension(filename)
+    if type(filename) ~= "string" then
+        return ""
+    end
+    local lower = filename:lower()
+    if lower:sub(-8) == ".fb2.zip" then
+        return "fb2"
+    end
+    return (lower:match("%.([^%.]+)$") or "")
+end
+
+function DriveAPI.isSupportedFile(item)
+    if not item then
+        return false
+    end
+    if item.mimeType == DriveAPI.FOLDER_MIME then
+        return true
+    end
+    if item.mimeType == DriveAPI.GDOC_MIME then
+        return true
+    end
+    if item.mimeType == DriveAPI.SHORTCUT_MIME then
+        local sd = item.shortcutDetails
+        if sd then
+            if sd.targetMimeType == DriveAPI.FOLDER_MIME or sd.targetMimeType == DriveAPI.GDOC_MIME then
+                return true
+            end
+        end
+    end
+    local ext = DriveAPI.getExtension(item.name)
+    return DriveAPI.SUPPORTED_EXTS[ext] == true
+end
+
+function DriveAPI.normalizeItem(raw)
+    if type(raw) ~= "table" then
+        return nil
+    end
+    local id = raw.id
+    local mime = raw.mimeType or ""
+    local is_shortcut = (mime == DriveAPI.SHORTCUT_MIME)
+    if is_shortcut and type(raw.shortcutDetails) == "table" and raw.shortcutDetails.targetId then
+        id = raw.shortcutDetails.targetId
+        mime = raw.shortcutDetails.targetMimeType or mime
+    end
+    local is_folder = (mime == DriveAPI.FOLDER_MIME)
+    local is_gdoc = (mime == DriveAPI.GDOC_MIME)
+    local ext = is_gdoc and "epub" or DriveAPI.getExtension(raw.name)
+    return {
+        id = id,
+        raw_id = raw.id,
+        name = raw.name or "Untitled",
+        mimeType = mime,
+        size = tonumber(raw.size) or 0,
+        modifiedTime = raw.modifiedTime or "",
+        is_folder = is_folder,
+        is_gdoc = is_gdoc,
+        is_shortcut = is_shortcut,
+        ext = ext,
+    }
+end
+
+function DriveAPI:new(config, opts)
+    opts = opts or {}
+    local o = {
+        config = config,
+        api_base = (opts.api_base or DriveAPI.DEFAULT_API_BASE):gsub("/+$", ""),
+        upload_base = (opts.upload_base or DriveAPI.DEFAULT_UPLOAD_BASE):gsub("/+$", ""),
+        token_url = opts.token_url or DriveAPI.DEFAULT_TOKEN_URL,
+        http_request = opts.http_request, -- optional injected requester for tests
+        now_fn = opts.now_fn or os.time,
+    }
+    setmetatable(o, self)
+    self.__index = self
+    return o
+end
+
+local function extractHost(url)
+    return (tostring(url or ""):match("^https?://([^/:]+)") or ""):lower()
+end
+
+local function isTrustedGoogleHost(host)
+    if host == "" then
+        return false
+    end
+    return host == "googleapis.com"
+        or host:sub(-15) == ".googleapis.com"
+        or host == "google.com"
+        or host:sub(-11) == ".google.com"
+        or host == "127.0.0.1"
+        or host == "localhost"
+end
+
+function DriveAPI:_performHttp(req)
+    if self.http_request then
+        return self.http_request(req)
+    end
+    local url = req.url or ""
+    local is_https = url:sub(1, 8):lower() == "https://"
+    local client = is_https and https or http
+    if not client then
+        return nil, "HTTP/HTTPS library unavailable"
+    end
+
+    local block_timeout = req.stream and 30 or 15
+    local total_timeout = req.stream and 180 or 30
+    if ok_socketutil and socketutil and socketutil.set_timeout then
+        socketutil:set_timeout(block_timeout, total_timeout)
+    end
+
+    local ok, res, code, headers, status = pcall(client.request, {
+        url = req.url,
+        method = req.method or "GET",
+        headers = req.headers,
+        source = req.source,
+        sink = req.sink,
+        redirect = false,
+        protocol = is_https and "any" or nil,
+        options = is_https and { "all", "no_sslv2", "no_sslv3" } or nil,
+    })
+
+    if ok_socketutil and socketutil and socketutil.reset_timeout then
+        socketutil:reset_timeout()
+    end
+
+    if not ok then
+        return nil, tostring(res)
+    end
+    return res, code, headers, status
+end
+
+local function getHeaderCaseInsensitive(headers, name)
+    if type(headers) ~= "table" then
+        return nil
+    end
+    local target = name:lower()
+    for k, v in pairs(headers) do
+        if tostring(k):lower() == target then
+            return v
+        end
+    end
+    return nil
+end
+
+--- Refresh OAuth 2.0 access token using stored refresh_token.
+function DriveAPI:refreshAccessToken()
+    local client_id = Config.trim(self.config:get("client_id"))
+    local client_secret = Config.trim(self.config:get("client_secret"))
+    local refresh_token = Config.trim(self.config:get("refresh_token"))
+
+    if client_id == "" or refresh_token == "" then
+        return nil, "Missing OAuth client_id or refresh_token. Configure Google Drive in Settings."
+    end
+
+    local params = {
+        client_id = client_id,
+        refresh_token = refresh_token,
+        grant_type = "refresh_token",
+    }
+    if client_secret ~= "" then
+        params.client_secret = client_secret
+    end
+
+    local body = DriveAPI.buildQuery(params)
+    local chunks = {}
+    local ok, code, _, status = self:_performHttp({
+        url = self.token_url,
+        method = "POST",
+        headers = {
+            ["Content-Type"] = "application/x-www-form-urlencoded",
+            ["Content-Length"] = tostring(#body),
+            ["Accept"] = "application/json",
+        },
+        source = ltn12.source.string(body),
+        sink = ltn12.sink.table(chunks),
+    })
+
+    if not ok then
+        return nil, "Token refresh network error: " .. tostring(code)
+    end
+
+    local raw = table.concat(chunks)
+    local parsed_ok, decoded = pcall(json.decode, raw)
+    if tonumber(code) ~= 200 or not parsed_ok or type(decoded) ~= "table" or not decoded.access_token then
+        local msg = (parsed_ok and type(decoded) == "table" and (decoded.error_description or decoded.error))
+            or tostring(status or code)
+        return nil, "OAuth token refresh failed (" .. tostring(code) .. "): " .. tostring(msg)
+    end
+
+    local expires_in = tonumber(decoded.expires_in) or 3600
+    local expires_at = self.now_fn() + math.max(60, expires_in - 60)
+    self.config:set("access_token", decoded.access_token, true)
+    self.config:set("token_expires_at", expires_at, true)
+    self.config:flush()
+    logger.dbg("GDriveStream: Refreshed OAuth access token, expires_in =", expires_in)
+    return decoded.access_token
+end
+
+--- Return valid OAuth access token (refreshing if expired or forced).
+function DriveAPI:getAccessToken(force_refresh)
+    local access_token = Config.trim(self.config:get("access_token"))
+    local expires_at = tonumber(self.config:get("token_expires_at")) or 0
+    local now = self.now_fn()
+
+    if not force_refresh and access_token ~= "" and (expires_at == 0 or now < expires_at) then
+        return access_token
+    end
+
+    if Config.trim(self.config:get("refresh_token")) ~= "" then
+        return self:refreshAccessToken()
+    end
+
+    if access_token ~= "" and not force_refresh then
+        return access_token
+    end
+    return nil, "Google Drive OAuth token expired and no refresh_token is configured."
+end
+
+--- Build auth headers and query parameter additions based on auth_mode.
+function DriveAPI:_prepareAuth(params, force_refresh)
+    local mode = self.config:get("auth_mode")
+    local headers = {
+        ["Accept"] = "application/json",
+        ["User-Agent"] = "KOReader-GDriveStream/1.0",
+    }
+    params = params or {}
+
+    if mode == Config.AUTH_MODES.API_KEY then
+        local api_key = Config.trim(self.config:get("api_key"))
+        if api_key == "" then
+            return nil, nil, "Missing Google Drive API Key."
+        end
+        params.key = api_key
+        return headers, params, nil
+    else
+        local token, err = self:getAccessToken(force_refresh)
+        if not token then
+            return nil, nil, err
+        end
+        headers["Authorization"] = "Bearer " .. token
+        return headers, params, nil
+    end
+end
+
+function DriveAPI:_extractApiError(code, raw_body)
+    if ok_json and json and type(raw_body) == "string" and raw_body ~= "" then
+        local ok, decoded = pcall(json.decode, raw_body)
+        if ok and type(decoded) == "table" and type(decoded.error) == "table" then
+            local msg = decoded.error.message or decoded.error.status or tostring(code)
+            return "Google Drive API error (" .. tostring(code) .. "): " .. tostring(msg)
+        end
+    end
+    return "Google Drive HTTP error (" .. tostring(code) .. ")"
+end
+
+--- Perform a JSON API request with automatic OAuth 401 refresh & retry.
+function DriveAPI:requestJson(method, path, params, body_str, content_type, base_override)
+    local function attempt(force_refresh)
+        local pcopy = {}
+        for k, v in pairs(params or {}) do
+            pcopy[k] = v
+        end
+        local headers, final_params, auth_err = self:_prepareAuth(pcopy, force_refresh)
+        if not headers then
+            return nil, auth_err, 0
+        end
+
+        local base = base_override or self.api_base
+        local qs = DriveAPI.buildQuery(final_params)
+        local url = base .. path .. (qs ~= "" and ("?" .. qs) or "")
+
+        local source = nil
+        if body_str then
+            headers["Content-Type"] = content_type or "application/json; charset=UTF-8"
+            headers["Content-Length"] = tostring(#body_str)
+            source = ltn12.source.string(body_str)
+        end
+
+        local chunks = {}
+        local ok, code = self:_performHttp({
+            url = url,
+            method = method or "GET",
+            headers = headers,
+            source = source,
+            sink = ltn12.sink.table(chunks),
+        })
+        if not ok then
+            return nil, "Network error: " .. tostring(code), 0
+        end
+
+        local raw = table.concat(chunks)
+        local status_code = tonumber(code) or 0
+        if status_code >= 200 and status_code < 300 then
+            if raw == "" then
+                return {}, nil, status_code
+            end
+            local dok, decoded = pcall(json.decode, raw)
+            if not dok then
+                return nil, "Failed to parse Google Drive JSON response", status_code
+            end
+            return decoded, nil, status_code
+        end
+
+        return nil, self:_extractApiError(status_code, raw), status_code
+    end
+
+    local data, err, code = attempt(false)
+    if code == 401 and self.config:get("auth_mode") == Config.AUTH_MODES.OAUTH then
+        if Config.trim(self.config:get("refresh_token")) ~= "" then
+            data, err, code = attempt(true)
+        end
+    end
+    return data, err, code
+end
+
+--- Fetch metadata for a single file or folder.
+function DriveAPI:getFileMetadata(file_id)
+    local id = Config.trim(file_id)
+    if id == "" then
+        id = "root"
+    end
+    local data, err = self:requestJson("GET", "/files/" .. DriveAPI.urlEncode(id), {
+        fields = "id,name,mimeType,size,modifiedTime,parents,shortcutDetails",
+        supportsAllDrives = "true",
+    })
+    if not data then
+        return nil, err
+    end
+    return DriveAPI.normalizeItem(data)
+end
+
+--- List folders and supported ebook files inside `folder_id`.
+function DriveAPI:listFolder(folder_id, page_token)
+    local fid = Config.trim(folder_id)
+    if fid == "" then
+        fid = "root"
+    end
+    local q = string.format("'%s' in parents and trashed = false", DriveAPI.escapeDriveQueryLiteral(fid))
+    local sort_by = self.config:get("sort_by")
+    local order_by = (sort_by == "modified") and "folder,modifiedTime desc,name_natural" or "folder,name_natural"
+
+    local data, err = self:requestJson("GET", "/files", {
+        q = q,
+        fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)",
+        orderBy = order_by,
+        pageSize = "100",
+        pageToken = page_token or "",
+        supportsAllDrives = "true",
+        includeItemsFromAllDrives = "true",
+    })
+    if not data then
+        return nil, err
+    end
+
+    local show_all = self.config:get("show_all_files") == true
+    local items = {}
+    for _, raw in ipairs(data.files or {}) do
+        if show_all or DriveAPI.isSupportedFile(raw) then
+            local norm = DriveAPI.normalizeItem(raw)
+            if norm then
+                table.insert(items, norm)
+            end
+        end
+    end
+
+    return {
+        items = items,
+        next_page_token = data.nextPageToken,
+    }
+end
+
+--- Search files by name across Drive (or inside a specific parent folder if scoped).
+function DriveAPI:searchFiles(query_text, parent_folder_id, page_token)
+    local q_clean = Config.trim(query_text)
+    if q_clean == "" then
+        return nil, "Empty search query"
+    end
+    local escaped = DriveAPI.escapeDriveQueryLiteral(q_clean)
+    local q = string.format("name contains '%s' and trashed = false", escaped)
+    if parent_folder_id and parent_folder_id ~= "" and parent_folder_id ~= "root" then
+        q = string.format("'%s' in parents and %s", DriveAPI.escapeDriveQueryLiteral(parent_folder_id), q)
+    end
+
+    local data, err = self:requestJson("GET", "/files", {
+        q = q,
+        fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)",
+        orderBy = "folder,name_natural",
+        pageSize = "50",
+        pageToken = page_token or "",
+        supportsAllDrives = "true",
+        includeItemsFromAllDrives = "true",
+    })
+    if not data then
+        return nil, err
+    end
+
+    local show_all = self.config:get("show_all_files") == true
+    local items = {}
+    for _, raw in ipairs(data.files or {}) do
+        if show_all or DriveAPI.isSupportedFile(raw) then
+            local norm = DriveAPI.normalizeItem(raw)
+            if norm then
+                table.insert(items, norm)
+            end
+        end
+    end
+
+    return {
+        items = items,
+        next_page_token = data.nextPageToken,
+    }
+end
+
+--- Stream a Google Drive file directly into a RAM tmpfs file path with strict byte cap.
+-- Never writes anywhere else; deletes partial RAM file on error or cap overflow.
+-- Returns: true, bytes_written  OR  nil, error_message
+function DriveAPI:streamFileToRam(file_meta, ram_path, max_bytes, on_progress)
+    if not file_meta or not file_meta.id then
+        return nil, "Invalid file metadata"
+    end
+
+    local function runStream(force_refresh)
+        local params = {}
+        local path
+        if file_meta.is_gdoc or file_meta.mimeType == DriveAPI.GDOC_MIME then
+            path = "/files/" .. DriveAPI.urlEncode(file_meta.id) .. "/export"
+            params.mimeType = "application/epub+zip"
+        else
+            path = "/files/" .. DriveAPI.urlEncode(file_meta.id)
+            params.alt = "media"
+            params.supportsAllDrives = "true"
+        end
+
+        local headers, final_params, auth_err = self:_prepareAuth(params, force_refresh)
+        if not headers then
+            return nil, auth_err, 0
+        end
+        headers["Accept"] = "*/*"
+
+        local url = self.api_base .. path .. "?" .. DriveAPI.buildQuery(final_params)
+        local redirects = 0
+        local current_headers = headers
+
+        while redirects <= 5 do
+            -- First open a byte-capped RAM sink for this hop
+            local sink, tracker = RamBuffer.createCappedFileSink(ram_path, max_bytes, on_progress)
+            if not sink then
+                return nil, tracker, 0
+            end
+
+            local ok, code, resp_headers = self:_performHttp({
+                url = url,
+                method = "GET",
+                headers = current_headers,
+                sink = sink,
+                stream = true,
+            })
+
+            tracker.close()
+
+            if not ok then
+                os.remove(ram_path)
+                local aborted, reason = tracker.wasAborted()
+                if aborted and reason then
+                    return nil, reason, 0
+                end
+                return nil, "Stream network error: " .. tostring(code), 0
+            end
+
+            local status_code = tonumber(code) or 0
+            if status_code == 301 or status_code == 302 or status_code == 303 or status_code == 307 or status_code == 308 then
+                -- Discard redirect body from RAM immediately and follow Location
+                os.remove(ram_path)
+                local location = getHeaderCaseInsensitive(resp_headers, "location")
+                if not location or location == "" then
+                    return nil, "Redirect without Location header", status_code
+                end
+                local next_host = extractHost(location)
+                local next_headers = {
+                    ["Accept"] = "*/*",
+                    ["User-Agent"] = "KOReader-GDriveStream/1.0",
+                }
+                if isTrustedGoogleHost(next_host) and current_headers["Authorization"] then
+                    next_headers["Authorization"] = current_headers["Authorization"]
+                end
+                url = location
+                current_headers = next_headers
+                redirects = redirects + 1
+            elseif status_code >= 200 and status_code < 300 then
+                local aborted, reason = tracker.wasAborted()
+                if aborted then
+                    os.remove(ram_path)
+                    return nil, reason or "Stream aborted", status_code
+                end
+                local content_len = tonumber(getHeaderCaseInsensitive(resp_headers, "content-length"))
+                local written = tracker.getBytesWritten()
+                if content_len and max_bytes and max_bytes > 0 and content_len > max_bytes then
+                    os.remove(ram_path)
+                    return nil, "File exceeds safe RAM stream limit (" .. RamBuffer.formatBytes(max_bytes) .. ")", status_code
+                end
+                if written == 0 then
+                    os.remove(ram_path)
+                    return nil, "Google Drive returned an empty file", status_code
+                end
+                return true, written, status_code
+            else
+                -- Read small error response body from RAM file, then immediately delete it
+                local err_body = ""
+                local efh = io.open(ram_path, "rb")
+                if efh then
+                    err_body = efh:read(2048) or ""
+                    efh:close()
+                end
+                os.remove(ram_path)
+                return nil, self:_extractApiError(status_code, err_body), status_code
+            end
+        end
+
+        os.remove(ram_path)
+        return nil, "Too many HTTP redirects while streaming from Google Drive", 0
+    end
+
+    local ok, result_or_err, code = runStream(false)
+    if not ok and code == 401 and self.config:get("auth_mode") == Config.AUTH_MODES.OAUTH then
+        if Config.trim(self.config:get("refresh_token")) ~= "" then
+            ok, result_or_err, code = runStream(true)
+        end
+    end
+    return ok, result_or_err
+end
+
+--- Optional: Read a tiny JSON progress file from Drive's hidden appDataFolder.
+function DriveAPI:readAppDataJson(filename)
+    if self.config:get("auth_mode") ~= Config.AUTH_MODES.OAUTH then
+        return nil, "AppData sync requires OAuth mode"
+    end
+    local q = string.format("name = '%s' and 'appDataFolder' in parents and trashed = false",
+        DriveAPI.escapeDriveQueryLiteral(filename))
+    local list, err = self:requestJson("GET", "/files", {
+        spaces = "appDataFolder",
+        q = q,
+        fields = "files(id,name,modifiedTime)",
+        pageSize = "1",
+    })
+    if not list then
+        return nil, err
+    end
+    local first = list.files and list.files[1]
+    if not first or not first.id then
+        return nil, nil -- not found
+    end
+    local data, derr = self:requestJson("GET", "/files/" .. DriveAPI.urlEncode(first.id), {
+        alt = "media",
+    })
+    if not data then
+        return nil, derr
+    end
+    return data, nil, first.id
+end
+
+--- Optional: Save a tiny JSON progress file into Drive's hidden appDataFolder.
+function DriveAPI:writeAppDataJson(filename, payload_table)
+    if self.config:get("auth_mode") ~= Config.AUTH_MODES.OAUTH then
+        return false, "AppData sync requires OAuth mode"
+    end
+    local encoded = json.encode(payload_table)
+    local q = string.format("name = '%s' and 'appDataFolder' in parents and trashed = false",
+        DriveAPI.escapeDriveQueryLiteral(filename))
+    local list, err = self:requestJson("GET", "/files", {
+        spaces = "appDataFolder",
+        q = q,
+        fields = "files(id)",
+        pageSize = "1",
+    })
+    if not list then
+        return false, err
+    end
+    local existing = list.files and list.files[1]
+    if existing and existing.id then
+        local _, uerr = self:requestJson(
+            "PATCH",
+            "/files/" .. DriveAPI.urlEncode(existing.id),
+            { uploadType = "media" },
+            encoded,
+            "application/json; charset=UTF-8",
+            self.upload_base
+        )
+        return uerr == nil, uerr
+    end
+
+    local boundary = "gds_boundary_" .. tostring(os.time())
+    local meta = json.encode({ name = filename, parents = { "appDataFolder" } })
+    local multipart = "--" .. boundary .. "\r\n"
+        .. "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+        .. meta .. "\r\n"
+        .. "--" .. boundary .. "\r\n"
+        .. "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+        .. encoded .. "\r\n"
+        .. "--" .. boundary .. "--"
+
+    local _, cerr = self:requestJson(
+        "POST",
+        "/files",
+        { uploadType = "multipart" },
+        multipart,
+        "multipart/related; boundary=" .. boundary,
+        self.upload_base
+    )
+    return cerr == nil, cerr
+end
+
+return DriveAPI

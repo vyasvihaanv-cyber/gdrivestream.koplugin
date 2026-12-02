@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.DS_Store
+gdrivestream_auth.json
+client_secret*.json
+*.tmp
