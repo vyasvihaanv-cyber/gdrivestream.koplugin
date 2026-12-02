@@ -549,6 +549,30 @@ function AudioUI:showVolumeMenu()
     self:_closePopupDialog()
     local engine = self.engine
     local cur = engine:getVolume() or 100
+    local ok_sl, Slider = pcall(require, "gds_volume_slider")
+    if ok_sl and Slider then
+        local ok_new, dlg = pcall(function()
+            return Slider:new{
+                title = _("KinAMP Volume"),
+                value = cur,
+                on_change = function(pct)
+                    local ok, err = engine:setVolume(pct)
+                    if ok == nil and err then
+                        UIManager:show(InfoMessage:new{ text = tostring(err), timeout = 4 })
+                    end
+                    local np = self.now_playing_screen
+                    if np and not np._closed and np.refreshView then
+                        pcall(function() np:refreshView() end)
+                    end
+                end,
+            }
+        end)
+        if ok_new and dlg then
+            self.dialog = dlg
+            UIManager:show(dlg)
+            return
+        end
+    end
     local presets = {}
     for _i, pct in ipairs({ 25, 50, 75, 90, 100 }) do
         table.insert(presets, {

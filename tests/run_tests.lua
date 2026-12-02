@@ -3165,6 +3165,40 @@ print("[TEST 19] Download sink buffering")
     assert_true(src:find("req.stream and 1800", 1, true) ~= nil, "stream total timeout allows large books")
 end)()
 
+-- TEST 20: touch volume slider
+print("[TEST 20] Volume slider")
+;(function()
+    local saved = {}
+    local function stub(name, mod) saved[name] = package.preload[name]; package.loaded[name] = nil; package.preload[name] = mod end
+    stub("ui/widget/buttontable", function() return { new = function(_, o) return o end } end)
+    stub("ui/widget/progresswidget", function()
+        return { new = function(_, o) o.setPercentage = function(self, p) self.percentage = p end; return o end }
+    end)
+    stub("ui/widget/textwidget", function()
+        return { new = function(_, o) o.setText = function(self, t) self.text = t end; return o end }
+    end)
+    package.loaded["gds_volume_slider"] = nil
+    local UIM = require("ui/uimanager")
+    local had_sd = UIM.setDirty
+    UIM.setDirty = UIM.setDirty or function() end
+    local Slider = require("gds_volume_slider")
+    assert_eq(Slider.pctFromX(100, 100, 200), 0, "slider left edge is 0%")
+    assert_eq(Slider.pctFromX(300, 100, 200), 100, "slider right edge is 100%")
+    assert_eq(Slider.pctFromX(200, 100, 200), 50, "slider midpoint is 50%")
+    assert_eq(Slider.pctFromX(-50, 100, 200), 0, "slider clamps below 0")
+    assert_eq(Slider.pctFromX(900, 100, 200), 100, "slider clamps above 100")
+    assert_eq(Slider.pctFromX(10, 0, 0), nil, "zero-width bar is ignored")
+    local got
+    local sl = Slider:new{ value = 40, on_change = function(p) got = p end }
+    sl:_setValue(63, true)
+    assert_eq(got, 63, "slider commit reports chosen volume")
+    sl:_setValue(250, true)
+    assert_eq(got, 100, "slider commit clamps to 100")
+    UIM.setDirty = had_sd
+    for name, v in pairs(saved) do package.preload[name] = v end
+    package.loaded["gds_volume_slider"] = nil
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")
