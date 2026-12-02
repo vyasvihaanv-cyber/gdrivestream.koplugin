@@ -21,6 +21,7 @@ local Config = require("gds_config")
 local DriveAPI = require("gds_api")
 local LibraryHook = require("gds_library_hook")
 local RamBuffer = require("gds_ram_buffer")
+local Updater = require("gds_updater")
 local WebSetup = require("gds_web_setup")
 
 local Browser = {}
@@ -34,6 +35,7 @@ function Browser:new(opts)
         api = opts.api,
         progress = opts.progress,
         audio_ui = opts.audio_ui,
+        updater = opts.updater,
         plugin_dir = opts.plugin_dir,
         menu = nil,
         picker_menu = nil,
@@ -1038,6 +1040,15 @@ function Browser:showSetupMenu()
                     callback = function()
                         UIManager:close(dlg)
                         self:showPreferencesMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = string.format(_("🔄 Check for Plugin Updates (v%s)…"), self:getUpdater():getInstalledVersion()),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:checkForUpdates()
                     end,
                 },
             },
@@ -2087,6 +2098,137 @@ function Browser:downloadBook(item, overwrite)
             }
             self._last_download_confirm = open_dlg
             UIManager:show(open_dlg)
+        end)
+    end)
+    return true
+end
+
+function Browser:getUpdater()
+    if not self.updater then
+        self.updater = Updater:new{
+            config = self.config,
+            api = self.api,
+            plugin_dir = self.plugin_dir,
+        }
+    end
+    return self.updater
+end
+
+function Browser:_restartKOReader()
+    if UIManager.restartKOReader then
+        local ok = pcall(function() UIManager:restartKOReader() end)
+        if ok then
+            return true
+        end
+    end
+    local ok_ev, Event = pcall(require, "ui/event")
+    if ok_ev and Event and UIManager.broadcastEvent then
+        pcall(function() UIManager:broadcastEvent(Event:new("Restart")) end)
+        return true
+    end
+    return false
+end
+
+function Browser:performPluginUpdate(info)
+    if not info then
+        return false
+    end
+    local updater = self:getUpdater()
+    local status_msg = InfoMessage:new{
+        text = string.format(
+            _("Downloading & installing Google Drive Stream v%s…\n\n(Your credentials and Library folder choices are preserved.)"),
+            tostring(info.latest_version or "")
+        ),
+    }
+    UIManager:show(status_msg)
+
+    UIManager:nextTick(function()
+        local res, err = updater:installUpdate(info)
+        UIManager:close(status_msg)
+
+        if not res then
+            UIManager:show(InfoMessage:new{
+                text = _("Plugin update failed:\n") .. tostring(err),
+            })
+            return
+        end
+
+        local restart_dlg
+        restart_dlg = ConfirmBox:new{
+            text = string.format(
+                _("Updated Google Drive Stream to v%s!\n\nRestart KOReader now to load the new version."),
+                tostring(res.version or info.latest_version or "")
+            ),
+            ok_text = _("Restart KOReader"),
+            cancel_text = _("Later"),
+            ok_callback = function()
+                self:_restartKOReader()
+            end,
+        }
+        self._restart_confirm_dlg = restart_dlg
+        UIManager:show(restart_dlg)
+    end)
+    return true
+end
+
+function Browser:checkForUpdates()
+    self:_runOnline(function()
+        local updater = self:getUpdater()
+        local checking_msg = InfoMessage:new{
+            text = string.format(
+                _("Checking GitHub for updates…\n(Installed: v%s)"),
+                updater:getInstalledVersion()
+            ),
+        }
+        UIManager:show(checking_msg)
+
+        UIManager:nextTick(function()
+            local info, err = updater:checkForUpdate()
+            UIManager:close(checking_msg)
+
+            if not info then
+                UIManager:show(InfoMessage:new{
+                    text = _("Update check failed:\n") .. tostring(err),
+                })
+                return
+            end
+
+            self._last_update_info = info
+            if info.has_update then
+                local notes = (info.release_notes and info.release_notes ~= "")
+                    and ("\n\n" .. info.release_notes)
+                    or ""
+                local dlg = ConfirmBox:new{
+                    text = string.format(
+                        _("Google Drive Stream update available!\n\nInstalled: v%s\nLatest: v%s%s\n\nDownload and install now?"),
+                        tostring(info.current_version),
+                        tostring(info.latest_version),
+                        notes
+                    ),
+                    ok_text = _("Update Now"),
+                    cancel_text = _("Later"),
+                    ok_callback = function()
+                        self:performPluginUpdate(info)
+                    end,
+                }
+                self._update_confirm_dlg = dlg
+                UIManager:show(dlg)
+            else
+                local dlg = ConfirmBox:new{
+                    text = string.format(
+                        _("Google Drive Stream is up to date.\n\nInstalled: v%s\nLatest release: v%s\n\nReinstall this version?"),
+                        tostring(info.current_version),
+                        tostring(info.latest_version)
+                    ),
+                    ok_text = string.format(_("Reinstall v%s"), tostring(info.latest_version)),
+                    cancel_text = _("Close"),
+                    ok_callback = function()
+                        self:performPluginUpdate(info)
+                    end,
+                }
+                self._update_confirm_dlg = dlg
+                UIManager:show(dlg)
+            end
         end)
     end)
     return true

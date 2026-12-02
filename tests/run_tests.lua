@@ -2437,6 +2437,156 @@ assert_eq(#opened_reader_paths, prev_count + 1, "Open Book launches ReaderUI")
 assert_eq(opened_reader_paths[#opened_reader_paths], expected_gdoc, "ReaderUI opens downloaded local file path")
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 12: Self-Updater (GitHub Check, Raw Fallback, ZIP Swap & Auth Preservation)
+--------------------------------------------------------------------------------
+print("[TEST 12] Self-Updater (GitHub Check, Fallback, ZIP Install & UI)")
+;(function()
+local Updater = require("gds_updater")
+local Browser = require("gds_browser")
+local Dispatcher = require("dispatcher")
+
+assert_eq(Updater.compareVersions("1.4.2", "v1.4.3"), -1, "1.4.2 < v1.4.3")
+assert_eq(Updater.compareVersions("1.4.10", "1.4.9"), 1, "1.4.10 > 1.4.9 numerically")
+assert_eq(Updater.compareVersions("v1.5.0", "1.5.0"), 0, "v1.5.0 == 1.5.0")
+assert_true(Updater.isTrustedHost("api.github.com"), "allows api.github.com")
+assert_true(Updater.isTrustedHost("raw.githubusercontent.com"), "allows raw.githubusercontent.com")
+assert_false(Updater.isTrustedHost("evil.example.com"), "blocks untrusted hosts")
+
+local upd_sandbox = test_root .. "/updater_sandbox"
+local installed_dir = upd_sandbox .. "/plugins/gdrivestream.koplugin"
+local build_src_dir = upd_sandbox .. "/build_src/gdrivestream.koplugin"
+local real_zip_path = upd_sandbox .. "/release_1_5_0.zip"
+os.execute("mkdir -p '" .. installed_dir .. "' '" .. build_src_dir .. "'")
+
+-- Seed current v1.4.2 install + local auth file + stale obsolete file
+local f_meta_old = assert(io.open(installed_dir .. "/_meta.lua", "w"))
+f_meta_old:write('return { name = "gdrivestream", version = "1.4.2" }\n')
+f_meta_old:close()
+local f_main_old = assert(io.open(installed_dir .. "/main.lua", "w"))
+f_main_old:write('return { old = true }\n')
+f_main_old:close()
+local f_auth = assert(io.open(installed_dir .. "/gdrivestream_auth.json", "w"))
+f_auth:write('{"refresh_token":"preserve_me"}\n')
+f_auth:close()
+local f_stale = assert(io.open(installed_dir .. "/obsolete_old.lua", "w"))
+f_stale:write('-- should be cleaned on atomic swap\n')
+f_stale:close()
+
+-- Build real v1.5.0 ZIP archive for extraction testing
+local f_meta_new = assert(io.open(build_src_dir .. "/_meta.lua", "w"))
+f_meta_new:write('return { name = "gdrivestream", version = "1.5.0" }\n')
+f_meta_new:close()
+local f_main_new = assert(io.open(build_src_dir .. "/main.lua", "w"))
+f_main_new:write('return { updated = true }\n')
+f_main_new:close()
+local f_feat_new = assert(io.open(build_src_dir .. "/new_feature.lua", "w"))
+f_feat_new:write('return true\n')
+f_feat_new:close()
+local zip_rc = os.execute("cd '" .. upd_sandbox .. "/build_src' && python3 -c \"import zipfile, os; z=zipfile.ZipFile('" .. real_zip_path .. "','w'); [z.write('gdrivestream.koplugin/'+f) for f in sorted(os.listdir('gdrivestream.koplugin'))]; z.close()\"")
+assert_true(zip_rc == 0 or zip_rc == true, "created real test update ZIP")
+local zfh = assert(io.open(real_zip_path, "rb"))
+local real_zip_bytes = zfh:read("*a")
+zfh:close()
+
+local api_rate_limited = false
+local serve_bad_zip = false
+local mock_http = function(req)
+    local out = ""
+    if req.url == Updater.LATEST_RELEASE_API then
+        if api_rate_limited then
+            if req.sink then req.sink("rate limited") end
+            return 1, 403, {}
+        end
+        out = MockJSON.encode({
+            tag_name = "v1.5.0",
+            name = "v1.5.0 Release",
+            body = "Self-updater & Library fixes",
+        })
+        if req.sink then req.sink(out) end
+        return 1, 200, {}
+    elseif req.url == Updater.RAW_META_URL then
+        out = 'return { name = "gdrivestream", version = "1.5.1" }\n'
+        if req.sink then req.sink(out) end
+        return 1, 200, {}
+    elseif req.url:find("raw%.githubusercontent%.com/.*/v1%.5%.0/dist/gdrivestream%.koplugin%.zip") then
+        return 1, 302, { Location = "https://objects.githubusercontent.com/dl/v1.5.0/gdrivestream.koplugin.zip" }
+    elseif req.url == "https://objects.githubusercontent.com/dl/v1.5.0/gdrivestream.koplugin.zip" then
+        local payload = serve_bad_zip and "<html>Not Found</html>" or real_zip_bytes
+        if req.sink then req.sink(payload) end
+        return 1, 200, {}
+    end
+    return 1, 404, {}
+end
+
+local cfg_upd = Config:new{ settings_path = test_root .. "/settings/upd_test.lua" }
+local updater = Updater:new{
+    config = cfg_upd,
+    plugin_dir = installed_dir,
+    http_request = mock_http,
+    temp_dir = upd_sandbox .. "/tmp",
+}
+os.execute("mkdir -p '" .. upd_sandbox .. "/tmp'")
+
+assert_eq(updater:getInstalledVersion(), "1.4.2", "reads installed version from plugin_dir/_meta.lua")
+
+-- Check GitHub Releases API update detection
+local info, uerr = updater:checkForUpdate()
+assert_true(info ~= nil, "checkForUpdate succeeds: " .. tostring(uerr))
+assert_true(info.has_update, "detects available v1.5.0 update over v1.4.2")
+assert_eq(info.latest_version, "1.5.0", "parses latest version cleanly")
+assert_eq(info.source, "github_release", "uses GitHub release source")
+
+-- Reject corrupt non-ZIP payload without overwriting installed files
+serve_bad_zip = true
+local bad_res, bad_err = updater:installUpdate(info)
+assert_eq(bad_res, nil, "rejects non-ZIP HTML response: " .. tostring(bad_err))
+assert_eq(updater:getInstalledVersion(), "1.4.2", "keeps v1.4.2 intact after failed download")
+serve_bad_zip = false
+
+-- Perform real ZIP extraction + atomic directory swap + auth preservation via Browser UI
+local browser_upd = Browser:new{
+    config = cfg_upd,
+    updater = updater,
+    plugin_dir = installed_dir,
+}
+assert_true(browser_upd:checkForUpdates(), "Browser:checkForUpdates initiates check")
+flush_next_ticks()
+assert_true(browser_upd._update_confirm_dlg ~= nil, "prompts ConfirmBox to install v1.5.0")
+browser_upd._update_confirm_dlg.ok_callback()
+flush_next_ticks()
+assert_true(browser_upd._restart_confirm_dlg ~= nil, "prompts Restart KOReader ConfirmBox after update")
+assert_eq(updater:getInstalledVersion(), "1.5.0", "updated _meta.lua to v1.5.0 on disk")
+
+local f_check_feat = io.open(installed_dir .. "/new_feature.lua", "r")
+assert_true(f_check_feat ~= nil, "installed new_feature.lua from release archive")
+if f_check_feat then f_check_feat:close() end
+
+local f_check_stale = io.open(installed_dir .. "/obsolete_old.lua", "r")
+assert_eq(f_check_stale, nil, "removed obsolete file from previous version cleanly")
+
+local f_check_auth = io.open(installed_dir .. "/gdrivestream_auth.json", "r")
+assert_true(f_check_auth ~= nil, "preserved user gdrivestream_auth.json inside plugin_dir")
+if f_check_auth then
+    assert_true(f_check_auth:read("*a"):find("preserve_me") ~= nil, "auth JSON contents intact")
+    f_check_auth:close()
+end
+
+-- Up-to-date check now reports no newer release
+local info_after = updater:checkForUpdate()
+assert_false(info_after.has_update, "reports up-to-date once installed version matches latest")
+
+-- Fallback to raw _meta.lua on main when GitHub API returns 403 rate limit
+api_rate_limited = true
+local info_fallback = updater:checkForUpdate()
+assert_true(info_fallback ~= nil and info_fallback.has_update, "falls back to raw main _meta.lua on API 403")
+assert_eq(info_fallback.latest_version, "1.5.1", "reads version from raw main _meta.lua")
+assert_eq(info_fallback.source, "main_meta", "records main_meta source")
+
+-- Main menu & Dispatcher expose Check for Updates
+assert_true(Dispatcher.registered.gdrivestream_check_updates ~= nil, "Dispatcher registers check_updates action")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

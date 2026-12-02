@@ -144,6 +144,12 @@ function GDriveStream:onDispatcherRegisterActions()
             title = _("Google Drive Stream: Audiobook Sleep Screen"),
             general = true,
         })
+        Dispatcher:registerAction("gdrivestream_check_updates", {
+            category = "none",
+            event = "CheckGDriveStreamUpdates",
+            title = _("Google Drive Stream: Check for Plugin Updates"),
+            general = true,
+        })
     end)
 end
 
@@ -179,6 +185,11 @@ end
 
 function GDriveStream:onShowGDriveAudioSleepScreen()
     self.audio_ui:showSleepScreen()
+    return true
+end
+
+function GDriveStream:onCheckGDriveStreamUpdates()
+    self.browser:checkForUpdates()
     return true
 end
 
@@ -278,6 +289,19 @@ function GDriveStream:addToMainMenu(menu_items)
                 keep_menu_open = false,
                 callback = function()
                     self.browser:showSetupMenu()
+                end,
+            },
+            {
+                text_func = function()
+                    local ver = (self.browser and self.browser:getUpdater():getInstalledVersion()) or ""
+                    if ver ~= "" then
+                        return string.format(_("Check for Plugin Updates (v%s)…"), ver)
+                    end
+                    return _("Check for Plugin Updates…")
+                end,
+                keep_menu_open = false,
+                callback = function()
+                    self.browser:checkForUpdates()
                 end,
             },
             {
