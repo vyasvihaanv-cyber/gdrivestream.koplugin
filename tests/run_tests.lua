@@ -4145,6 +4145,36 @@ print("\n[TEST 29] Phone Companion & two-way sync...")
     local ws = WebSetup:new(cfg)
     local ws_html = ws:_renderHtml()
     assert_true(ws_html:find("https://www.googleapis.com/auth/drive.appdata", 1, true) ~= nil, "WebSetup requests drive.appdata scope for cross-device sync")
+
+    -- 4. Proxy-only OAuth credentials (no client_id / no cached access_token) count as configured
+    local proxy_only_cfg = Config:new{ settings_path = test_root .. "/settings/proxy_only_check.lua" }
+    assert_false(proxy_only_cfg:isConfigured(), "fresh proxy_only_cfg starts unconfigured")
+    local ok_pr, err_pr = proxy_only_cfg:applyCredentialsTable({
+        auth_mode = "oauth",
+        client_id = "",
+        client_secret = "",
+        token_proxy_url = "https://oauth-broker.example.workers.dev",
+        refresh_token = "1//proxy-only-rt",
+        access_token = "",
+        root_folder_id = "root",
+    })
+    assert_true(ok_pr, "proxy-only applyCredentialsTable succeeds: " .. tostring(err_pr))
+    assert_true(proxy_only_cfg:isConfigured(), "proxy-only OAuth config isConfigured()")
+    assert_true(proxy_only_cfg:hasAnyConfiguredProfile(), "proxy-only OAuth config hasAnyConfiguredProfile()")
+
+    -- 5. Unconfigured launchPhoneCompanion auto-launches WebSetup with auto_show_qr instead of refusing
+    local BrowserMod = require("gds_browser")
+    local empty_cfg = Config:new{ settings_path = test_root .. "/settings/empty_companion_check.lua" }
+    local empty_browser = BrowserMod:new{ config = empty_cfg }
+    local web_setup_called_opts = nil
+    empty_browser.launchWebSetup = function(_self, opts)
+        web_setup_called_opts = opts
+        return true
+    end
+    local launched_ok = empty_browser:launchPhoneCompanion()
+    assert_true(launched_ok, "unconfigured launchPhoneCompanion succeeds by delegating to QR setup")
+    assert_true(web_setup_called_opts and web_setup_called_opts.auto_show_qr == true,
+        "unconfigured launchPhoneCompanion passes auto_show_qr = true")
 end)()
 
 -- Clean up all test files

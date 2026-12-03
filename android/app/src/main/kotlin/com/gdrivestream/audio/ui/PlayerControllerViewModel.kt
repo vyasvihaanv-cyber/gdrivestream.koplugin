@@ -101,6 +101,8 @@ data class MainUiState(
     val lanUrlInput: String = "",
     val callbackUrlInput: String = "",
     val lastKindlePushedHost: String? = null,
+    val pendingKindleSetupLan: LanConfig? = null,
+    val pendingGoogleSignInTrigger: Int = 0,
 )
 
 class PlayerControllerViewModel(application: Application) : AndroidViewModel(application) {
@@ -343,8 +345,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                         activeTab = MainTab.CONTINUE,
                     )
                 }
-                showBanner("Drive access configured on phone!")
-                syncAll(interactive = true)
+                viewModelScope.launch {
+                    pushPendingKindleIfAny(parsed.creds, "Drive access configured on phone!")
+                    syncAll(interactive = true)
+                }
             }
             is ParsedQrOrUrl.ClientSecretOnly -> {
                 if (parsed.clientType == "web") {
@@ -377,6 +381,23 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         handleQrOrLink(_uiState.value.lanUrlInput)
     }
 
+    private suspend fun pushPendingKindleIfAny(creds: DriveCreds, defaultBanner: String) {
+        val pending = _uiState.value.pendingKindleSetupLan
+        if (pending == null) {
+            showBanner(defaultBanner)
+            return
+        }
+        _uiState.update { it.copy(pendingKindleSetupLan = null) }
+        runCatching {
+            app.kindleLan.pushCredentialsToSetup(pending, creds)
+        }.onSuccess {
+            _uiState.update { it.copy(lastKindlePushedHost = pending.baseUrl, lanUrlInput = "") }
+            showBanner("Kindle & phone linked! Your Google Drive is opening on your Kindle now.")
+        }.onFailure { e ->
+            showBanner("Signed in on phone, but couldn't reach Kindle (${e.message}). Scan Kindle QR again to finish linking.", isError = true)
+        }
+    }
+
     private fun handleKindleLanQr(baseUrl: String, pin: String) {
         viewModelScope.launch {
             val lan = LanConfig(baseUrl, pin)
@@ -385,17 +406,30 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             if (setupInfo != null) {
                 val creds = app.currentCreds
                 if (creds == null || !creds.hasValidAuth()) {
+                    val hasWebClient = _uiState.value.webClientIdInput.isNotBlank()
+                    _uiState.update { st ->
+                        st.copy(
+                            pendingKindleSetupLan = lan,
+                            pendingGoogleSignInTrigger = if (hasWebClient) st.pendingGoogleSignInTrigger + 1 else st.pendingGoogleSignInTrigger,
+                        )
+                    }
                     showBanner(
-                        "Kindle Setup QR detected. Sign in to Google Drive in Step 1 first, then scan this QR to link your Kindle!",
-                        isError = true,
+                        if (hasWebClient) {
+                            "Kindle found! Choose your Google account to link your Kindle automatically."
+                        } else {
+                            "Kindle found and queued! Sign in to Google Drive below and Kindle will link automatically."
+                        },
+                        isError = false,
                     )
                     return@launch
                 }
+                _uiState.update { it.copy(pendingKindleSetupLan = null) }
                 runCatching {
                     app.kindleLan.pushCredentialsToSetup(lan, creds)
                 }.onSuccess {
                     _uiState.update { it.copy(lastKindlePushedHost = baseUrl, lanUrlInput = "") }
                     showBanner("Kindle linked! Your Google Drive is opening on your Kindle now.")
+                    syncAll(interactive = false)
                 }.onFailure { e ->
                     showBanner("Failed to send credentials to Kindle: ${e.message}", isError = true)
                 }
@@ -516,7 +550,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     persistCurrentOAuthAppConfig()
                     _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
                     rebuildStateLists()
-                    showBanner("Signed in with Google! Now scan your Kindle Setup QR in Step 2 to link Kindle.")
+                    pushPendingKindleIfAny(
+                        creds,
+                        "Signed in with Google! Now scan your Kindle QR in Step 2 to link Kindle.",
+                    )
                     syncAll(interactive = false)
                 }.onFailure { e ->
                     showBanner("Google Sign-In token exchange failed: ${e.message}", isError = true)
@@ -536,7 +573,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 app.setCreds(creds)
                 _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
                 rebuildStateLists()
-                showBanner("Signed in (short-lived token). Add Web Client Secret for offline Kindle refresh.")
+                pushPendingKindleIfAny(
+                    creds,
+                    "Signed in (short-lived token). Add Web Client Secret for offline Kindle refresh.",
+                )
             } else {
                 showBanner("Google did not return an authorization code.", isError = true)
             }
@@ -564,7 +604,12 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         app.setCreds(creds)
         _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
         rebuildStateLists()
-        showBanner("Shared Folder connected! Now scan your Kindle Setup QR in Step 2 to link your Kindle.")
+        viewModelScope.launch {
+            pushPendingKindleIfAny(
+                creds,
+                "Shared Folder connected! Now scan your Kindle QR in Step 2 to link your Kindle.",
+            )
+        }
     }
 
     fun applyFolderScopeUpdate() {
@@ -674,7 +719,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                         callbackUrlInput = "",
                     )
                 }
-                showBanner("Signed in to Google Drive! Now scan your Kindle Setup QR in Step 2 to link Kindle.")
+                pushPendingKindleIfAny(
+                    creds,
+                    "Signed in to Google Drive! Now scan your Kindle QR in Step 2 to link Kindle.",
+                )
                 syncAll(interactive = false)
             }.onFailure { e ->
                 showBanner("Sign-in failed: ${e.message}", isError = true)
@@ -690,6 +738,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 creds = null,
                 lan = null,
                 lastKindlePushedHost = null,
+                pendingKindleSetupLan = null,
                 libStack = emptyList(),
                 libItems = emptyList(),
             )

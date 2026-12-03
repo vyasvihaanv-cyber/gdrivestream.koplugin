@@ -297,10 +297,10 @@ function GDriveStream:addToMainMenu(menu_items)
                 end,
             },
             {
-                text = _("Link via Phone App or Browser (Wi-Fi + QR)"),
+                text = _("Link Phone & Google Drive (Wi-Fi + QR)"),
                 keep_menu_open = false,
                 callback = function()
-                    self.browser:launchWebSetup()
+                    self.browser:launchWebSetup({ auto_show_qr = true })
                 end,
             },
             {

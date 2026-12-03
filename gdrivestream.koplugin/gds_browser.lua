@@ -1207,10 +1207,10 @@ function Browser:showSetupMenu()
         buttons = {
             {
                 {
-                    text = _("Link via Phone App or Browser (Wi-Fi + QR)"),
+                    text = _("Link Phone & Google Drive (Show QR)"),
                     callback = function()
                         UIManager:close(dlg)
-                        self:launchWebSetup()
+                        self:launchWebSetup({ auto_show_qr = true })
                     end,
                 },
             },
@@ -1322,7 +1322,9 @@ function Browser:showSetupMenu()
     UIManager:show(dlg)
 end
 
-function Browser:launchWebSetup()
+function Browser:launchWebSetup(opts)
+    opts = opts or {}
+    local auto_qr = opts.auto_show_qr ~= false
     self:_runOnline(function()
         if self.web_setup then
             self.web_setup:stop()
@@ -1337,17 +1339,14 @@ function Browser:launchWebSetup()
             })
             self:open()
         end, { api = self.api })
-        self.web_setup:start()
+        self.web_setup:start({ auto_show_qr = auto_qr })
     end)
+    return true
 end
 
 function Browser:launchPhoneCompanion()
     if not self.config or not self.config:hasAnyConfiguredProfile() then
-        UIManager:show(InfoMessage:new{
-            text = _("Connect Google Drive first (via Setup & Settings or Wi-Fi Setup Portal)."),
-            timeout = 3,
-        })
-        return false
+        return self:launchWebSetup({ auto_show_qr = true })
     end
     self:_runOnline(function()
         if self.phone_companion then

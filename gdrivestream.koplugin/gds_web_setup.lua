@@ -639,7 +639,8 @@ local function bindIpv4Port(p)
     return nil
 end
 
-function WebSetup:start()
+function WebSetup:start(start_opts)
+    start_opts = start_opts or {}
     if not ok_socket or not socket then
         UIManager:show(InfoMessage:new{
             text = _("LuaSocket is unavailable on this device."),
@@ -690,22 +691,31 @@ function WebSetup:start()
     UIManager:scheduleIn(0.25, poll)
 
     local ws = self
+    local function showQr()
+        if not (ok_qr and QRMessage) then
+            return
+        end
+        if ws.qr_dialog then
+            pcall(UIManager.close, UIManager, ws.qr_dialog)
+            ws.qr_dialog = nil
+        end
+        local ok_dev, Device = pcall(require, "device")
+        local w = ok_dev and Device and Device.screen and Device.screen:getWidth() or nil
+        local h = ok_dev and Device and Device.screen and Device.screen:getHeight() or nil
+        ws.qr_dialog = QRMessage:new{
+            text = url,
+            width = w,
+            height = h,
+        }
+        UIManager:show(ws.qr_dialog)
+    end
+
     local buttons = {}
     if ok_qr and QRMessage then
         table.insert(buttons, {
             {
                 text = _("Show Setup QR (Phone App or Camera)"),
-                callback = function()
-                    local ok_dev, Device = pcall(require, "device")
-                    local w = ok_dev and Device and Device.screen and Device.screen:getWidth() or nil
-                    local h = ok_dev and Device and Device.screen and Device.screen:getHeight() or nil
-                    ws.qr_dialog = QRMessage:new{
-                        text = url,
-                        width = w,
-                        height = h,
-                    }
-                    UIManager:show(ws.qr_dialog)
-                end,
+                callback = showQr,
             },
         })
     end
@@ -720,7 +730,7 @@ function WebSetup:start()
 
     local extra = (ip == "127.0.0.1")
         and _("\n\nWarning: Could not detect Kindle Wi-Fi IP (got 127.0.0.1). Connect Wi-Fi first and reopen this dialog.")
-        or _("\n\nPhone App: Sign in with Google inside GDriveStream Audio, tap 'Link Kindle (Scan QR)', and scan Show Setup QR.\nClassic Browser / PC: Open this URL in any browser or use tools/gdrive_auth.py --push.")
+        or _("\n\nPhone App: Open GDriveStream Audio on your phone and scan this QR code (sign in with Google if prompted — Kindle links automatically).\nBrowser / PC: Open this URL in any browser.")
 
     self.dialog = ButtonDialog:new{
         title = _("Kindle Drive Link Portal running!\n\n")
@@ -729,6 +739,9 @@ function WebSetup:start()
     }
 
     UIManager:show(self.dialog)
+    if start_opts.auto_show_qr == true and ip ~= "127.0.0.1" and ok_qr and QRMessage then
+        showQr()
+    end
     logger.info("GDriveStream: Wi-Fi Setup Portal started at", url)
     return true, url
 end

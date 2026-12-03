@@ -39,6 +39,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -138,6 +139,12 @@ class MainActivity : ComponentActivity() {
                                 isError = true,
                             )
                         }
+                }
+
+                LaunchedEffect(ui.pendingGoogleSignInTrigger) {
+                    if (ui.pendingGoogleSignInTrigger > 0 && ui.webClientIdInput.isNotBlank()) {
+                        launchNativeGoogleAccountPicker(ui.webClientIdInput.trim())
+                    }
                 }
 
                 Scaffold(

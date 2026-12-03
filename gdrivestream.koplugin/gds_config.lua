@@ -193,9 +193,10 @@ function Config:isConfigured()
         return key ~= "" and folder ~= "" and folder ~= "root"
     else
         local cid = Config.trim(self:get("client_id"))
+        local proxy = Config.trim(self:get("token_proxy_url"))
         local rt = Config.trim(self:get("refresh_token"))
         local at = Config.trim(self:get("access_token"))
-        return (cid ~= "" and rt ~= "") or at ~= ""
+        return ((cid ~= "" or proxy ~= "") and rt ~= "") or at ~= ""
     end
 end
 
@@ -684,9 +685,10 @@ local function isProfileConfigured(p)
         return key ~= "" and folder ~= "" and folder ~= "root"
     end
     local cid = Config.trim(p.client_id)
+    local proxy = Config.trim(p.token_proxy_url)
     local rt = Config.trim(p.refresh_token)
     local at = Config.trim(p.access_token)
-    return (cid ~= "" and rt ~= "") or at ~= ""
+    return ((cid ~= "" or proxy ~= "") and rt ~= "") or at ~= ""
 end
 
 function Config:getActiveProfileId()
@@ -861,6 +863,7 @@ function Config:createProfile(name)
         auth_mode = Config.AUTH_MODES.OAUTH,
         client_id = "",
         client_secret = "",
+        token_proxy_url = "",
         refresh_token = "",
         access_token = "",
         token_expires_at = 0,

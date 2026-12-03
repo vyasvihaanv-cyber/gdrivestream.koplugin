@@ -141,7 +141,7 @@ fun SettingsScreen(
                 }
             } else {
                 Text(
-                    text = "Log in with your Google account on your phone, then scan the QR code on your Kindle in Step 2.",
+                    text = "Log in with Google OR scan your Kindle QR right away below — either order links both devices.",
                     fontSize = 12.sp,
                     color = GdsColors.TextMuted,
                 )
@@ -194,7 +194,7 @@ fun SettingsScreen(
 
         // STEP 2: Give Kindle Drive Access via QR
         GdsCard(
-            borderColor = if (isSignedIn && ui.lastKindlePushedHost == null) GdsColors.Accent else GdsColors.Border,
+            borderColor = if ((isSignedIn && ui.lastKindlePushedHost == null) || ui.pendingKindleSetupLan != null) GdsColors.Accent else GdsColors.Border,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -209,11 +209,18 @@ fun SettingsScreen(
                         bgColor = GdsColors.GreenBg,
                         borderColor = Color(0xFF1E4D2B),
                     )
+                } else if (ui.pendingKindleSetupLan != null) {
+                    StatusBadge(
+                        text = "Kindle Queued",
+                        textColor = GdsColors.Accent,
+                        bgColor = Color(0xFF1A2540),
+                        borderColor = GdsColors.Accent,
+                    )
                 }
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "On Kindle open Tools → Google Drive Stream → Link via Phone App or Browser (Wi-Fi + QR), tap Show Setup QR, then scan below.",
+                text = "On Kindle open Tools → Google Drive Stream → Phone Player & Sync (or Link Phone & Google Drive), then scan the QR code below.",
                 fontSize = 12.sp,
                 color = GdsColors.TextMuted,
             )
@@ -223,13 +230,13 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isSignedIn) Color(0xFF16A34A) else GdsColors.CardAlt,
+                    containerColor = if (isSignedIn) Color(0xFF16A34A) else GdsColors.Accent,
                 ),
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isSignedIn) "Scan Kindle QR to Give Drive Access" else "Scan Kindle QR (Setup or Companion)",
+                    text = if (isSignedIn) "Scan Kindle QR to Give Drive Access" else "Scan Kindle QR to Link & Sign In",
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                 )
@@ -237,6 +244,10 @@ fun SettingsScreen(
             ui.lastKindlePushedHost?.let { host ->
                 Spacer(Modifier.height(6.dp))
                 Text("Sent Drive credentials to Kindle at $host.", fontSize = 12.sp, color = GdsColors.GreenText)
+            }
+            ui.pendingKindleSetupLan?.let { pending ->
+                Spacer(Modifier.height(6.dp))
+                Text("Queued Kindle at ${pending.baseUrl} — will finish linking as soon as sign-in completes.", fontSize = 12.sp, color = GdsColors.Accent)
             }
             Spacer(Modifier.height(10.dp))
             Row(
