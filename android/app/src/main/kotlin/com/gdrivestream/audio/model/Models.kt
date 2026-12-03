@@ -90,6 +90,7 @@ data class LanConfig(
 data class UserPrefs(
     val skipSeconds: Int = 30,
     val smartRewind: Boolean = true,
+    val dailyGoalMinutes: Int = 30,
 )
 
 data class DriveItem(

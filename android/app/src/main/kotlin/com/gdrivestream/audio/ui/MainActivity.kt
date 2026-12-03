@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -135,6 +136,7 @@ class MainActivity : ComponentActivity() {
                 val drawerState = rememberDrawerState(DrawerValue.Closed)
                 val scope = rememberCoroutineScope()
                 var showSignOutDialog by remember { mutableStateOf(false) }
+                var showStatsDialog by remember { mutableStateOf(false) }
 
                 val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
                     val content = result.contents
@@ -383,6 +385,18 @@ class MainActivity : ComponentActivity() {
                                     onClick = {
                                         scope.launch { drawerState.close() }
                                         openLocalPicker()
+                                    },
+                                    colors = drawerItemColors,
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                )
+
+                                NavigationDrawerItem(
+                                    label = { Text("Listening Stats & Streaks", fontWeight = FontWeight.SemiBold) },
+                                    icon = { Icon(Icons.Default.LocalFireDepartment, contentDescription = null) },
+                                    selected = false,
+                                    onClick = {
+                                        scope.launch { drawerState.close() }
+                                        showStatsDialog = true
                                     },
                                     colors = drawerItemColors,
                                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -647,6 +661,7 @@ class MainActivity : ComponentActivity() {
                                         vm = vm,
                                         onScanQr = { openQrScanner() },
                                         onPickLocalAudio = openLocalPicker,
+                                        onOpenStats = { showStatsDialog = true },
                                     )
 
                                     ui.activeTab == MainTab.LIBRARY -> LibraryScreen(
@@ -660,6 +675,14 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+
+                if (showStatsDialog) {
+                    ListeningStatsDialog(
+                        stats = ui.listeningStats,
+                        onSelectGoalMinutes = { vm.setDailyGoalMinutes(it) },
+                        onDismiss = { showStatsDialog = false },
+                    )
                 }
 
                 if (showSignOutDialog) {

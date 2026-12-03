@@ -3,6 +3,7 @@ package com.gdrivestream.audio.ui
 import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,9 +13,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.gdrivestream.audio.ActiveSessionMeta
 import com.gdrivestream.audio.GdsApp
+import com.gdrivestream.audio.ServicePlaybackEvent
 import com.gdrivestream.audio.data.DriveApiClient
+import com.gdrivestream.audio.data.ListeningStatsManager
+import com.gdrivestream.audio.data.ListeningStatsSummary
 import com.gdrivestream.audio.data.NaturalSort
 import com.gdrivestream.audio.data.PairingParser
 import com.gdrivestream.audio.data.ParsedQrOrUrl
@@ -64,6 +70,7 @@ data class MainUiState(
     val lastSyncAtMillis: Long = 0L,
     val syncStatusText: String = "Not synced yet.",
     val isSyncing: Boolean = false,
+    val listeningStats: ListeningStatsSummary = ListeningStatsSummary(),
     // Active Audiobook in Phone Player
     val activeKey: String? = null,
     val activeKind: String = "file",
@@ -208,6 +215,31 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 _uiState.update { it.copy(sleepTimer = st) }
             }
         }
+        viewModelScope.launch {
+            app.serviceEvents.collect { ev ->
+                when (ev) {
+                    is ServicePlaybackEvent.BookmarkAdded -> {
+                        rebuildStateLists()
+                        syncAll(interactive = false)
+                        showBanner("Bookmarked at ${ev.label}")
+                    }
+                    is ServicePlaybackEvent.SessionLoadedFromAuto -> {
+                        val m = ev.meta
+                        _uiState.update {
+                            it.copy(
+                                activeKey = m.key,
+                                activeKind = m.kind,
+                                activeFolderId = m.folderId,
+                                activeTitle = m.title,
+                                playlist = m.tracks,
+                                speed = m.speed,
+                            )
+                        }
+                        rebuildStateLists()
+                    }
+                }
+            }
+        }
         if (hasConn) {
             syncAll(interactive = false)
         }
@@ -221,6 +253,20 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 val ctrl = future.await()
                 mediaController = ctrl
                 ctrl.addListener(playerListener)
+                val bgMeta = app.activeSessionMeta
+                if (bgMeta != null && _uiState.value.playlist.isEmpty() && ctrl.mediaItemCount > 0) {
+                    _uiState.update {
+                        it.copy(
+                            activeKey = bgMeta.key,
+                            activeKind = bgMeta.kind,
+                            activeFolderId = bgMeta.folderId,
+                            activeTitle = bgMeta.title,
+                            playlist = bgMeta.tracks,
+                            speed = bgMeta.speed,
+                        )
+                    }
+                    rebuildStateLists()
+                }
                 refreshFromController()
             }
         }
@@ -249,6 +295,9 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                         snapshotCurrentPlayback()
                     }
                     tickCount++
+                    if (ctrl.isPlaying && tickCount % 10 == 0) {
+                        _uiState.update { it.copy(listeningStats = computeCurrentStatsSummary()) }
+                    }
                     if (ctrl.isPlaying && tickCount >= 40) { // ~20 seconds
                         tickCount = 0
                         syncAll(interactive = false)
@@ -320,6 +369,19 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         _uiState.update { it.copy(subTab = sub) }
     }
 
+    private fun computeCurrentStatsSummary(): ListeningStatsSummary {
+        val (finCount, bmCount) = synchronized(app.syncStateLock) {
+            app.syncState.finishedAudio.size to app.syncState.bookmarks.values.sumOf { it.size }
+        }
+        val stSnapshot = synchronized(app.statsLock) { app.listeningStats }
+        return ListeningStatsManager.computeSummary(
+            state = stSnapshot,
+            dailyGoalMinutes = app.currentUserPrefs.dailyGoalMinutes,
+            booksFinished = finCount,
+            bookmarksCount = bmCount,
+        )
+    }
+
     private fun rebuildStateLists() {
         val stSnapshot = synchronized(app.syncStateLock) {
             val s = app.syncState
@@ -341,6 +403,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         } else {
             "Not paired yet."
         }
+        val statsSummary = computeCurrentStatsSummary()
         _uiState.update {
             it.copy(
                 creds = app.currentCreds,
@@ -350,6 +413,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 bookmarks = bms,
                 finishedIds = fin,
                 syncStatusText = modeDesc,
+                listeningStats = statsSummary,
             )
         }
     }
@@ -771,6 +835,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 ctrl.clearMediaItems()
             }
         }
+        app.activeSessionMeta = null
         app.setCreds(null)
         app.setLan(null)
         _uiState.update {
@@ -803,12 +868,25 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         val updated = app.currentUserPrefs.copy(skipSeconds = sec)
         app.setUserPrefs(updated)
         _uiState.update { it.copy(prefs = updated) }
+        mediaController?.sendCustomCommand(SessionCommand(PlaybackService.CMD_REFRESH_LAYOUT, Bundle.EMPTY), Bundle.EMPTY)
     }
 
     fun setSmartRewind(enabled: Boolean) {
         val updated = app.currentUserPrefs.copy(smartRewind = enabled)
         app.setUserPrefs(updated)
         _uiState.update { it.copy(prefs = updated) }
+    }
+
+    fun setDailyGoalMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(5, 360)
+        val updated = app.currentUserPrefs.copy(dailyGoalMinutes = clamped)
+        app.setUserPrefs(updated)
+        _uiState.update {
+            it.copy(
+                prefs = updated,
+                listeningStats = computeCurrentStatsSummary(),
+            )
+        }
     }
 
     // ---------------- Sync ----------------
@@ -1114,6 +1192,14 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 }
             }
 
+            app.activeSessionMeta = ActiveSessionMeta(
+                key = key,
+                kind = kind,
+                folderId = folderId,
+                title = title,
+                tracks = tracks,
+                speed = sp,
+            )
             _uiState.update {
                 it.copy(
                     activeTab = MainTab.PLAYER,
@@ -1141,10 +1227,12 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     .setMediaMetadata(
                         MediaMetadata.Builder()
                             .setTitle(tr.name)
+                            .setSubtitle(title)
                             .setAlbumTitle(title)
-                            .setArtist("Google Drive Stream")
+                            .setArtist("GDriveStream Audio")
                             .setTrackNumber(i + 1)
                             .setTotalTrackCount(tracks.size)
+                            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
                             .build()
                     )
                     .build()

@@ -97,6 +97,7 @@ function ProgressStore:new(config, api, opts)
         api = api,
         store_dir = base_dir,
         percent_cache = {},
+        annotation_count_cache = {},
         _synced_cloud = {},
     }
     setmetatable(o, self)
@@ -128,6 +129,28 @@ function ProgressStore:loadLocal(file_id)
     return data and deepCopy(data) or nil
 end
 
+local function countSnapshotAnnotations(snap)
+    local ds = snap and snap.doc_state
+    if type(ds) ~= "table" then
+        return 0
+    end
+    if type(ds.annotations) == "table" and #ds.annotations > 0 then
+        return #ds.annotations
+    end
+    local count = 0
+    if type(ds.bookmarks) == "table" then
+        count = count + #ds.bookmarks
+    end
+    if type(ds.highlight) == "table" then
+        for _, page_list in pairs(ds.highlight) do
+            if type(page_list) == "table" then
+                count = count + #page_list
+            end
+        end
+    end
+    return count
+end
+
 function ProgressStore:saveLocal(file_id, snapshot)
     if not file_id or file_id == "" or type(snapshot) ~= "table" then
         return false
@@ -143,6 +166,7 @@ function ProgressStore:saveLocal(file_id, snapshot)
     local key = safeFileId(file_id)
     local pct = type(snapshot.doc_state) == "table" and tonumber(snapshot.doc_state.percent_finished) or nil
     self.percent_cache[key] = pct or false
+    self.annotation_count_cache[key] = countSnapshotAnnotations(snapshot)
     self._synced_cloud[key] = nil
     return true
 end
@@ -156,6 +180,7 @@ function ProgressStore:clearProgress(file_id)
     os.remove(path .. ".old")
     local key = safeFileId(file_id)
     self.percent_cache[key] = false
+    self.annotation_count_cache[key] = 0
     self._synced_cloud[key] = nil
     self.config:updateRecentProgress(file_id, nil)
     return true
@@ -173,7 +198,56 @@ function ProgressStore:getPercentFinished(file_id)
     local snap = self:_openLocalRaw(file_id)
     local pct = (snap and type(snap.doc_state) == "table" and tonumber(snap.doc_state.percent_finished)) or nil
     self.percent_cache[key] = pct or false
+    self.annotation_count_cache[key] = snap and countSnapshotAnnotations(snap) or 0
     return pct
+end
+
+function ProgressStore:getAnnotationCount(file_id)
+    if not self.config:get("save_progress") or not file_id or file_id == "" then
+        return 0
+    end
+    local key = safeFileId(file_id)
+    local cached = self.annotation_count_cache[key]
+    if cached ~= nil then
+        return cached
+    end
+    local snap = self:_openLocalRaw(file_id)
+    local pct = (snap and type(snap.doc_state) == "table" and tonumber(snap.doc_state.percent_finished)) or nil
+    self.percent_cache[key] = pct or false
+    local count = snap and countSnapshotAnnotations(snap) or 0
+    self.annotation_count_cache[key] = count
+    return count
+end
+
+function ProgressStore:markBookFinished(file_id, file_name)
+    if not file_id or file_id == "" then
+        return false
+    end
+    local snap = self:loadLocal(file_id) or {
+        file_id = file_id,
+        file_name = file_name or "",
+        doc_state = {},
+    }
+    if type(snap.doc_state) ~= "table" then
+        snap.doc_state = {}
+    end
+    snap.updated_at = os.time()
+    snap.doc_state.percent_finished = 1.0
+    if type(snap.doc_state.summary) ~= "table" then
+        snap.doc_state.summary = {}
+    end
+    snap.doc_state.summary.status = "complete"
+    snap.doc_state.summary.modified = os.date("!%Y-%m-%d")
+    self:saveLocal(file_id, snap)
+    self.config:updateRecentProgress(file_id, 1.0)
+    local skey = safeFileId(file_id)
+    if self.config:get("sync_progress_to_drive") and self.api then
+        local remote_name = "gdrivestream_progress_" .. skey .. ".json"
+        if self.api:writeAppDataJson(remote_name, snap) then
+            self._synced_cloud[skey] = true
+        end
+    end
+    return true
 end
 
 --- Restore saved reading progress into KOReader's DocSettings for `ram_path` BEFORE opening it.

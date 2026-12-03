@@ -44,6 +44,7 @@ function Browser:new(opts)
         next_page_token = nil,
         search_mode = false,
         search_query = nil,
+        type_filter = "all", -- "all" | "books" | "audiobooks" | "downloaded"
         library_mode = nil, -- nil | "books" | "audiobooks"
         active_profile_id = nil,
         _profile_apis = {},
@@ -194,16 +195,61 @@ function Browser:_formatBreadcrumb()
     return full
 end
 
+local FILTER_LABELS = {
+    all = _("All Files"),
+    books = _("Books Only"),
+    audiobooks = _("Audiobooks Only"),
+    downloaded = _("Offline Downloaded"),
+}
+
 function Browser:_buildItemLabel(item)
     if item.is_folder then
-        return "" .. item.name .. "/"
-    elseif item.is_gdoc then
-        return "" .. item.name
-    elseif item.is_audio then
-        return "" .. item.name
-    else
-        return item.name
+        return item.name .. "/"
     end
+    return item.name
+end
+
+function Browser:_isItemDownloadedFast(item, dl_ctx)
+    if dl_ctx then
+        if not DriveAPI.isDownloadableBook(item) then
+            return false
+        end
+        local tp = dl_ctx.tracked_by_id[item.id]
+        if tp ~= nil then
+            local parent, base = tp:match("^(.+)/([^/]+)$")
+            if parent == dl_ctx.dir then
+                if dl_ctx.files_in_dir[base] == true then
+                    return true
+                end
+            elseif lfs.attributes(tp, "mode") == "file" then
+                return true
+            end
+        end
+        local fallback_ext = item.is_gdoc and "epub" or item.ext
+        local safe_name = RamBuffer.sanitizeFilename(item.name, fallback_ext)
+        return dl_ctx.files_in_dir[safe_name] == true
+    end
+    return self:isBookDownloaded(item)
+end
+
+function Browser:_matchesFilter(item, dl_ctx)
+    local f = self.type_filter or "all"
+    if f == "all" then
+        return true
+    end
+    if f == "downloaded" then
+        return (not item.is_folder) and self:_isItemDownloadedFast(item, dl_ctx)
+    end
+    if item.is_folder then
+        return true
+    end
+    if f == "audiobooks" then
+        return item.is_audio == true
+    end
+    if f == "books" then
+        return not item.is_audio
+    end
+    return true
 end
 
 function Browser:_buildDownloadLookupContext()
@@ -251,41 +297,58 @@ function Browser:_buildItemMandatory(item, dl_ctx)
         table.insert(parts, RamBuffer.formatBytes(item.size))
     end
     local pct = self.progress and self.progress:getPercentFinished(item.id)
-    if pct and pct > 0 then
+    if pct and pct >= 0.98 then
+        table.insert(parts, _("Finished ✓"))
+    elseif pct and pct > 0 then
         table.insert(parts, string.format("%d%%", math.floor(pct * 100 + 0.5)))
+    end
+    local note_count = self.progress and self.progress.getAnnotationCount and self.progress:getAnnotationCount(item.id) or 0
+    if note_count > 0 then
+        table.insert(parts, string.format(_("★ %d"), note_count))
     end
     if audio_done then
         table.insert(parts, _("Done +"))
     end
-    if dl_ctx then
-        if DriveAPI.isDownloadableBook(item) then
-            local tp = dl_ctx.tracked_by_id[item.id]
-            local found = false
-            if tp ~= nil then
-                local parent, base = tp:match("^(.+)/([^/]+)$")
-                if parent == dl_ctx.dir then
-                    found = dl_ctx.files_in_dir[base] == true
-                else
-                    found = lfs.attributes(tp, "mode") == "file"
-                end
-            end
-            if not found then
-                local fallback_ext = item.is_gdoc and "epub" or item.ext
-                local safe_name = RamBuffer.sanitizeFilename(item.name, fallback_ext)
-                found = dl_ctx.files_in_dir[safe_name] == true
-            end
-            if found then
-                table.insert(parts, _("Downloaded +"))
-            end
-        end
-    elseif self:isBookDownloaded(item) then
+    if self:_isItemDownloadedFast(item, dl_ctx) then
         table.insert(parts, _("Downloaded +"))
     end
     return table.concat(parts, " · ")
 end
 
+function Browser:_buildSubtitle()
+    local ram_line = RamBuffer.getStatusLine(self.config)
+    local f = self.type_filter or "all"
+    local folders, books, audios = 0, 0, 0
+    for _, item in ipairs(self.current_items or {}) do
+        if item.is_folder then
+            folders = folders + 1
+        elseif item.is_audio then
+            audios = audios + 1
+        else
+            books = books + 1
+        end
+    end
+    local counts = {}
+    if folders > 0 then table.insert(counts, string.format(_("%d fld"), folders)) end
+    if books > 0 then table.insert(counts, string.format(_("%d bk"), books)) end
+    if audios > 0 then table.insert(counts, string.format(_("%d aud"), audios)) end
+    local extra = (#counts > 0) and (" · " .. table.concat(counts, ", ")) or ""
+    if f ~= "all" then
+        extra = extra .. " · " .. _("Filter: ") .. (FILTER_LABELS[f] or f)
+    end
+    return ram_line .. extra
+end
+
 function Browser:_buildMenuItems()
     local rows = {}
+
+    if self.type_filter and self.type_filter ~= "all" then
+        table.insert(rows, {
+            text = _("< Show All Files (Clear Filter)"),
+            mandatory = FILTER_LABELS[self.type_filter] or self.type_filter,
+            _action = "clear_filter",
+        })
+    end
 
     if self.search_mode then
         table.insert(rows, {
@@ -307,11 +370,30 @@ function Browser:_buildMenuItems()
         })
     end
 
-    if #self.stack == 1 and not self.search_mode and self.audio_ui and self.audio_ui.getResumeSummary then
+    if #self.stack == 1 and not self.search_mode and (self.type_filter or "all") == "all" then
+        local recents = self.config and self.config:get("recent_books")
+        local top_book = type(recents) == "table" and recents[1] or nil
+        if top_book and top_book.id and top_book.name then
+            local pct = self.progress and self.progress:getPercentFinished(top_book.id) or top_book.percent_finished
+            local b_parts = { _("Resume Book") }
+            if pct and pct > 0 then
+                table.insert(b_parts, string.format("%d%%", math.floor(pct * 100 + 0.5)))
+            end
+            table.insert(rows, {
+                text = _("Continue Reading: ") .. tostring(top_book.name),
+                mandatory = table.concat(b_parts, " · "),
+                _action = "resume_recent_book",
+                _recent_book = top_book,
+            })
+        end
+    end
+
+    if #self.stack == 1 and not self.search_mode and (self.type_filter or "all") == "all"
+        and self.audio_ui and self.audio_ui.getResumeSummary then
         local res_info = self.audio_ui:getResumeSummary()
         if res_info then
             table.insert(rows, {
-                text = _("Continue: ") .. res_info.label,
+                text = _("Continue Audiobook: ") .. res_info.label,
                 mandatory = res_info.mandatory,
                 _action = "resume_last_audio",
             })
@@ -325,7 +407,7 @@ function Browser:_buildMenuItems()
         end
     end
     local top = self.stack[#self.stack]
-    if audio_count > 0 and not self.search_mode and top and self.audio_ui then
+    if audio_count > 0 and not self.search_mode and (self.type_filter ~= "books") and top and self.audio_ui then
         table.insert(rows, {
             text = string.format(_("Play folder as audiobook (%d%s tracks)"), audio_count,
                 (self.next_page_token and self.next_page_token ~= "") and "+" or ""),
@@ -335,17 +417,23 @@ function Browser:_buildMenuItems()
     end
 
     local dl_ctx = self:_buildDownloadLookupContext()
+    local shown_count = 0
     for _, item in ipairs(self.current_items) do
-        table.insert(rows, {
-            text = self:_buildItemLabel(item),
-            mandatory = self:_buildItemMandatory(item, dl_ctx),
-            _drive_item = item,
-        })
+        if self:_matchesFilter(item, dl_ctx) then
+            shown_count = shown_count + 1
+            table.insert(rows, {
+                text = self:_buildItemLabel(item),
+                mandatory = self:_buildItemMandatory(item, dl_ctx),
+                _drive_item = item,
+            })
+        end
     end
 
-    if #self.current_items == 0 then
+    if shown_count == 0 then
         table.insert(rows, {
-            text = _("(No supported ebooks, audiobooks or folders here)"),
+            text = (self.type_filter and self.type_filter ~= "all")
+                and _("(No items match the current filter in this folder)")
+                or _("(No supported ebooks, audiobooks or folders here)"),
             mandatory = "",
             _action = "noop",
         })
@@ -369,7 +457,7 @@ function Browser:_ensureMenu()
     local browser = self
     self.menu = Menu:new{
         title = self:_formatBreadcrumb(),
-        subtitle = RamBuffer.getStatusLine(self.config),
+        subtitle = self:_buildSubtitle(),
         item_table = {},
         is_borderless = true,
         is_popout = false,
@@ -398,7 +486,7 @@ end
 function Browser:_refreshMenuWidget()
     local menu = self:_ensureMenu()
     local title = self:_formatBreadcrumb()
-    local subtitle = RamBuffer.getStatusLine(self.config)
+    local subtitle = self:_buildSubtitle()
     menu:switchItemTable(title, self:_buildMenuItems(), 1, nil, subtitle)
 end
 
@@ -569,7 +657,16 @@ function Browser:_onRowSelect(row)
     if not row then
         return
     end
-    if row._action == "parent" then
+    if row._action == "clear_filter" then
+        self.type_filter = "all"
+        self:_refreshMenuWidget()
+        return
+    elseif row._action == "resume_recent_book" then
+        if row._recent_book then
+            self:streamAndOpen(row._recent_book)
+        end
+        return
+    elseif row._action == "parent" then
         if #self.stack > 1 then
             table.remove(self.stack)
             self:loadCurrentFolder(false)
@@ -864,6 +961,26 @@ function Browser:_onRowHold(row)
                 end,
             },
         })
+        local is_finished = (pct or 0) >= 0.98
+        if not is_finished and self.progress and self.progress.markBookFinished then
+            table.insert(book_buttons, {
+                {
+                    text = _("Mark as Finished (100%)"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        local orig_api = self.progress.api
+                        self.progress.api = self:getEffectiveApi()
+                        self.progress:markBookFinished(item.id, item.name)
+                        self.progress.api = orig_api
+                        self:_refreshMenuWidget()
+                        UIManager:show(InfoMessage:new{
+                            text = _("Marked as Finished ✓"),
+                            timeout = 2,
+                        })
+                    end,
+                },
+            })
+        end
         table.insert(book_buttons, {
             {
                 text = _("Clear Saved Reading Progress"),
@@ -962,7 +1079,35 @@ function Browser:streamAndOpen(item)
     end)
 end
 
+function Browser:showFilterMenu()
+    local cur = self.type_filter or "all"
+    local dlg
+    local function pick(key)
+        return function()
+            UIManager:close(dlg)
+            self.type_filter = key
+            self:_refreshMenuWidget()
+        end
+    end
+    local function lbl(key)
+        local text = FILTER_LABELS[key] or key
+        return (cur == key) and ("✓ " .. text) or text
+    end
+    dlg = ButtonDialog:new{
+        title = _("Filter Current Drive Folder"),
+        buttons = {
+            { { text = lbl("all"), callback = pick("all") } },
+            { { text = lbl("books"), callback = pick("books") } },
+            { { text = lbl("audiobooks"), callback = pick("audiobooks") } },
+            { { text = lbl("downloaded"), callback = pick("downloaded") } },
+        },
+    }
+    UIManager:show(dlg)
+    return dlg
+end
+
 function Browser:showActionsMenu()
+    local cur_filter = FILTER_LABELS[self.type_filter or "all"] or "All Files"
     local dlg
     dlg = ButtonDialog:new{
         title = _("Google Drive Stream"),
@@ -1003,6 +1148,22 @@ function Browser:showActionsMenu()
             },
             {
                 {
+                    text = _("Filter: ") .. cur_filter,
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showFilterMenu()
+                    end,
+                },
+                {
+                    text = _("Search Google Drive"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptSearch()
+                    end,
+                },
+            },
+            {
+                {
                     text = _("Download Next 5 Unread Books"),
                     callback = function()
                         UIManager:close(dlg)
@@ -1019,22 +1180,6 @@ function Browser:showActionsMenu()
             },
             {
                 {
-                    text = _("Search Google Drive"),
-                    callback = function()
-                        UIManager:close(dlg)
-                        self:promptSearch()
-                    end,
-                },
-                {
-                    text = _("Sync Offline Progress"),
-                    callback = function()
-                        UIManager:close(dlg)
-                        self:syncOfflineProgressNow()
-                    end,
-                },
-            },
-            {
-                {
                     text = _("Go to Linked Root Folder"),
                     callback = function()
                         UIManager:close(dlg)
@@ -1043,6 +1188,7 @@ function Browser:showActionsMenu()
                         local root_id = eff_cfg:get("root_folder_id") or "root"
                         local root_name = eff_cfg:get("root_folder_name") or "My Drive"
                         self.library_mode = nil
+                        self.type_filter = "all"
                         self.stack = { { id = root_id, name = root_name } }
                         self.search_mode = false
                         self:loadCurrentFolder(false)
@@ -1057,6 +1203,29 @@ function Browser:showActionsMenu()
                         else
                             self:loadCurrentFolder(false, true)
                         end
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Sync Offline Progress"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:syncOfflineProgressNow()
+                    end,
+                },
+                {
+                    text = _("Purge RAM Buffer Now"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        RamBuffer.purgeAll()
+                        if self.menu then
+                            self:_refreshMenuWidget()
+                        end
+                        UIManager:show(InfoMessage:new{
+                            text = _("RAM stream buffer purged.\n") .. RamBuffer.getStatusLine(self.config),
+                            timeout = 2,
+                        })
                     end,
                 },
             },
@@ -1078,22 +1247,6 @@ function Browser:showActionsMenu()
             },
             {
                 {
-                    text = _("Purge RAM Buffer Now"),
-                    callback = function()
-                        UIManager:close(dlg)
-                        RamBuffer.purgeAll()
-                        if self.menu then
-                            self:_refreshMenuWidget()
-                        end
-                        UIManager:show(InfoMessage:new{
-                            text = _("RAM stream buffer purged.\n") .. RamBuffer.getStatusLine(self.config),
-                            timeout = 2,
-                        })
-                    end,
-                },
-            },
-            {
-                {
                     text = _("Audiobook Settings…"),
                     enabled = self.audio_ui ~= nil,
                     callback = function()
@@ -1101,8 +1254,6 @@ function Browser:showActionsMenu()
                         self.audio_ui:showSettings()
                     end,
                 },
-            },
-            {
                 {
                     text = _("Settings & Connection…"),
                     callback = function()
@@ -1128,6 +1279,7 @@ function Browser:showRecentBooks()
     local items = {}
     for _, r in ipairs(recents) do
         local pct = self.progress and self.progress:getPercentFinished(r.id) or r.percent_finished
+        local notes = self.progress and self.progress.getAnnotationCount and self.progress:getAnnotationCount(r.id) or 0
         local parts = {}
         if r.is_gdoc then
             table.insert(parts, "GDOC>EPUB")
@@ -1137,8 +1289,13 @@ function Browser:showRecentBooks()
         if r.size and r.size > 0 then
             table.insert(parts, RamBuffer.formatBytes(r.size))
         end
-        if pct and pct > 0 then
+        if pct and pct >= 0.98 then
+            table.insert(parts, _("Finished ✓"))
+        elseif pct and pct > 0 then
             table.insert(parts, string.format("%d%%", math.floor(pct * 100 + 0.5)))
+        end
+        if notes > 0 then
+            table.insert(parts, string.format(_("★ %d"), notes))
         end
         table.insert(items, {
             text = r.name or "Untitled",
@@ -1150,7 +1307,7 @@ function Browser:showRecentBooks()
     local recent_menu
     recent_menu = Menu:new{
         title = _("Recently Streamed (RAM Only)"),
-        subtitle = _("Tap to re-stream directly into RAM"),
+        subtitle = _("Tap to stream · Hold for options"),
         item_table = items,
         is_borderless = true,
         is_popout = false,
@@ -1160,6 +1317,12 @@ function Browser:showRecentBooks()
             if row and row._recent then
                 UIManager:close(recent_menu)
                 self:streamAndOpen(row._recent)
+            end
+        end,
+        onMenuHold = function(_, row)
+            if row and row._recent then
+                UIManager:close(recent_menu)
+                self:_onRowHold({ _drive_item = row._recent })
             end
         end,
     }

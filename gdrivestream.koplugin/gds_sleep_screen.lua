@@ -134,21 +134,38 @@ function AudioSleepScreen:init()
         self:_pollPowerKeyTick()
     end
 
-    local status_line = ""
+    local status_parts = {}
     if self.engine and self.engine.getStatus then
         local ok, st = pcall(function() return self.engine:getStatus() end)
         if ok and st then
-            local parts = {}
             if st.title and st.title ~= "" then
-                table.insert(parts, tostring(st.title))
+                table.insert(status_parts, tostring(st.title))
             end
             if st.track_name and st.track_name ~= "" and st.track_name ~= st.title then
                 local prefix = (st.track_count or 1) > 1 and string.format("[%d/%d] ", st.track_index or 1, st.track_count) or ""
-                table.insert(parts, prefix .. tostring(st.track_name))
+                table.insert(status_parts, prefix .. tostring(st.track_name))
             end
-            status_line = table.concat(parts, "\n")
         end
     end
+    local clk_bat = {}
+    local clk = os.date("%H:%M")
+    if clk and clk ~= "" then
+        table.insert(clk_bat, clk)
+    end
+    local ok_bp, bp = pcall(function()
+        local pd = self:_getPowerD()
+        if pd and pd.getCapacity then
+            return pd:getCapacity()
+        end
+        return nil
+    end)
+    if ok_bp and type(bp) == "number" then
+        table.insert(clk_bat, string.format(_("Bat %d%%"), math.floor(bp)))
+    end
+    if #clk_bat > 0 then
+        table.insert(status_parts, table.concat(clk_bat, " · "))
+    end
+    local status_line = table.concat(status_parts, "\n")
 
     local text_w = math.floor(self.sw * 0.78)
     self.title_widget = TextWidget:new{

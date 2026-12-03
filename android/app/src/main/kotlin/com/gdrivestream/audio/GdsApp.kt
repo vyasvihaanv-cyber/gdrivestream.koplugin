@@ -3,17 +3,35 @@ package com.gdrivestream.audio
 import android.app.Application
 import com.gdrivestream.audio.data.DriveApiClient
 import com.gdrivestream.audio.data.KindleLanClient
+import com.gdrivestream.audio.data.ListeningStatsManager
+import com.gdrivestream.audio.data.ListeningStatsState
 import com.gdrivestream.audio.data.PrefsStore
 import com.gdrivestream.audio.data.SyncEngine
 import com.gdrivestream.audio.model.DriveCreds
+import com.gdrivestream.audio.model.DriveItem
 import com.gdrivestream.audio.model.LanConfig
 import com.gdrivestream.audio.model.SyncState
 import com.gdrivestream.audio.model.UserPrefs
 import com.gdrivestream.audio.player.SleepTimerManager
+import kotlinx.coroutines.flow.MutableSharedFlow
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
+
+data class ActiveSessionMeta(
+    val key: String,
+    val kind: String,
+    val folderId: String?,
+    val title: String,
+    val tracks: List<DriveItem>,
+    val speed: Double = 1.0,
+)
+
+sealed class ServicePlaybackEvent {
+    data class BookmarkAdded(val label: String) : ServicePlaybackEvent()
+    data class SessionLoadedFromAuto(val meta: ActiveSessionMeta) : ServicePlaybackEvent()
+}
 
 class GdsApp : Application() {
     lateinit var prefsStore: PrefsStore
@@ -43,6 +61,16 @@ class GdsApp : Application() {
     var currentUserPrefs: UserPrefs = UserPrefs()
         private set
 
+    val statsLock = Any()
+    @Volatile
+    var listeningStats: ListeningStatsState = ListeningStatsState()
+        private set
+
+    @Volatile
+    var activeSessionMeta: ActiveSessionMeta? = null
+
+    val serviceEvents = MutableSharedFlow<ServicePlaybackEvent>(extraBufferCapacity = 8)
+
     val syncStateLock = Any()
     lateinit var syncState: SyncState
         private set
@@ -54,6 +82,7 @@ class GdsApp : Application() {
         currentCreds = prefsStore.loadCreds()
         currentLan = prefsStore.loadLan()
         currentUserPrefs = prefsStore.loadUserPrefs()
+        listeningStats = prefsStore.loadListeningStats()
         syncState = prefsStore.loadState()
 
         apiHttpClient = DriveApiClient.defaultHttpClient()
@@ -86,6 +115,17 @@ class GdsApp : Application() {
     fun setUserPrefs(prefs: UserPrefs) {
         currentUserPrefs = prefs
         prefsStore.saveUserPrefs(prefs)
+    }
+
+    fun recordListeningSeconds(deltaSeconds: Long): ListeningStatsState {
+        if (deltaSeconds <= 0L) return listeningStats
+        val updated = synchronized(statsLock) {
+            val next = ListeningStatsManager.recordSeconds(listeningStats, deltaSeconds)
+            listeningStats = next
+            next
+        }
+        prefsStore.saveListeningStats(updated)
+        return updated
     }
 
     fun persistSyncState() {

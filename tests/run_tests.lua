@@ -4177,6 +4177,114 @@ print("\n[TEST 29] Phone Companion & two-way sync...")
         "unconfigured launchPhoneCompanion passes auto_show_qr = true")
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 30: Kindle UX Polish (Filters, Continue Reading, Finish & Battery)
+--------------------------------------------------------------------------------
+print("[TEST 30] Kindle Browser filters, Continue Reading, Finish & Battery...")
+;(function()
+    local BrowserMod = require("gds_browser")
+    local ProgressMod = require("gds_progress")
+    local NowPlayingMod = require("gds_now_playing")
+
+    local ux_cfg = Config:new{ settings_path = test_root .. "/settings/ux_polish.lua" }
+    ux_cfg:applyCredentialsTable({
+        auth_mode = "oauth",
+        client_id = "cid-ux",
+        refresh_token = "1//rt-ux",
+        root_folder_id = "root",
+    })
+    local ux_prog = ProgressMod:new(ux_cfg, nil, { store_dir = test_root .. "/progress_ux" })
+    ux_prog:saveLocal("book_ann", {
+        file_id = "book_ann",
+        file_name = "Dune.epub",
+        updated_at = os.time(),
+        doc_state = {
+            percent_finished = 0.45,
+            annotations = { { text = "Fear is the mind-killer" }, { text = "Spice" } },
+        },
+    })
+    assert_eq(ux_prog:getAnnotationCount("book_ann"), 2, "getAnnotationCount counts annotations")
+
+    local marked = ux_prog:markBookFinished("book_done", "Foundation.epub")
+    assert_true(marked, "markBookFinished saves local finished state")
+    assert_eq(ux_prog:getPercentFinished("book_done"), 1.0, "markBookFinished sets 100%")
+
+    ux_cfg:recordRecentBook({ id = "book_ann", name = "Dune.epub", ext = "epub", size = 1024 }, 0.45)
+
+    local ux_br = BrowserMod:new{ config = ux_cfg, progress = ux_prog }
+    ux_br.stack = { { id = "root", name = "My Drive" } }
+    ux_br.current_items = {
+        { id = "fld_1", name = "Sci-Fi", is_folder = true },
+        { id = "book_ann", name = "Dune.epub", ext = "epub", size = 2048 },
+        { id = "book_done", name = "Foundation.epub", ext = "epub", size = 4096 },
+        { id = "aud_1", name = "Track 01.mp3", ext = "mp3", size = 8192, is_audio = true },
+    }
+
+    local all_rows = ux_br:_buildMenuItems()
+    assert_eq(all_rows[1]._action, "resume_recent_book", "Continue Reading appears at root")
+    assert_true(all_rows[1].text:find("Continue Reading: Dune.epub", 1, true) ~= nil, "Continue Reading labels book title")
+
+    local dune_row, found_row
+    for _, r in ipairs(all_rows) do
+        if r._drive_item and r._drive_item.id == "book_ann" then dune_row = r end
+        if r._drive_item and r._drive_item.id == "book_done" then found_row = r end
+    end
+    assert_true(dune_row and dune_row.mandatory:find("45%", 1, true) ~= nil, "Dune shows percentage")
+    assert_true(dune_row and dune_row.mandatory:find("2", 1, true) ~= nil, "Dune shows annotation count badge")
+    assert_true(found_row and found_row.mandatory:find("Finished", 1, true) ~= nil, "Foundation shows Finished badge")
+
+    local sub = ux_br:_buildSubtitle()
+    assert_true(sub:find("1 fld", 1, true) ~= nil and sub:find("2 bk", 1, true) ~= nil and sub:find("1 aud", 1, true) ~= nil,
+        "Subtitle includes folder/book/audio item breakdown")
+
+    ux_br.type_filter = "books"
+    local book_rows = ux_br:_buildMenuItems()
+    assert_eq(book_rows[1]._action, "clear_filter", "Filtered view puts Clear Filter row first")
+    local has_audio_row = false
+    for _, r in ipairs(book_rows) do
+        if r._drive_item and r._drive_item.is_audio then has_audio_row = true end
+    end
+    assert_false(has_audio_row, "Books filter hides audio items")
+    ux_br:_onRowSelect({ _action = "clear_filter" })
+    assert_eq(ux_br.type_filter, "all", "Selecting clear_filter resets filter cleanly")
+
+    local np_mock_dev = {
+        getPowerDevice = function()
+            return { getCapacity = function() return 82 end }
+        end,
+    }
+    local np = NowPlayingMod:new{
+        sw = 800,
+        sh = 1200,
+        device = np_mock_dev,
+        engine = {
+            getStatus = function()
+                return {
+                    state = "playing",
+                    title = "Dune",
+                    track_name = "01 Part 1.mp3",
+                    track_index = 1,
+                    track_count = 3,
+                    pos_seconds = 60,
+                    speed = 1.0,
+                }
+            end,
+            isActive = function() return false end,
+        },
+        bt_opts = {
+            capture_fn = function(cmd)
+                if cmd:find("command %-v lipc%-get%-prop") then return "/usr/bin/lipc-get-prop" end
+                if cmd:find("BTstate", 1, true) then return "1" end
+                if cmd:find("BTconnectedDevName", 1, true) then return "AirPods Pro" end
+                return ""
+            end,
+        },
+    }
+    local vm = np:_computeViewModel(740)
+    assert_true(vm.line3_str:find("Bat 82%", 1, true) ~= nil, "NowPlaying displays battery capacity")
+    assert_true(vm.line3_str:find("Bluetooth: AirPods Pro", 1, true) ~= nil, "NowPlaying labels Bluetooth cleanly")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

@@ -135,7 +135,7 @@ fun BookCoverArt(
 }
 
 @Composable
-fun GoogleGIcon(modifier: Modifier = Modifier.size(20.dp)) {
+fun GoogleGIcon(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = size.minDimension * 0.19f
         val pad = stroke / 2f

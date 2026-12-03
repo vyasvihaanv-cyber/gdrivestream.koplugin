@@ -140,7 +140,7 @@ function NowPlayingScreen:_computeViewModel(content_w)
         local bst = Bluetooth.getStatus(self.bt_opts)
         if bst.supported then
             if bst.connected then
-                bt_text = "" .. tostring(bst.device_name)
+                bt_text = _("Bluetooth: ") .. tostring(bst.device_name)
             elseif bst.enabled then
                 bt_text = _("Bluetooth: ON (not connected)")
             else
@@ -149,8 +149,27 @@ function NowPlayingScreen:_computeViewModel(content_w)
         end
     end
 
+    local clock_bat_parts = {}
+    local clock_str = os.date("%H:%M")
+    if clock_str and clock_str ~= "" then
+        table.insert(clock_bat_parts, clock_str)
+    end
+    local dev = self.device or Device
+    local ok_bat, bat_pct = pcall(function()
+        local pd = (dev and dev.getPowerDevice and dev:getPowerDevice()) or (dev and dev.powerd)
+        if pd and pd.getCapacity then
+            return pd:getCapacity()
+        end
+        return nil
+    end)
+    if ok_bat and type(bat_pct) == "number" then
+        table.insert(clock_bat_parts, string.format(_("Bat %d%%"), math.floor(bat_pct)))
+    end
+    local dev_tail = (#clock_bat_parts > 0) and (" · " .. table.concat(clock_bat_parts, " · ")) or ""
+
     local state_str = (STATE_LABEL[st.state] or tostring(st.state))
         .. (st.player_name and (" · " .. tostring(st.player_name)) or "")
+        .. dev_tail
     local ram_str = string.format(_("RAM queue: %s · 0 bytes on flash"), RamBuffer.formatBytes(st.buffer_bytes or 0))
     local extra_notice = st.error or st.notice or ""
     if st.sleep_at then

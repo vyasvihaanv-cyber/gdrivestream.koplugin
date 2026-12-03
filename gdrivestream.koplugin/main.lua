@@ -230,6 +230,14 @@ function GDriveStream:onPurgeGDriveRamBuffer()
 end
 
 function GDriveStream:addToMainMenu(menu_items)
+    local function latestRecentBook()
+        local recents = self.config and self.config:get("recent_books")
+        if type(recents) == "table" and recents[1] and recents[1].id then
+            return recents[1]
+        end
+        return nil
+    end
+
     menu_items.gdrive_stream = {
         text = _("Google Drive Stream"),
         sorting_hint = "tools",
@@ -239,6 +247,44 @@ function GDriveStream:addToMainMenu(menu_items)
                 keep_menu_open = false,
                 callback = function()
                     self.browser:open()
+                end,
+            },
+            {
+                text_func = function()
+                    local b = latestRecentBook()
+                    if b then
+                        local pct = self.progress and self.progress:getPercentFinished(b.id) or b.percent_finished
+                        local name = tostring(b.name or _("Book"))
+                        if #name > 28 then
+                            name = name:sub(1, 26) .. "…"
+                        end
+                        if pct and pct > 0 then
+                            return string.format(_("Continue Reading: %s (%d%%)"), name, math.floor(pct * 100 + 0.5))
+                        end
+                        return _("Continue Reading: ") .. name
+                    end
+                    return _("Continue Reading (None yet)")
+                end,
+                enabled_func = function()
+                    return self.config:isConfigured() and latestRecentBook() ~= nil
+                end,
+                keep_menu_open = false,
+                callback = function()
+                    local b = latestRecentBook()
+                    if b then
+                        self.browser:streamAndOpen(b)
+                    end
+                end,
+            },
+            {
+                text = _("Search Google Drive"),
+                keep_menu_open = false,
+                enabled_func = function()
+                    return self.config:isConfigured()
+                end,
+                separator = true,
+                callback = function()
+                    self.browser:promptSearch()
                 end,
             },
             {
@@ -268,15 +314,9 @@ function GDriveStream:addToMainMenu(menu_items)
             {
                 text = _("Audiobook: Recently Played"),
                 keep_menu_open = false,
+                separator = true,
                 callback = function()
                     self.audio_ui:showRecent()
-                end,
-            },
-            {
-                text = _("Audiobook Settings…"),
-                keep_menu_open = false,
-                callback = function()
-                    self.audio_ui:showSettings()
                 end,
             },
             {
@@ -287,16 +327,6 @@ function GDriveStream:addToMainMenu(menu_items)
                 end,
             },
             {
-                text = _("Search Google Drive"),
-                keep_menu_open = false,
-                enabled_func = function()
-                    return self.config:isConfigured()
-                end,
-                callback = function()
-                    self.browser:promptSearch()
-                end,
-            },
-            {
                 text = _("Link Phone & Google Drive (Wi-Fi + QR)"),
                 keep_menu_open = false,
                 callback = function()
@@ -304,17 +334,21 @@ function GDriveStream:addToMainMenu(menu_items)
                 end,
             },
             {
-                text = _("Setup & Settings…"),
+                text = _("Sync Offline Books & Audio Progress"),
                 keep_menu_open = false,
+                enabled_func = function()
+                    return self.config:hasAnyConfiguredProfile()
+                end,
+                separator = true,
                 callback = function()
-                    self.browser:showSetupMenu()
+                    self.browser:syncOfflineProgressNow()
                 end,
             },
             {
-                text = _("Drive Profiles / Accounts…"),
+                text = _("Audiobook Settings…"),
                 keep_menu_open = false,
                 callback = function()
-                    self.browser:showProfilesMenu()
+                    self.audio_ui:showSettings()
                 end,
             },
             {
@@ -328,13 +362,18 @@ function GDriveStream:addToMainMenu(menu_items)
                 end,
             },
             {
-                text = _("Sync Offline Books & Audio Progress"),
+                text = _("Drive Profiles / Accounts…"),
                 keep_menu_open = false,
-                enabled_func = function()
-                    return self.config:hasAnyConfiguredProfile()
-                end,
                 callback = function()
-                    self.browser:syncOfflineProgressNow()
+                    self.browser:showProfilesMenu()
+                end,
+            },
+            {
+                text = _("Setup & Settings…"),
+                keep_menu_open = false,
+                separator = true,
+                callback = function()
+                    self.browser:showSetupMenu()
                 end,
             },
             {

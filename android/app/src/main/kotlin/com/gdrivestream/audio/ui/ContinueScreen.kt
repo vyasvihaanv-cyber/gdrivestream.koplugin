@@ -21,13 +21,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gdrivestream.audio.data.ListeningStatsManager
 import com.gdrivestream.audio.data.NaturalSort
 import java.util.Locale
 
@@ -50,8 +52,10 @@ fun ContinueScreen(
     vm: PlayerControllerViewModel,
     onScanQr: () -> Unit,
     onPickLocalAudio: () -> Unit,
+    onOpenStats: () -> Unit,
 ) {
     val scroll = rememberScrollState()
+    val stats = ui.listeningStats
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -59,6 +63,56 @@ fun ContinueScreen(
             .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Compact Streak & Daily Goal Banner
+        GdsCard(
+            contentPadding = 12.dp,
+            borderColor = if (stats.goalMetToday) GdsColors.GreenBorder else GdsColors.Border,
+            modifier = Modifier.clickable { onOpenStats() },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.LocalFireDepartment,
+                        contentDescription = null,
+                        tint = if (stats.currentStreakDays > 0) Color(0xFFF59E0B) else GdsColors.TextMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column {
+                        Text(
+                            text = if (stats.currentStreakDays > 0) "${stats.currentStreakDays}-day listening streak"
+                            else "Start your listening streak",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = GdsColors.TextPrimary,
+                        )
+                        val goalTxt = if (stats.goalMetToday) {
+                            "Daily goal met! ${stats.todayMinutes}m today · ${ListeningStatsManager.formatHoursAndMinutes(stats.totalSeconds)} total"
+                        } else {
+                            "Today: ${stats.todayMinutes} / ${stats.dailyGoalMinutes} min · ${ListeningStatsManager.formatHoursAndMinutes(stats.totalSeconds)} total"
+                        }
+                        Text(text = goalTxt, fontSize = 11.sp, color = GdsColors.TextMuted)
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = "Open stats",
+                    tint = GdsColors.TextMuted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { stats.goalProgress },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                color = if (stats.goalMetToday) GdsColors.Green else GdsColors.Accent,
+                trackColor = GdsColors.CardAlt,
+            )
+        }
+
         ui.kindleLive?.let { kl ->
             GdsCard(borderColor = GdsColors.Accent, containerColor = Color(0xFF141D2F)) {
                 Row(
