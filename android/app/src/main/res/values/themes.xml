@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GDriveStreamAudio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#0F1116</item>
+        <item name="android:navigationBarColor">#111318</item>
+        <item name="android:windowBackground">#0F1116</item>
+    </style>
+</resources>

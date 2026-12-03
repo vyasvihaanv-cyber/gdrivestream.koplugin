@@ -1,0 +1,189 @@
+package com.gdrivestream.audio.data
+
+import com.gdrivestream.audio.model.ActiveKindleSession
+import com.gdrivestream.audio.model.AudioBookmark
+import com.gdrivestream.audio.model.AudiobookRecord
+import com.gdrivestream.audio.model.DriveCreds
+import com.gdrivestream.audio.model.LanConfig
+import com.gdrivestream.audio.model.SyncState
+import org.json.JSONObject
+
+data class SyncResult(
+    val mergedState: SyncState,
+    val viaLabel: String,
+    val syncedAtMillis: Long,
+)
+
+class SyncEngine(
+    private val driveApi: DriveApiClient,
+    private val kindleLan: KindleLanClient,
+) {
+    companion object {
+        const val AUDIO_INDEX_FILE = "gdrivestream_audio_index.json"
+
+        fun mergeBookmarkLists(
+            localList: List<AudioBookmark>?,
+            remoteList: List<AudioBookmark>?,
+        ): MutableList<AudioBookmark> {
+            val out = mutableListOf<AudioBookmark>()
+            val bySig = hashMapOf<String, Int>()
+            localList?.forEach { bm ->
+                bySig[bm.signature()] = out.size
+                out.add(bm.copy())
+            }
+            remoteList?.forEach { bm ->
+                val sig = bm.signature()
+                val existingIdx = bySig[sig]
+                if (existingIdx == null) {
+                    bySig[sig] = out.size
+                    out.add(bm.copy())
+                } else if (out[existingIdx].name.isBlank() && bm.name.isNotBlank()) {
+                    out[existingIdx] = out[existingIdx].copy(name = bm.name)
+                }
+            }
+            out.sortBy { it.createdAt }
+            return if (out.size > 50) out.takeLast(50).toMutableList() else out
+        }
+
+        fun mergeRemoteJson(target: SyncState, remote: JSONObject, nowSeconds: Long = System.currentTimeMillis() / 1000L) {
+            remote.optJSONObject("active")?.let { actObj ->
+                target.activeKindle = ActiveKindleSession.fromJson(actObj)
+            }
+            remote.optJSONObject("items")?.let { rItems ->
+                for (k in rItems.keys()) {
+                    val recObj = rItems.optJSONObject(k) ?: continue
+                    val rec = AudiobookRecord.fromJson(k, recObj) ?: continue
+                    val loc = target.items[k]
+                    val lTs = loc?.updatedAt ?: 0L
+                    if (rec.updatedAt > lTs) {
+                        target.items[k] = rec
+                    }
+                    recObj.optJSONArray("bookmarks")?.let { arr ->
+                        val remBms = buildList {
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.let { add(AudioBookmark.fromJson(it)) }
+                            }
+                        }
+                        if (remBms.isNotEmpty()) {
+                            target.bookmarks[k] = mergeBookmarkLists(target.bookmarks[k], remBms)
+                        }
+                    }
+                    if (recObj.optBoolean("finished", false) && !target.finishedAudio.containsKey(k)) {
+                        target.finishedAudio[k] = nowSeconds
+                    }
+                }
+            }
+            remote.optJSONObject("bookmarks")?.let { rBms ->
+                for (k in rBms.keys()) {
+                    val arr = rBms.optJSONArray(k) ?: continue
+                    val remBms = buildList {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { add(AudioBookmark.fromJson(it)) }
+                        }
+                    }
+                    if (remBms.isNotEmpty()) {
+                        target.bookmarks[k] = mergeBookmarkLists(target.bookmarks[k], remBms)
+                    }
+                }
+            }
+            remote.optJSONObject("finished_audio")?.let { rFin ->
+                for (k in rFin.keys()) {
+                    val ts = rFin.optLong(k, 0L)
+                    if (ts > 0L && !target.finishedAudio.containsKey(k)) {
+                        target.finishedAudio[k] = ts
+                    }
+                }
+            }
+        }
+
+        fun buildPerBookSnapshot(state: SyncState, key: String): JSONObject? {
+            val rec = state.items[key] ?: return null
+            return rec.toJson().apply {
+                val bms = state.bookmarks[key]
+                if (!bms.isNullOrEmpty()) {
+                    put("bookmarks", org.json.JSONArray().apply { bms.forEach { put(it.toJson()) } })
+                }
+                if (state.finishedAudio.containsKey(key)) {
+                    put("finished", true)
+                }
+            }
+        }
+
+        fun buildBookmarksMarkdown(state: SyncState): Pair<String, Int> {
+            val sb = StringBuilder("# Google Drive Stream — Audiobook Bookmarks\n\n")
+            var count = 0
+            for ((k, list) in state.bookmarks) {
+                if (list.isEmpty()) continue
+                val title = state.items[k]?.title ?: k
+                sb.append("## ").append(title).append("\n\n")
+                for (bm in list) {
+                    count++
+                    val loc = buildString {
+                        if (bm.trackIndex > 1) append("Track ${bm.trackIndex} · ")
+                        append(NaturalSort.formatClock(bm.posSeconds))
+                    }
+                    val label = bm.name.ifBlank { bm.trackName.ifBlank { "Bookmark" } }
+                    sb.append("- **").append(loc).append("** — ").append(label).append("\n")
+                }
+                sb.append("\n")
+            }
+            return sb.toString() to count
+        }
+    }
+
+    suspend fun syncAll(
+        state: SyncState,
+        lan: LanConfig?,
+        creds: DriveCreds?,
+        activeKey: String?,
+    ): SyncResult {
+        val payload = state.toPayloadJson()
+        val via = mutableListOf<String>()
+
+        if (lan != null) {
+            val lanRes = kindleLan.postSync(lan, payload)
+            mergeRemoteJson(state, lanRes.stateJson)
+            via.add(if (lanRes.cloudSynced) "Kindle + Drive" else "Kindle Wi-Fi")
+        } else if (creds != null && creds.authMode == "oauth" && creds.syncProgressToDrive) {
+            val remoteIdx = driveApi.readAppDataJson(AUDIO_INDEX_FILE)
+            if (remoteIdx != null) {
+                mergeRemoteJson(state, remoteIdx)
+            }
+            val mergedPayload = state.toPayloadJson()
+            driveApi.writeAppDataJson(AUDIO_INDEX_FILE, mergedPayload)
+            if (!activeKey.isNullOrBlank()) {
+                buildPerBookSnapshot(state, activeKey)?.let { single ->
+                    driveApi.writeAppDataJson("gdrivestream_audio_${NaturalSort.safeFileId(activeKey)}.json", single)
+                }
+            }
+            via.add("Google Drive")
+        }
+
+        return SyncResult(
+            mergedState = state,
+            viaLabel = via.joinToString(" & ").ifBlank { "Local" },
+            syncedAtMillis = System.currentTimeMillis(),
+        )
+    }
+
+    suspend fun fetchLatestForAudiobook(
+        state: SyncState,
+        key: String,
+        lan: LanConfig?,
+        creds: DriveCreds?,
+    ): AudiobookRecord? {
+        runCatching {
+            if (lan != null) {
+                val st = kindleLan.fetchState(lan, pullCloud = true)
+                mergeRemoteJson(state, st)
+            } else if (creds != null && creds.authMode == "oauth" && creds.syncProgressToDrive) {
+                val rem = driveApi.readAppDataJson("gdrivestream_audio_${NaturalSort.safeFileId(key)}.json")
+                if (rem != null) {
+                    val wrapper = JSONObject().put("items", JSONObject().put(key, rem))
+                    mergeRemoteJson(state, wrapper)
+                }
+            }
+        }
+        return state.items[key]
+    }
+}

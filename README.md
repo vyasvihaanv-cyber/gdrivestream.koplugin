@@ -153,8 +153,13 @@ KOReader has no audio decoder or speaker driver, and Kindles have no internal sp
 ### Listening on Your Phone & Two-Way Kindle Sync
 
 1. Open **Tools → Google Drive Stream → Phone Player & Sync (Wi-Fi + QR)…** on your Kindle.
-2. **At home on the same Wi-Fi:** Scan **Show QR: Listen on Same Wi-Fi** (or open `http://<kindle-ip>:8776/?pin=...`) on iPhone/Android to browse Drive folders, stream audio (`HTTP 206 Range`, zero Kindle flash writes), take over what's playing on Kindle, and 2-way sync listening positions, bookmarks, playback speed, and `Done +` finished badges.
-3. **Away from home (anywhere via Google Drive):** Enable **GitHub Pages** (`Settings → Pages → Deploy from a branch: main /docs`) on your fork/repo, then scan **Show QR: Pair Phone for Anywhere (PWA)** (`https://<user>.github.io/<repo>/#pair=...`). The pairing payload lives only in the URL `#` fragment (never sent to GitHub), stores in your phone browser's `localStorage`, streams directly from Google Drive API via [`docs/sw.js`](docs/sw.js), supports lock-screen MediaSession controls, and syncs positions, bookmarks, and finished state through Google Drive's hidden `appDataFolder` (`gdrivestream_audio_index.json` + per-audiobook snapshots).
+2. **Option A — Native Android App ([`android/`](android/)):**
+   - Install [`GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/GDriveStream-Audio.apk) (or build from source with `gradle testDebugUnitTest assembleRelease` in `android/`).
+   - Tap **Scan Kindle QR Code** in **Sync / Pair** to scan either the Same-Wi-Fi QR or the Anywhere QR from your Kindle (or import `gdrivestream_auth.json` / `client_secret_*.json` directly).
+   - Uses Android **Media3 ExoPlayer (`MediaSessionService`)** for genuine background playback, lock-screen & Bluetooth headset media controls, continuous speed slider (`0.50×–2.00×`), sleep timer, smart rewind, bookmarks (+ `.md` export), and automatic 2-way sync over Kindle Wi-Fi LAN or Google Drive `appDataFolder`.
+3. **Option B — Any Phone Browser / PWA (iOS & Android):**
+   - **At home on the same Wi-Fi:** Scan **Show QR: Listen on Same Wi-Fi** (or open `http://<kindle-ip>:8776/?pin=...`) on iPhone/Android to browse Drive folders, stream audio (`HTTP 206 Range`, zero Kindle flash writes), take over what's playing on Kindle, and 2-way sync listening positions, bookmarks, playback speed, and `Done +` finished badges.
+   - **Away from home (anywhere via Google Drive):** Enable **GitHub Pages** (`Settings → Pages → Deploy from a branch: main /docs`) on your fork/repo, then scan **Show QR: Pair Phone for Anywhere (PWA)** (`https://<user>.github.io/<repo>/#pair=...`). The pairing payload lives only in the URL `#` fragment (never sent to GitHub), stores in your phone browser's `localStorage`, streams directly from Google Drive API via [`docs/sw.js`](docs/sw.js), supports lock-screen MediaSession controls, and syncs positions, bookmarks, and finished state through Google Drive's hidden `appDataFolder` (`gdrivestream_audio_index.json` + per-audiobook snapshots).
 
 ---
 
