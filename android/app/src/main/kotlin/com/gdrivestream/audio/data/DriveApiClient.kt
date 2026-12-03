@@ -37,21 +37,33 @@ class DriveApiClient(
             if (!forceRefresh && c.accessToken.isNotBlank() && (c.tokenExpiresAt == 0L || now < c.tokenExpiresAt - 30L)) {
                 return c.accessToken
             }
-            if (c.clientId.isBlank() || c.refreshToken.isBlank()) {
+            if ((c.clientId.isBlank() && c.tokenProxyUrl.isBlank()) || c.refreshToken.isBlank()) {
                 throw IOException("Missing Google OAuth refresh token.")
             }
-            val form = FormBody.Builder()
-                .add("client_id", c.clientId)
-                .add("refresh_token", c.refreshToken)
-                .add("grant_type", "refresh_token")
-                .apply {
-                    if (c.clientSecret.isNotBlank()) add("client_secret", c.clientSecret)
+            val req = if (c.tokenProxyUrl.isNotBlank()) {
+                val payload = JSONObject().apply {
+                    put("action", "refresh")
+                    put("refresh_token", c.refreshToken)
+                    if (c.clientId.isNotBlank()) put("client_id", c.clientId)
                 }
-                .build()
-            val req = Request.Builder()
-                .url("https://oauth2.googleapis.com/token")
-                .post(form)
-                .build()
+                Request.Builder()
+                    .url(c.tokenProxyUrl)
+                    .post(payload.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
+                    .build()
+            } else {
+                val form = FormBody.Builder()
+                    .add("client_id", c.clientId)
+                    .add("refresh_token", c.refreshToken)
+                    .add("grant_type", "refresh_token")
+                    .apply {
+                        if (c.clientSecret.isNotBlank()) add("client_secret", c.clientSecret)
+                    }
+                    .build()
+                Request.Builder()
+                    .url("https://oauth2.googleapis.com/token")
+                    .post(form)
+                    .build()
+            }
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 val json = runCatching { JSONObject(raw) }.getOrNull()
@@ -62,7 +74,9 @@ class DriveApiClient(
                 }
                 val newToken = json.getString("access_token")
                 val expiresIn = json.optLong("expires_in", 3600L)
+                val returnedCid = json.optString("client_id", "").trim().ifBlank { c.clientId }
                 val updated = c.copy(
+                    clientId = returnedCid,
                     accessToken = newToken,
                     tokenExpiresAt = now + maxOf(60L, expiresIn - 60L),
                 )
@@ -217,19 +231,33 @@ class DriveApiClient(
         webClientId: String,
         webClientSecret: String,
         serverAuthCode: String,
+        tokenProxyUrl: String = "",
     ): DriveCreds = withContext(Dispatchers.IO) {
-        val form = FormBody.Builder()
-            .add("client_id", webClientId)
-            .add("code", serverAuthCode)
-            .add("grant_type", "authorization_code")
-            .apply {
-                if (webClientSecret.isNotBlank()) add("client_secret", webClientSecret)
+        val useProxy = tokenProxyUrl.isNotBlank() && webClientSecret.isBlank()
+        val req = if (useProxy || (tokenProxyUrl.isNotBlank() && webClientSecret.isBlank())) {
+            val payload = JSONObject().apply {
+                put("action", "exchange")
+                put("code", serverAuthCode)
+                if (webClientId.isNotBlank()) put("client_id", webClientId)
             }
-            .build()
-        val req = Request.Builder()
-            .url("https://oauth2.googleapis.com/token")
-            .post(form)
-            .build()
+            Request.Builder()
+                .url(tokenProxyUrl)
+                .post(payload.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
+                .build()
+        } else {
+            val form = FormBody.Builder()
+                .add("client_id", webClientId)
+                .add("code", serverAuthCode)
+                .add("grant_type", "authorization_code")
+                .apply {
+                    if (webClientSecret.isNotBlank()) add("client_secret", webClientSecret)
+                }
+                .build()
+            Request.Builder()
+                .url("https://oauth2.googleapis.com/token")
+                .post(form)
+                .build()
+        }
         http.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             val tok = runCatching { JSONObject(raw) }.getOrNull()
@@ -241,13 +269,15 @@ class DriveApiClient(
                 throw IOException(msg)
             }
             if (refresh.isBlank()) {
-                throw IOException("Google did not return a refresh_token. Try signing in again or check your Web Client Secret.")
+                throw IOException("Google did not return a refresh_token. Try signing in again or check your OAuth broker / Web Client Secret.")
             }
             val now = System.currentTimeMillis() / 1000L
+            val resolvedCid = tok.optString("client_id", "").trim().ifBlank { webClientId }
             DriveCreds(
                 authMode = "oauth",
-                clientId = webClientId,
-                clientSecret = webClientSecret,
+                clientId = resolvedCid,
+                clientSecret = if (useProxy) "" else webClientSecret,
+                tokenProxyUrl = if (useProxy) tokenProxyUrl else "",
                 refreshToken = refresh,
                 accessToken = access,
                 tokenExpiresAt = now + maxOf(60L, tok.optLong("expires_in", 3600L) - 60L),

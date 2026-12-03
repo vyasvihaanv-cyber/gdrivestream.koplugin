@@ -544,28 +544,42 @@ end
 function DriveAPI:refreshAccessToken()
     local client_id = Config.trim(self.config:get("client_id"))
     local client_secret = Config.trim(self.config:get("client_secret"))
+    local proxy_url = Config.trim(self.config:get("token_proxy_url"))
     local refresh_token = Config.trim(self.config:get("refresh_token"))
 
-    if client_id == "" or refresh_token == "" then
+    if (client_id == "" and proxy_url == "") or refresh_token == "" then
         return nil, "Missing OAuth client_id or refresh_token. Configure Google Drive in Settings."
     end
 
-    local params = {
-        client_id = client_id,
-        refresh_token = refresh_token,
-        grant_type = "refresh_token",
-    }
-    if client_secret ~= "" then
-        params.client_secret = client_secret
+    local target_url = self.token_url
+    local ctype = "application/x-www-form-urlencoded"
+    local body
+    if proxy_url ~= "" then
+        target_url = proxy_url
+        ctype = "application/json; charset=UTF-8"
+        body = json.encode({
+            action = "refresh",
+            refresh_token = refresh_token,
+            client_id = client_id,
+        })
+    else
+        local params = {
+            client_id = client_id,
+            refresh_token = refresh_token,
+            grant_type = "refresh_token",
+        }
+        if client_secret ~= "" then
+            params.client_secret = client_secret
+        end
+        body = DriveAPI.buildQuery(params)
     end
 
-    local body = DriveAPI.buildQuery(params)
     local chunks = {}
     local ok, code, _, status = self:_performHttp({
-        url = self.token_url,
+        url = target_url,
         method = "POST",
         headers = {
-            ["Content-Type"] = "application/x-www-form-urlencoded",
+            ["Content-Type"] = ctype,
             ["Content-Length"] = tostring(#body),
             ["Accept"] = "application/json",
         },

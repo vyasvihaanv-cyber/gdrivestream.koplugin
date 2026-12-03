@@ -46,6 +46,7 @@ import com.gdrivestream.audio.data.NaturalSort
 fun LibraryScreen(
     ui: MainUiState,
     vm: PlayerControllerViewModel,
+    onPickLocalAudio: () -> Unit,
 ) {
     var searchInput by remember { mutableStateOf("") }
     val audioTracks = ui.libItems.filter { it.isAudio }
@@ -157,11 +158,21 @@ fun LibraryScreen(
             ui.libItems.isEmpty() -> {
                 GdsCard {
                     Text(
-                        text = if (ui.creds == null && ui.lan == null) "Pair with Kindle or Google Drive in Sync / Pair first."
+                        text = if (ui.creds == null && ui.lan == null) "Sign in with Google under Sync / Pair — or open any audio file directly from Google Drive app / Phone storage:"
                         else "No audiobook files or folders here.",
                         color = GdsColors.TextMuted,
                         fontSize = 13.sp,
                     )
+                    if (ui.creds == null && ui.lan == null) {
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = onPickLocalAudio,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Open Audio File from Phone / Drive App")
+                        }
+                    }
                 }
             }
             else -> {

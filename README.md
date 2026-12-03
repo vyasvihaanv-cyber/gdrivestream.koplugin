@@ -60,7 +60,7 @@ Google's TV/Device OAuth flow does not permit reading existing Drive files, so y
    4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
       - **For Android App Native Account Picker (`Log in with Google` popup):**
         1. Create an **Android** OAuth client with Package Name `com.gdrivestream.audio` and the APK SHA-1 shown inside the app's **OAuth Setup** box (`F7:BA:BD:A6:8C:95:6E:D1:F1:0A:6B:67:D4:98:30:D9:77:92:83:90` for [`dist/GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/GDriveStream-Audio.apk)).
-        2. Create a **Web application** OAuth client in the same project (so the app can exchange Play Services auth codes for an offline `refresh_token` for your Kindle) and load/paste its `client_id` & `client_secret` once under **OAuth Setup**.
+        2. Create a **Web application** OAuth client in the same project (so the app can exchange Play Services auth codes for an offline `refresh_token` for your Kindle) and load/paste its `client_id` & `client_secret` once under **OAuth Setup** — *or follow [`docs/PUBLISHER_SETUP.md`](docs/PUBLISHER_SETUP.md) to deploy the stateless Cloudflare Worker broker + verified public build so end users never touch Google Cloud Console!*
       - **For Classic Browser / Desktop / Python (`gdrive_auth.py`):** choose **Desktop app**, click **Create**, and download `client_secret_*.json`.
 2. **Sign in & Link to Your Kindle (3 Options):**
    - **Option 1 — Android App Phone-First Link (Fastest, Same Wi-Fi):**

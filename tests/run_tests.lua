@@ -754,7 +754,8 @@ assert_eq(fresh_cfg:get("client_id"), "cid-only", "saves client_id to prefill th
     local oauth_push_body = MockJSON.encode({
         auth_mode = "oauth",
         client_id = "cid-phone-app",
-        client_secret = "sec-phone-app",
+        client_secret = "",
+        token_proxy_url = "https://oauth-broker.example.workers.dev",
         refresh_token = "1//phone-refresh",
         access_token = "ya29.phone",
         token_expires_at = os.time() + 3600,
@@ -768,10 +769,40 @@ assert_eq(fresh_cfg:get("client_id"), "cid-only", "saves client_id to prefill th
     assert_true(op_resp:find('"ok":true', 1, true) ~= nil, "OAuth push ok")
     assert_eq(fresh_cfg:get("auth_mode"), "oauth", "auth_mode set to oauth")
     assert_eq(fresh_cfg:get("refresh_token"), "1//phone-refresh", "refresh_token stored on Kindle")
+    assert_eq(fresh_cfg:get("token_proxy_url"), "https://oauth-broker.example.workers.dev", "token_proxy_url stored on Kindle")
     assert_true(fresh_cfg:get("sync_progress_to_drive") == true, "sync_progress_to_drive enabled")
     local lib_audio_pushed = fresh_cfg:getLibraryFolder("audiobooks")
     assert_eq(lib_audio_pushed and lib_audio_pushed.id, "audio-folder-77", "audio_folder_id saved to Library folder")
     ws_phone:stop()
+
+    -- Verify DriveAPI:refreshAccessToken routes through token_proxy_url without needing client_secret
+    local proxy_called_url = nil
+    local proxy_api = DriveAPI:new(fresh_cfg, {
+        now_fn = function() return 2000000 end,
+        http_request = function(req)
+            proxy_called_url = req.url
+            local sent_raw = ""
+            if type(req.source) == "function" then
+                local parts = {}
+                while true do
+                    local c = req.source()
+                    if not c then break end
+                    parts[#parts + 1] = c
+                end
+                sent_raw = table.concat(parts)
+            end
+            local sent = MockJSON.decode(sent_raw ~= "" and sent_raw or "{}")
+            assert_eq(sent.action, "refresh", "proxy receives action=refresh")
+            assert_eq(sent.refresh_token, "1//phone-refresh", "proxy receives refresh_token")
+            req.sink(MockJSON.encode({ access_token = "proxied-at", expires_in = 3600 }))
+            req.sink(nil)
+            return 1, 200, {}
+        end,
+    })
+    local refreshed_tok, rerr = proxy_api:refreshAccessToken()
+    assert_eq(rerr, nil, "proxy refresh succeeded")
+    assert_eq(refreshed_tok, "proxied-at", "returns access token from proxy")
+    assert_eq(proxy_called_url, "https://oauth-broker.example.workers.dev", "called token_proxy_url")
 end)()
 
 -- Built-in browser OAuth code exchange via /api/oauth_exchange (no Python needed!)

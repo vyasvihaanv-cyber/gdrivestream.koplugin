@@ -252,6 +252,9 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
       </div>
     </div>
   </section>
+  <footer style="text-align:center;margin:12px 0 18px;font-size:.78rem;color:var(--muted)">
+    Google Drive Stream &middot; <a href="./privacy.html" style="color:var(--accent)">Privacy Policy</a>
+  </footer>
 </div>
 
 <nav class="nav">
@@ -404,17 +407,26 @@ async function getAccessToken(force) {
     return c.access_token;
   }
   if (!c.client_id || !c.refresh_token) throw new Error('Missing OAuth refresh token');
-  const params = new URLSearchParams({
-    client_id: c.client_id,
-    refresh_token: c.refresh_token,
-    grant_type: 'refresh_token',
-  });
-  if (c.client_secret) params.set('client_secret', c.client_secret);
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: params.toString(),
-  });
+  let res;
+  if (c.token_proxy_url) {
+    res = await fetch(c.token_proxy_url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'refresh', refresh_token: c.refresh_token, client_id: c.client_id }),
+    });
+  } else {
+    const params = new URLSearchParams({
+      client_id: c.client_id,
+      refresh_token: c.refresh_token,
+      grant_type: 'refresh_token',
+    });
+    if (c.client_secret) params.set('client_secret', c.client_secret);
+    res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
+  }
   const data = await res.json();
   if (!res.ok || !data.access_token) throw new Error(data.error_description || data.error || 'OAuth refresh failed');
   c.access_token = data.access_token;

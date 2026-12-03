@@ -11,6 +11,7 @@ import org.json.JSONObject
 data class OAuthAppConfig(
     val webClientId: String = BuildConfig.GDS_DEFAULT_WEB_CLIENT_ID,
     val webClientSecret: String = BuildConfig.GDS_DEFAULT_WEB_CLIENT_SECRET,
+    val tokenProxyUrl: String = BuildConfig.GDS_DEFAULT_TOKEN_PROXY_URL,
     val desktopClientId: String = "",
     val desktopClientSecret: String = "",
 )
@@ -66,6 +67,7 @@ class PrefsStore(context: Context) {
     fun loadOAuthAppConfig(): OAuthAppConfig = OAuthAppConfig(
         webClientId = prefs.getString(KEY_WEB_CID, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_WEB_CLIENT_ID },
         webClientSecret = prefs.getString(KEY_WEB_CSEC, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_WEB_CLIENT_SECRET },
+        tokenProxyUrl = prefs.getString(KEY_PROXY_URL, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_TOKEN_PROXY_URL },
         desktopClientId = prefs.getString(KEY_DESK_CID, null).orEmpty(),
         desktopClientSecret = prefs.getString(KEY_DESK_CSEC, null).orEmpty(),
     )
@@ -74,6 +76,7 @@ class PrefsStore(context: Context) {
         prefs.edit()
             .putString(KEY_WEB_CID, cfg.webClientId.trim())
             .putString(KEY_WEB_CSEC, cfg.webClientSecret.trim())
+            .putString(KEY_PROXY_URL, cfg.tokenProxyUrl.trim())
             .putString(KEY_DESK_CID, cfg.desktopClientId.trim())
             .putString(KEY_DESK_CSEC, cfg.desktopClientSecret.trim())
             .apply()
@@ -88,6 +91,7 @@ class PrefsStore(context: Context) {
         private const val KEY_SMART_REWIND = "pref_smart_rewind"
         private const val KEY_WEB_CID = "oauth_web_cid"
         private const val KEY_WEB_CSEC = "oauth_web_csec"
+        private const val KEY_PROXY_URL = "oauth_proxy_url"
         private const val KEY_DESK_CID = "oauth_desk_cid"
         private const val KEY_DESK_CSEC = "oauth_desk_csec"
     }

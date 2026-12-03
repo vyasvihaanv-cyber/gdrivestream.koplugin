@@ -7,6 +7,7 @@ data class DriveCreds(
     val authMode: String = "oauth", // "oauth" or "api_key"
     val clientId: String = "",
     val clientSecret: String = "",
+    val tokenProxyUrl: String = "",
     val refreshToken: String = "",
     val accessToken: String = "",
     val tokenExpiresAt: Long = 0L,
@@ -19,7 +20,7 @@ data class DriveCreds(
 ) {
     fun hasValidAuth(): Boolean = when (authMode) {
         "api_key" -> apiKey.isNotBlank()
-        else -> refreshToken.isNotBlank() && clientId.isNotBlank()
+        else -> refreshToken.isNotBlank() && (clientId.isNotBlank() || tokenProxyUrl.isNotBlank())
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -27,6 +28,7 @@ data class DriveCreds(
         put("auth_mode", authMode)
         put("client_id", clientId)
         put("client_secret", clientSecret)
+        if (tokenProxyUrl.isNotBlank()) put("token_proxy_url", tokenProxyUrl)
         put("refresh_token", refreshToken)
         put("access_token", accessToken)
         put("token_expires_at", tokenExpiresAt)
@@ -45,6 +47,7 @@ data class DriveCreds(
                 authMode = obj.optString("auth_mode", "oauth").ifBlank { "oauth" },
                 clientId = sec.optString("client_id", obj.optString("client_id", "")).trim(),
                 clientSecret = sec.optString("client_secret", obj.optString("client_secret", "")).trim(),
+                tokenProxyUrl = obj.optString("token_proxy_url", "").trim(),
                 refreshToken = obj.optString("refresh_token", "").trim(),
                 accessToken = obj.optString("access_token", "").trim(),
                 tokenExpiresAt = obj.optLong("token_expires_at", 0L),
@@ -90,6 +93,7 @@ data class DriveItem(
     val mimeType: String = "",
     val isFolder: Boolean = false,
     val isAudio: Boolean = false,
+    val localUri: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)

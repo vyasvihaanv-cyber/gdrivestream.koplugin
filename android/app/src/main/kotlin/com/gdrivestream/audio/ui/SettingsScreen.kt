@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -54,22 +55,22 @@ fun SettingsScreen(
     onNativeGoogleSignIn: () -> Unit,
     onScanQr: () -> Unit,
     onPickAuthJson: () -> Unit,
+    onPickLocalAudio: () -> Unit,
     onLaunchOAuthUrl: (String) -> Unit,
     onExportBookmarks: () -> Unit,
 ) {
     val scroll = rememberScrollState()
     val clipboard = LocalClipboardManager.current
     val isSignedIn = ui.creds?.hasValidAuth() == true
-    var showClassicOptions by remember { mutableStateOf(false) }
-    var showNativeSetupDetails by remember(ui.webClientIdInput) {
-        mutableStateOf(ui.webClientIdInput.isBlank())
+    var showAdvancedOptions by remember(ui.webClientIdInput, ui.hasBuiltInPublisherClient) {
+        mutableStateOf(!ui.hasBuiltInPublisherClient && ui.webClientIdInput.isBlank())
     }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // STEP 1: Log in with Google on Phone (Native Account Picker primary + Desktop Browser / API Key)
+        // STEP 1: Consumer-First Google Sign-In
         GdsCard(
             borderColor = if (isSignedIn) Color(0xFF1E4D2B) else GdsColors.Accent,
         ) {
@@ -78,9 +79,9 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Step 1 · Google Sign-In (Phone)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Step 1 · Google Sign-In", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 StatusBadge(
-                    text = if (isSignedIn) "Signed In" else "Action Needed",
+                    text = if (isSignedIn) "Signed In" else "Required",
                     textColor = if (isSignedIn) GdsColors.GreenText else GdsColors.WarnText,
                     bgColor = if (isSignedIn) GdsColors.GreenBg else GdsColors.WarnBg,
                     borderColor = if (isSignedIn) Color(0xFF1E4D2B) else Color(0xFF5C4312),
@@ -140,243 +141,53 @@ fun SettingsScreen(
                 }
             } else {
                 Text(
-                    text = "Sign in to Google Drive on your phone first, then scan the QR code on your Kindle in Step 2 to grant your Kindle access.",
+                    text = "Log in with your Google account on your phone, then scan the QR code on your Kindle in Step 2.",
                     fontSize = 12.sp,
                     color = GdsColors.TextMuted,
                 )
-                Spacer(Modifier.height(10.dp))
-
-                // 3-mode selector: Device Google Account Picker / Browser OAuth / API Key
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "native_google" to "Device Accounts",
-                        "oauth" to "Browser OAuth",
-                        "api_key" to "API Key",
-                    ).forEach { (mode, label) ->
-                        val active = ui.authModeTab == mode
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (active) GdsColors.Accent else GdsColors.CardAlt,
-                            border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
-                            onClick = { vm.updateOAuthInputs(authModeTab = mode) },
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (active) Color.White else GdsColors.TextPrimary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
                 Spacer(Modifier.height(12.dp))
 
-                when (ui.authModeTab) {
-                    "native_google" -> {
-                        // Google-styled native account-picker CTA (just like big apps)
-                        Button(
-                            onClick = {
-                                if (ui.webClientIdInput.isBlank()) {
-                                    showNativeSetupDetails = true
-                                    vm.showBanner("Enter your Web Client ID once below (or load Web client_secret_*.json).", isError = true)
-                                } else {
-                                    onNativeGoogleSignIn()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFF3F4F6),
-                                contentColor = Color(0xFF111318),
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AccountCircle,
-                                contentDescription = null,
-                                tint = Color(0xFF1A73E8),
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "Log in with Google",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                            )
+                // Clean Google-styled Native Account Picker Button
+                Button(
+                    onClick = {
+                        if (ui.webClientIdInput.isBlank()) {
+                            showAdvancedOptions = true
+                            vm.showBanner("Enter a Web Client ID once under Advanced Setup (or bake GDS_WEB_CLIENT_ID in the build).", isError = true)
+                        } else {
+                            onNativeGoogleSignIn()
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = if (ui.webClientIdInput.isNotBlank()) "Opens Android's Google account sheet"
-                                else "One-time Web + Android OAuth setup needed",
-                                fontSize = 11.sp,
-                                color = GdsColors.TextMuted,
-                            )
-                            OutlinedButton(
-                                onClick = { showNativeSetupDetails = !showNativeSetupDetails },
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, GdsColors.Border),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            ) {
-                                Text(if (showNativeSetupDetails) "Hide Setup" else "OAuth Setup", fontSize = 11.sp, color = GdsColors.TextPrimary)
-                            }
-                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFF3F4F6),
+                        contentColor = Color(0xFF111318),
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccountCircle,
+                        contentDescription = null,
+                        tint = Color(0xFF1A73E8),
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Log in with Google",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                    )
+                }
 
-                        if (showNativeSetupDetails) {
-                            Spacer(Modifier.height(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = GdsColors.CardAlt,
-                                border = BorderStroke(1.dp, GdsColors.Border),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = "Google Cloud Console (One-Time Setup)",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = GdsColors.BlueBadgeText,
-                                    )
-                                    Text(
-                                        text = "1. Create an Android OAuth client for package com.gdrivestream.audio using this SHA-1:\n2. Create a Web Application OAuth client in the same project (for Kindle refresh_token) and load its JSON or paste ID & Secret below.",
-                                        fontSize = 11.sp,
-                                        color = GdsColors.TextMuted,
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = "SHA-1: ${ui.apkSha1}",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            color = GdsColors.TextPrimary,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        IconButton(onClick = {
-                                            clipboard.setText(AnnotatedString(ui.apkSha1))
-                                            vm.showBanner("Copied APK SHA-1 fingerprint.")
-                                        }) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy SHA-1", tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                    OutlinedButton(
-                                        onClick = onPickAuthJson,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, GdsColors.Border),
-                                    ) {
-                                        Text("Load Web client_secret_*.json", fontSize = 11.sp, color = GdsColors.TextPrimary)
-                                    }
-                                    OutlinedTextField(
-                                        value = ui.webClientIdInput,
-                                        onValueChange = { vm.updateOAuthInputs(webClientId = it) },
-                                        label = { Text("Web OAuth Client ID") },
-                                        placeholder = { Text("xxxx.apps.googleusercontent.com") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    OutlinedTextField(
-                                        value = ui.webClientSecretInput,
-                                        onValueChange = { vm.updateOAuthInputs(webClientSecret = it) },
-                                        label = { Text("Web OAuth Client Secret") },
-                                        placeholder = { Text("GOCSPX-...") },
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    OutlinedTextField(
-                                        value = ui.folderUrlInput,
-                                        onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
-                                        label = { Text("Drive Root Folder (default 'root')") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    "oauth" -> {
-                        OutlinedButton(
-                            onClick = onPickAuthJson,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, GdsColors.Border),
-                        ) {
-                            Text("Load Desktop client_secret_*.json", fontSize = 12.sp, color = GdsColors.TextPrimary)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = ui.clientIdInput,
-                            onValueChange = { vm.updateOAuthInputs(clientId = it) },
-                            label = { Text("Desktop OAuth Client ID") },
-                            placeholder = { Text("xxxx.apps.googleusercontent.com") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = ui.clientSecretInput,
-                            onValueChange = { vm.updateOAuthInputs(clientSecret = it) },
-                            label = { Text("OAuth Client Secret (optional)") },
-                            placeholder = { Text("GOCSPX-...") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = ui.folderUrlInput,
-                            onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
-                            label = { Text("Drive Root Folder (default 'root')") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = { vm.prepareOAuthConsentUrl()?.let(onLaunchOAuthUrl) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Text("Log in via Browser", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    else -> {
-                        OutlinedTextField(
-                            value = ui.folderUrlInput,
-                            onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
-                            label = { Text("Link-Shared Folder URL or ID") },
-                            placeholder = { Text("https://drive.google.com/drive/folders/...") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = ui.apiKeyInput,
-                            onValueChange = { vm.updateOAuthInputs(apiKey = it) },
-                            label = { Text("Google Drive API Key") },
-                            placeholder = { Text("AIzaSy...") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = { vm.saveApiKeyCredentials() },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Text("Connect Shared Folder", fontWeight = FontWeight.Bold)
-                        }
-                    }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onPickLocalAudio,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, GdsColors.Border),
+                ) {
+                    Icon(Icons.Default.AudioFile, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Or Play File from Phone / Drive App (No Sign-In)", fontSize = 12.sp, color = GdsColors.TextPrimary)
                 }
             }
         }
@@ -402,7 +213,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "On Kindle open Tools → Google Drive Stream → Link via Phone App or Browser (Wi-Fi + QR), tap Show Setup QR, then scan below to give your Kindle Google Drive access.",
+                text = "On Kindle open Tools → Google Drive Stream → Link via Phone App or Browser (Wi-Fi + QR), tap Show Setup QR, then scan below.",
                 fontSize = 12.sp,
                 color = GdsColors.TextMuted,
             )
@@ -418,7 +229,7 @@ fun SettingsScreen(
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isSignedIn) "Scan Kindle QR to Give Drive Access" else "Scan Kindle QR (Companion / Classic)",
+                    text = if (isSignedIn) "Scan Kindle QR to Give Drive Access" else "Scan Kindle QR (Setup or Companion)",
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                 )
@@ -511,57 +322,223 @@ fun SettingsScreen(
             }
         }
 
-        // Classic / Fallback Setup Card (Preserves old setup & manual callback)
+        // Advanced / Own OAuth Client / Classic Setup (collapsed cleanly for normal end users)
         GdsCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Classic & Advanced Options", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("Advanced / Custom OAuth & Classic Setup", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 OutlinedButton(
-                    onClick = { showClassicOptions = !showClassicOptions },
+                    onClick = { showAdvancedOptions = !showAdvancedOptions },
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, GdsColors.Border),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text(if (showClassicOptions) "Hide" else "Show", fontSize = 11.sp, color = GdsColors.TextPrimary)
+                    Text(if (showAdvancedOptions) "Hide" else "Show", fontSize = 11.sp, color = GdsColors.TextPrimary)
                 }
             }
-            if (showClassicOptions) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Classic Kindle-first setup, gdrivestream_auth.json import, and manual OAuth redirect fallback remain fully supported.",
-                    fontSize = 12.sp,
-                    color = GdsColors.TextMuted,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onPickAuthJson,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                ) {
-                    Text("Import gdrivestream_auth.json / client_secret.json", fontSize = 12.sp, color = GdsColors.TextPrimary)
+            if (showAdvancedOptions) {
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "native_google" to "Device Picker",
+                        "oauth" to "Browser OAuth",
+                        "api_key" to "API Key",
+                    ).forEach { (mode, label) ->
+                        val active = ui.authModeTab == mode
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) GdsColors.Accent else GdsColors.CardAlt,
+                            border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
+                            onClick = { vm.updateOAuthInputs(authModeTab = mode) },
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.White else GdsColors.TextPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = ui.callbackUrlInput,
-                    onValueChange = { vm.updateOAuthInputs(callbackUrl = it) },
-                    label = { Text("Manual OAuth Redirected URL fallback") },
-                    placeholder = { Text("http://127.0.0.1:.../callback?code=...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = { vm.finishManualOAuth() },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                ) {
-                    Text("Complete Manual Sign-In", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                Spacer(Modifier.height(10.dp))
+
+                when (ui.authModeTab) {
+                    "native_google" -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = GdsColors.CardAlt,
+                            border = BorderStroke(1.dp, GdsColors.Border),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Publisher / Custom Web Client Config",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = GdsColors.BlueBadgeText,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "APK SHA-1: ${ui.apkSha1}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = GdsColors.TextPrimary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(onClick = {
+                                        clipboard.setText(AnnotatedString(ui.apkSha1))
+                                        vm.showBanner("Copied APK SHA-1 fingerprint.")
+                                    }) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy SHA-1", tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = onPickAuthJson,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, GdsColors.Border),
+                                ) {
+                                    Text("Import client_secret_*.json / gdrivestream_auth.json", fontSize = 11.sp, color = GdsColors.TextPrimary)
+                                }
+                                OutlinedTextField(
+                                    value = ui.webClientIdInput,
+                                    onValueChange = { vm.updateOAuthInputs(webClientId = it) },
+                                    label = { Text("Web OAuth Client ID") },
+                                    placeholder = { Text("xxxx.apps.googleusercontent.com") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = ui.tokenProxyUrlInput,
+                                    onValueChange = { vm.updateOAuthInputs(tokenProxyUrl = it) },
+                                    label = { Text("Stateless Token Broker URL (Cloudflare Worker)") },
+                                    placeholder = { Text("https://gdrivestream-oauth.example.workers.dev") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = ui.webClientSecretInput,
+                                    onValueChange = { vm.updateOAuthInputs(webClientSecret = it) },
+                                    label = { Text("OR Web Client Secret (if no Broker URL)") },
+                                    placeholder = { Text("GOCSPX-...") },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = ui.folderUrlInput,
+                                    onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                                    label = { Text("Drive Root Folder (default 'root')") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+
+                    "oauth" -> {
+                        OutlinedButton(
+                            onClick = onPickAuthJson,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GdsColors.Border),
+                        ) {
+                            Text("Load Desktop client_secret_*.json / gdrivestream_auth.json", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = ui.clientIdInput,
+                            onValueChange = { vm.updateOAuthInputs(clientId = it) },
+                            label = { Text("Desktop OAuth Client ID") },
+                            placeholder = { Text("xxxx.apps.googleusercontent.com") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = ui.clientSecretInput,
+                            onValueChange = { vm.updateOAuthInputs(clientSecret = it) },
+                            label = { Text("OAuth Client Secret (optional)") },
+                            placeholder = { Text("GOCSPX-...") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = ui.folderUrlInput,
+                            onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                            label = { Text("Drive Root Folder (default 'root')") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { vm.prepareOAuthConsentUrl()?.let(onLaunchOAuthUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Log in via Browser (Desktop OAuth)", fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = ui.callbackUrlInput,
+                            onValueChange = { vm.updateOAuthInputs(callbackUrl = it) },
+                            label = { Text("Manual OAuth Redirected URL fallback") },
+                            placeholder = { Text("http://127.0.0.1:.../callback?code=...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { vm.finishManualOAuth() },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GdsColors.Border),
+                        ) {
+                            Text("Complete Manual Sign-In", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                        }
+                    }
+
+                    else -> {
+                        OutlinedTextField(
+                            value = ui.folderUrlInput,
+                            onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                            label = { Text("Link-Shared Folder URL or ID") },
+                            placeholder = { Text("https://drive.google.com/drive/folders/...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = ui.apiKeyInput,
+                            onValueChange = { vm.updateOAuthInputs(apiKey = it) },
+                            label = { Text("Google Drive API Key") },
+                            placeholder = { Text("AIzaSy...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { vm.saveApiKeyCredentials() },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Connect Shared Folder", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
+
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = GdsColors.Border)
                 Spacer(Modifier.height(10.dp))

@@ -89,8 +89,10 @@ data class MainUiState(
     val libItems: List<DriveItem> = emptyList(),
     // Settings / OAuth / Phone-First Linking fields
     val authModeTab: String = "native_google", // "native_google", "oauth" (browser), or "api_key"
+    val hasBuiltInPublisherClient: Boolean = false,
     val webClientIdInput: String = "",
     val webClientSecretInput: String = "",
+    val tokenProxyUrlInput: String = "",
     val apkSha1: String = "",
     val clientIdInput: String = "",
     val clientSecretInput: String = "",
@@ -164,6 +166,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         val hasConn = app.currentCreds != null || app.currentLan != null
         val oauthCfg = app.prefsStore.loadOAuthAppConfig()
         val sha1 = ApkSignatureHelper.getSigningSha1(app)
+        val builtInPublisher = com.gdrivestream.audio.BuildConfig.GDS_DEFAULT_WEB_CLIENT_ID.isNotBlank()
         val initialTab = when (app.currentCreds?.authMode) {
             "api_key" -> "api_key"
             else -> if (oauthCfg.webClientId.isNotBlank() || oauthCfg.desktopClientId.isBlank()) "native_google" else "oauth"
@@ -175,8 +178,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 prefs = app.currentUserPrefs,
                 activeTab = if (hasConn) MainTab.CONTINUE else MainTab.SETTINGS,
                 authModeTab = initialTab,
+                hasBuiltInPublisherClient = builtInPublisher,
                 webClientIdInput = oauthCfg.webClientId,
                 webClientSecretInput = oauthCfg.webClientSecret,
+                tokenProxyUrlInput = oauthCfg.tokenProxyUrl,
                 apkSha1 = sha1,
                 clientIdInput = app.currentCreds?.clientId?.ifBlank { oauthCfg.desktopClientId } ?: oauthCfg.desktopClientId,
                 clientSecretInput = app.currentCreds?.clientSecret?.ifBlank { oauthCfg.desktopClientSecret } ?: oauthCfg.desktopClientSecret,
@@ -450,6 +455,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             com.gdrivestream.audio.data.OAuthAppConfig(
                 webClientId = st.webClientIdInput,
                 webClientSecret = st.webClientSecretInput,
+                tokenProxyUrl = st.tokenProxyUrlInput,
                 desktopClientId = st.clientIdInput,
                 desktopClientSecret = st.clientSecretInput,
             )
@@ -460,6 +466,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         authModeTab: String? = null,
         webClientId: String? = null,
         webClientSecret: String? = null,
+        tokenProxyUrl: String? = null,
         clientId: String? = null,
         clientSecret: String? = null,
         apiKey: String? = null,
@@ -472,6 +479,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 authModeTab = authModeTab ?: st.authModeTab,
                 webClientIdInput = webClientId ?: st.webClientIdInput,
                 webClientSecretInput = webClientSecret ?: st.webClientSecretInput,
+                tokenProxyUrlInput = tokenProxyUrl ?: st.tokenProxyUrlInput,
                 clientIdInput = clientId ?: st.clientIdInput,
                 clientSecretInput = clientSecret ?: st.clientSecretInput,
                 apiKeyInput = apiKey ?: st.apiKeyInput,
@@ -480,7 +488,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 callbackUrlInput = callbackUrl ?: st.callbackUrlInput,
             )
         }
-        if (webClientId != null || webClientSecret != null || clientId != null || clientSecret != null) {
+        if (webClientId != null || webClientSecret != null || tokenProxyUrl != null || clientId != null || clientSecret != null) {
             persistCurrentOAuthAppConfig()
         }
     }
@@ -488,6 +496,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     fun handleNativeGoogleAuthResult(serverAuthCode: String?, accessToken: String?) {
         val webCid = _uiState.value.webClientIdInput.trim()
         val webSec = _uiState.value.webClientSecretInput.trim()
+        val proxyUrl = _uiState.value.tokenProxyUrlInput.trim()
         val folderId = PairingParser.parseDriveFolderId(_uiState.value.folderUrlInput) ?: "root"
 
         viewModelScope.launch {
@@ -497,6 +506,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                         webClientId = webCid,
                         webClientSecret = webSec,
                         serverAuthCode = serverAuthCode,
+                        tokenProxyUrl = proxyUrl,
                     )
                     val creds = baseCreds.copy(
                         rootFolderId = folderId,
@@ -916,7 +926,51 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    fun openLocalAudioUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val items = uris.mapIndexed { i, uri ->
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Audio ${i + 1}"
+            var sizeBytes = 0L
+            runCatching {
+                app.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        if (nameIdx >= 0) cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+            DriveItem(
+                id = "local_${uri.toString().hashCode()}",
+                name = displayName,
+                size = sizeBytes,
+                isAudio = true,
+                localUri = uri.toString(),
+            )
+        }.sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+
+        startAudiobook(
+            key = items.first().id,
+            kind = if (items.size > 1) "folder" else "file",
+            folderId = null,
+            title = if (items.size > 1) "${items.first().name} (+${items.size - 1})" else items.first().name,
+            tracks = items,
+            trackIndex0 = 0,
+            startSeconds = 0L,
+            speed = 1.0,
+            askResume = false,
+        )
+    }
+
     private fun resolveTrackUrl(track: DriveItem): String {
+        if (!track.localUri.isNullOrBlank()) return track.localUri
         val lan = app.currentLan
         if (lan != null) return app.kindleLan.buildStreamUrl(lan, track.id)
         return app.driveApi.buildStreamUrl(track.id, app.currentCreds)

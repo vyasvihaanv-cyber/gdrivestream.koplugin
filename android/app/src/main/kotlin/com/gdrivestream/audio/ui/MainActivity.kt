@@ -77,6 +77,12 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) vm.importAuthJsonUri(uri)
                 }
 
+                val localAudioPicker = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris: List<Uri> ->
+                    if (uris.isNotEmpty()) vm.openLocalAudioUris(uris)
+                }
+
                 val googleAuthLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.StartIntentSenderForResult()
                 ) { res ->
@@ -218,10 +224,11 @@ class MainActivity : ComponentActivity() {
                             BannerBox(b, onDismiss = { vm.dismissBanner() })
                         }
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            val openLocalPicker = { localAudioPicker.launch(arrayOf("audio/*", "*/*")) }
                             when (ui.activeTab) {
                                 MainTab.PLAYER -> PlayerScreen(ui, vm)
                                 MainTab.CONTINUE -> ContinueScreen(ui, vm)
-                                MainTab.LIBRARY -> LibraryScreen(ui, vm)
+                                MainTab.LIBRARY -> LibraryScreen(ui, vm, onPickLocalAudio = openLocalPicker)
                                 MainTab.SETTINGS -> SettingsScreen(
                                     ui = ui,
                                     vm = vm,
@@ -240,6 +247,7 @@ class MainActivity : ComponentActivity() {
                                     onPickAuthJson = {
                                         jsonPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
                                     },
+                                    onPickLocalAudio = openLocalPicker,
                                     onLaunchOAuthUrl = { url ->
                                         runCatching {
                                             CustomTabsIntent.Builder().build().launchUrl(this@MainActivity, Uri.parse(url))

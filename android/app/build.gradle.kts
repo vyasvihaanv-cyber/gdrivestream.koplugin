@@ -17,8 +17,10 @@ android {
 
         val webCid = (project.findProperty("GDS_WEB_CLIENT_ID") as String?) ?: System.getenv("GDS_WEB_CLIENT_ID") ?: ""
         val webSec = (project.findProperty("GDS_WEB_CLIENT_SECRET") as String?) ?: System.getenv("GDS_WEB_CLIENT_SECRET") ?: ""
+        val proxyUrl = (project.findProperty("GDS_TOKEN_PROXY_URL") as String?) ?: System.getenv("GDS_TOKEN_PROXY_URL") ?: ""
         buildConfigField("String", "GDS_DEFAULT_WEB_CLIENT_ID", "\"${webCid.replace("\"", "\\\"")}\"")
         buildConfigField("String", "GDS_DEFAULT_WEB_CLIENT_SECRET", "\"${webSec.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "GDS_DEFAULT_TOKEN_PROXY_URL", "\"${proxyUrl.replace("\"", "\\\"")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

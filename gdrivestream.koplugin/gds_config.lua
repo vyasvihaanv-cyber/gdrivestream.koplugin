@@ -21,6 +21,7 @@ Config.DEFAULTS = {
     auth_mode = "oauth",            -- "oauth" (private Drive) or "api_key" (shared folder)
     client_id = "",
     client_secret = "",
+    token_proxy_url = "",           -- Optional stateless OAuth broker URL (keeps client_secret off devices)
     refresh_token = "",
     access_token = "",
     token_expires_at = 0,
@@ -262,6 +263,9 @@ function Config:applyCredentialsTable(tbl)
     end
     if tbl.client_secret ~= nil then
         self:set("client_secret", Config.trim(tbl.client_secret), true)
+    end
+    if tbl.token_proxy_url ~= nil then
+        self:set("token_proxy_url", Config.trim(tbl.token_proxy_url), true)
     end
     if tbl.refresh_token ~= nil then
         self:set("refresh_token", Config.trim(tbl.refresh_token), true)
@@ -648,6 +652,7 @@ local PROFILE_FIELDS = {
     "auth_mode",
     "client_id",
     "client_secret",
+    "token_proxy_url",
     "refresh_token",
     "access_token",
     "token_expires_at",
@@ -1054,6 +1059,7 @@ end
 function Config:clearAuth()
     self:set("client_id", "", true)
     self:set("client_secret", "", true)
+    self:set("token_proxy_url", "", true)
     self:set("refresh_token", "", true)
     self:set("access_token", "", true)
     self:set("token_expires_at", 0, true)

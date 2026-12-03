@@ -63,17 +63,26 @@ async function getValidAccessToken(creds, forceRefresh) {
   if (!creds.client_id || !creds.refresh_token) {
     return creds.access_token || null;
   }
-  const params = new URLSearchParams({
-    client_id: creds.client_id,
-    refresh_token: creds.refresh_token,
-    grant_type: 'refresh_token',
-  });
-  if (creds.client_secret) params.set('client_secret', creds.client_secret);
-  const resp = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: params.toString(),
-  });
+  let resp;
+  if (creds.token_proxy_url) {
+    resp = await fetch(creds.token_proxy_url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'refresh', refresh_token: creds.refresh_token, client_id: creds.client_id }),
+    });
+  } else {
+    const params = new URLSearchParams({
+      client_id: creds.client_id,
+      refresh_token: creds.refresh_token,
+      grant_type: 'refresh_token',
+    });
+    if (creds.client_secret) params.set('client_secret', creds.client_secret);
+    resp = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
+  }
   if (!resp.ok) {
     throw new Error('OAuth refresh failed (' + resp.status + ')');
   }

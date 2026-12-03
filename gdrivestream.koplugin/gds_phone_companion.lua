@@ -160,6 +160,7 @@ function PhoneCompanion:buildPairingData()
         auth_mode = cfg:get("auth_mode") or Config.AUTH_MODES.OAUTH,
         client_id = Config.trim(cfg:get("client_id") or ""),
         client_secret = Config.trim(cfg:get("client_secret") or ""),
+        token_proxy_url = Config.trim(cfg:get("token_proxy_url") or ""),
         refresh_token = Config.trim(cfg:get("refresh_token") or ""),
         access_token = Config.trim(cfg:get("access_token") or ""),
         token_expires_at = tonumber(cfg:get("token_expires_at")) or 0,
