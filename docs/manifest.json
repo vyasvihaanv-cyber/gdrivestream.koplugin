@@ -1,0 +1,9 @@
+{
+  "name": "GDriveStream Audio",
+  "short_name": "GDrive Audio",
+  "description": "Stream Google Drive audiobooks from your phone with automatic Kindle position & bookmark syncing.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#111318",
+  "theme_color": "#111318"
+}

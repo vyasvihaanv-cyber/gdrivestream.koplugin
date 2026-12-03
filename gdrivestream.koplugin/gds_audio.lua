@@ -977,6 +977,7 @@ function Audio:_saveProgress(sync_cloud)
         self.last_save = self.now_fn()
         return
     end
+    local tot_s = self:getTotalSeconds()
     local rec = {
         kind = self.kind or "file",
         folder_id = self.folder_id,
@@ -987,7 +988,9 @@ function Audio:_saveProgress(sync_cloud)
         track_count = #self.tracks,
         pos_seconds = pos_s,
         pos_bytes = math.floor(self:getPositionBytes()),
+        duration_seconds = (tot_s and tot_s > 0) and math.floor(tot_s) or nil,
         speed = self.speed,
+        device = "kindle",
         updated_at = self.now_fn(),
     }
     self.config:saveAudioProgress(self.key, rec)
@@ -1344,7 +1347,7 @@ function Audio:_onTrackFinished()
         self:_teardownStream(true)
         self.index = nxt
         self.resume_seconds = 0
-        self:_saveProgress()
+        self:_saveProgress(true)
         self:_allowStandby()
         self.state = "idle"
         self:_emit("info", "Sleep timer: stopped at end of track.")
@@ -1354,11 +1357,29 @@ function Audio:_onTrackFinished()
         local nxt = self.index + 1
         self:_teardownStream(true)
         self.index = nxt
-        self:_saveProgress()
+        self:_saveProgress(true)
         return self:_startStream(nxt, { start_byte = 0, keep_prefetch = true })
     end
     if self.key and self.config and self.config.markAudioFinished then
         self.config:markAudioFinished(self.key)
+    end
+    if self.key and self.progress and self.progress.syncAudioProgress and self.config and self.config:get("sync_progress_to_drive") then
+        pcall(function()
+            self.progress:syncAudioProgress(self.key, {
+                kind = self.kind or "file",
+                folder_id = self.folder_id,
+                title = self.title,
+                track_id = finished_track and finished_track.id or nil,
+                track_name = finished_track and finished_track.name or nil,
+                track_index = self.index,
+                track_count = #self.tracks,
+                pos_seconds = 0,
+                speed = self.speed,
+                finished = true,
+                device = "kindle",
+                updated_at = self.now_fn(),
+            })
+        end)
     end
     self:_clearProgress()
     self:_teardownStream()
@@ -1822,6 +1843,9 @@ function Audio:addBookmark(name)
         name = (name and name ~= "") and name or nil,
     }
     self.config:addAudioBookmark(self.key, bm)
+    if self.config:get("sync_progress_to_drive") then
+        pcall(function() self:_saveProgress(true) end)
+    end
     return bm
 end
 

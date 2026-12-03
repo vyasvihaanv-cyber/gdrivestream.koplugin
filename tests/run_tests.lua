@@ -3909,6 +3909,181 @@ print("\n[TEST 28] v1.8.1 features...")
     package.loaded["gds_volume_slider"] = nil
 end)()
 
+-- TEST 29: Phone Audiobook Companion Server, Range streaming & two-way Phone <-> Kindle sync
+print("\n[TEST 29] Phone Companion & two-way sync...")
+;(function()
+    local PhoneCompanion = require("gds_phone_companion")
+    local WebSetup = require("gds_web_setup")
+    local AudioCls = require("gds_audio")
+    local AudioUICls = require("gds_audio_ui")
+    local UIManager = require("ui/uimanager")
+    local json_mod = require("rapidjson")
+
+    local cfg = Config:new{ settings_path = test_root .. "/settings/phone_sync.lua" }
+    cfg:applyCredentialsTable({
+        auth_mode = "oauth",
+        client_id = "cid_phone",
+        client_secret = "csec_phone",
+        refresh_token = "rt_phone",
+        access_token = "at_phone",
+        token_expires_at = os.time() + 3600,
+        root_folder_id = "root",
+        root_folder_name = "My Drive",
+        sync_progress_to_drive = true,
+    })
+    cfg:setLibraryFolder("audiobooks", "ab_folder_9", "My Audiobooks")
+    cfg:saveAudioProgress("book_sync_1", {
+        kind = "folder",
+        folder_id = "book_sync_1",
+        title = "Dune",
+        track_id = "t_1",
+        track_name = "01 Part 1.mp3",
+        track_index = 1,
+        track_count = 3,
+        pos_seconds = 120,
+        speed = 1.0,
+        device = "kindle",
+        updated_at = 1000,
+    })
+    cfg:addAudioBookmark("book_sync_1", {
+        track_index = 1, track_name = "01 Part 1.mp3", pos_seconds = 90, name = "Kindle note", created_at = 950,
+    })
+
+    -- Mock Drive appDataFolder + media + list backend
+    local appdata_store = {}
+    local fake_audio = string.rep("0123456789", 200) -- 2000 bytes fake MP3
+    local mock_api = {
+        config = cfg,
+        listFolder = function(_self, fid)
+            return {
+                { id = "sub_1", name = "Part Folder", is_folder = true },
+                { id = "mp3_1", name = "Chapter 01.mp3", ext = "mp3", size = #fake_audio, is_audio = true },
+            }, nil, nil
+        end,
+        getFileMetadata = function(_self, id)
+            return { id = id, name = "Chapter 01.mp3", ext = "mp3", size = #fake_audio, is_audio = true }
+        end,
+        fetchRange = function(_self, _meta, off, len)
+            local s = (off or 0) + 1
+            local e = math.min(#fake_audio, s + (len or #fake_audio) - 1)
+            local slice = (s <= #fake_audio) and fake_audio:sub(s, e) or ""
+            return { data = slice, total = #fake_audio, eof = (e >= #fake_audio) }
+        end,
+        readAppDataJson = function(_self, name)
+            return appdata_store[name]
+        end,
+        writeAppDataJson = function(_self, name, tbl)
+            appdata_store[name] = json_mod.decode(json_mod.encode(tbl))
+            return true
+        end,
+    }
+    local prog = ProgressStore:new(cfg, mock_api, { store_dir = test_root .. "/prog_phone" })
+
+    -- 1. Cloud two-way bookmark & progress merge
+    prog:mergeRemoteAudioState({
+        items = {
+            book_sync_1 = {
+                kind = "folder", folder_id = "book_sync_1", title = "Dune",
+                track_id = "t_2", track_name = "02 Part 2.mp3", track_index = 2, track_count = 3,
+                pos_seconds = 450, speed = 1.35, device = "phone", updated_at = 2000,
+                bookmarks = {
+                    { track_index = 1, pos_seconds = 90, name = "Kindle note", created_at = 950 },
+                    { track_index = 2, pos_seconds = 400, name = "Phone note", created_at = 1990 },
+                },
+            },
+        },
+        finished_audio = { fin_book_phone = 2000 },
+    })
+    local rec_after = cfg:getAudioProgress("book_sync_1")
+    assert_eq(rec_after.pos_seconds, 450, "Newer phone position updates Kindle progress")
+    assert_eq(rec_after.track_index, 2, "Newer phone track index updates Kindle")
+    assert_eq(rec_after.device, "phone", "Tracks source device")
+    local bms = cfg:getAudioBookmarks("book_sync_1")
+    assert_eq(#bms, 2, "Deduplicated bookmark merge keeps both Kindle and Phone notes")
+    assert_true(cfg:isAudioFinished("fin_book_phone"), "Merges finished badge from Phone")
+
+    -- Stale remote position must NOT overwrite newer local position
+    prog:mergeRemoteAudioState({
+        items = {
+            book_sync_1 = { track_index = 1, pos_seconds = 10, updated_at = 500 },
+        },
+    })
+    assert_eq(cfg:getAudioProgress("book_sync_1").pos_seconds, 450, "Older remote update does not clobber newer position")
+
+    -- Cloud index push & pull via AudioUI:showRecent
+    assert_true(prog:syncAudioIndex(), "syncAudioIndex writes unified index")
+    assert_true(appdata_store["gdrivestream_audio_index.json"] ~= nil, "Unified audio index stored in appDataFolder")
+    appdata_store["gdrivestream_audio_index.json"].items.phone_only_book = {
+        key = "phone_only_book", kind = "file", track_id = "p_tr1",
+        title = "Started On Phone", track_name = "Intro.mp3", track_index = 1, track_count = 1,
+        pos_seconds = 333, speed = 1.25, device = "phone", updated_at = os.time() + 100,
+    }
+    local eng = AudioCls:new{ config = cfg, api = mock_api, progress = prog }
+    local aui = AudioUICls:new{ engine = eng, config = cfg, api = mock_api, progress = prog }
+    local orig_show = UIManager.show
+    local recent_menu = nil
+    UIManager.show = function(_, w) recent_menu = w end
+    aui:showRecent()
+    UIManager.show = orig_show
+    assert_true(cfg:getAudioProgress("phone_only_book") ~= nil, "showRecent pulls audiobooks started on phone")
+    assert_eq(cfg:getAudioProgress("phone_only_book").pos_seconds, 333, "showRecent gets exact phone position")
+
+    -- 2. PhoneCompanion HTTP endpoints & pairing URL
+    local pc = PhoneCompanion:new{
+        config = cfg, api = mock_api, progress = prog, audio = eng, pin = "123456",
+        plugin_dir = arg[1],
+    }
+    local pwa_url = pc:buildPairingUrl("https://example.github.io/gds/")
+    assert_true(pwa_url:find("^https://example.github.io/gds/#pair=[A-Za-z0-9_%-]+$") ~= nil, "buildPairingUrl uses URL hash fragment")
+
+    local st403 = pc:_handleRequest("GET", "/api/state?pin=000000", {}, "")
+    assert_eq(st403, "403 Forbidden", "Rejects wrong PIN on PhoneCompanion")
+
+    local st_html, _h_html, html_body = pc:_handleRequest("GET", "/?pin=123456", {}, "")
+    assert_eq(st_html, "200 OK", "Serves mobile web player HTML")
+    assert_true(html_body:find("window.__GDS_KINDLE_BOOT__", 1, true) ~= nil, "Injects boot payload into phone_player.html")
+    assert_true(html_body:find("GDriveStream Audio", 1, true) ~= nil, "Includes app title in HTML")
+
+    local st_sync, _hs, sync_body = pc:_handleRequest("POST", "/api/sync?pin=123456", {}, json_mod.encode({
+        items = {
+            book_sync_1 = {
+                kind = "folder", folder_id = "book_sync_1", title = "Dune",
+                track_id = "t_2", track_name = "02 Part 2.mp3", track_index = 2, track_count = 3,
+                pos_seconds = 777, speed = 1.5, device = "phone", updated_at = os.time() + 500,
+            },
+        },
+        bookmarks = {
+            book_sync_1 = { { track_index = 2, pos_seconds = 770, name = "LAN bookmark", created_at = os.time() + 500 } },
+        },
+    }))
+    assert_eq(st_sync, "200 OK", "POST /api/sync succeeds")
+    local sync_res = json_mod.decode(sync_body)
+    assert_true(sync_res.ok == true and sync_res.cloud_synced == true, "POST /api/sync confirms merge + cloud sync")
+    assert_eq(cfg:getAudioProgress("book_sync_1").pos_seconds, 777, "POST /api/sync persists phone position on Kindle")
+    assert_eq(#cfg:getAudioBookmarks("book_sync_1"), 3, "POST /api/sync merges phone bookmark into Kindle")
+
+    local st_list, _hl, list_body = pc:_handleRequest("GET", "/api/list?pin=123456&folder_id=root", {}, "")
+    assert_eq(st_list, "200 OK", "GET /api/list returns Drive files")
+    local list_dec = json_mod.decode(list_body)
+    assert_eq(#list_dec.files, 2, "GET /api/list returns folder contents")
+
+    local st_stream, hdr_stream, data_stream = pc:_handleRequest("GET", "/stream?pin=123456&id=mp3_1", { range = "bytes=10-109" }, "")
+    assert_eq(st_stream, "206 Partial Content", "GET /stream returns HTTP 206 Partial Content")
+    assert_eq(hdr_stream["Content-Type"], "audio/mpeg", "Stream returns audio/mpeg MIME type")
+    assert_eq(hdr_stream["Accept-Ranges"], "bytes", "Stream advertises Accept-Ranges: bytes")
+    assert_eq(hdr_stream["Content-Range"], "bytes 10-109/2000", "Stream computes exact Content-Range")
+    assert_eq(#data_stream, 100, "Stream returns exact requested byte count")
+    assert_eq(data_stream, fake_audio:sub(11, 110), "Stream returns exact audio byte slice")
+
+    local st_416 = pc:_handleRequest("GET", "/stream?pin=123456&id=mp3_1", { range = "bytes=5000-5100" }, "")
+    assert_eq(st_416, "416 Range Not Satisfiable", "GET /stream returns 416 past EOF")
+
+    -- 3. WebSetup OAuth scopes include drive.appdata
+    local ws = WebSetup:new(cfg)
+    local ws_html = ws:_renderHtml()
+    assert_true(ws_html:find("https://www.googleapis.com/auth/drive.appdata", 1, true) ~= nil, "WebSetup requests drive.appdata scope for cross-device sync")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

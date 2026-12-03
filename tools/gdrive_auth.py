@@ -340,7 +340,12 @@ def main(argv=None):
     parser.add_argument(
         "--sync-progress",
         action="store_true",
-        help="Also request hidden drive.appdata scope to sync reading progress across devices",
+        help="Request hidden drive.appdata scope to sync reading & audiobook progress across devices (enabled by default)",
+    )
+    parser.add_argument(
+        "--no-sync-progress",
+        action="store_true",
+        help="Disable drive.appdata sync scope and use drive.readonly only",
     )
     parser.add_argument(
         "--output",
@@ -360,8 +365,9 @@ def main(argv=None):
 
     folder_id = parse_folder_id(args.folder)
     client_id, client_secret = load_client_credentials(args)
+    enable_sync = not args.no_sync_progress
     scopes = [SCOPE_READONLY]
-    if args.sync_progress:
+    if enable_sync:
         scopes.append(SCOPE_APPDATA)
 
     token_data = run_oauth_loopback(client_id, client_secret, scopes, manual=args.no_browser)
@@ -372,7 +378,7 @@ def main(argv=None):
         "client_secret": client_secret,
         "refresh_token": token_data["refresh_token"],
         "root_folder_id": folder_id,
-        "sync_progress_to_drive": bool(args.sync_progress),
+        "sync_progress_to_drive": bool(enable_sync),
     }
 
     with open(args.output, "w", encoding="utf-8") as fh:

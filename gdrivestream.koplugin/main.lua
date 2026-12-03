@@ -63,6 +63,9 @@ function GDriveStream:init()
         audio_ui = self.audio_ui,
         plugin_dir = self.plugin_dir,
     }
+    self.audio_ui.on_open_phone_companion = function()
+        self.browser:launchPhoneCompanion()
+    end
 
     -- Clean up any stale RAM buffer or sleep lock from a previous unexpected crash on first launch
     if not _startup_cleaned then
@@ -277,6 +280,13 @@ function GDriveStream:addToMainMenu(menu_items)
                 end,
             },
             {
+                text = _("Phone Player & Sync (Wi-Fi + QR)…"),
+                keep_menu_open = false,
+                callback = function()
+                    self.browser:launchPhoneCompanion()
+                end,
+            },
+            {
                 text = _("Search Google Drive"),
                 keep_menu_open = false,
                 enabled_func = function()
@@ -448,6 +458,9 @@ function GDriveStream:onSuspend()
     if self.audio and self.audio:isActive() then
         self.audio:stop(true)
     end
+    if self.browser and self.browser.phone_companion then
+        self.browser.phone_companion:stop()
+    end
     if self.api and self.api.closeConnections then
         self.api:closeConnections()
     end
@@ -470,6 +483,9 @@ function GDriveStream:onExit()
     if self.audio then
         self.audio:stop(true)
     end
+    if self.browser and self.browser.phone_companion then
+        self.browser.phone_companion:stop()
+    end
     if self.api and self.api.closeConnections then
         self.api:closeConnections()
     end
@@ -487,6 +503,9 @@ function GDriveStream:onCloseWidget()
     self._closed = true
     if self.browser and self.browser.web_setup then
         self.browser.web_setup:stop()
+    end
+    if self.browser and self.browser.phone_companion then
+        self.browser.phone_companion:stop()
     end
 end
 

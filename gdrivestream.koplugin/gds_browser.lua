@@ -976,6 +976,13 @@ function Browser:showActionsMenu()
                         self.audio_ui:showNowPlaying()
                     end,
                 },
+                {
+                    text = _("Phone Player & Sync…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:launchPhoneCompanion()
+                    end,
+                },
             },
             {
                 {
@@ -1332,6 +1339,33 @@ function Browser:launchWebSetup()
         end, { api = self.api })
         self.web_setup:start()
     end)
+end
+
+function Browser:launchPhoneCompanion()
+    if not self.config or not self.config:hasAnyConfiguredProfile() then
+        UIManager:show(InfoMessage:new{
+            text = _("Connect Google Drive first (via Setup & Settings or Wi-Fi Setup Portal)."),
+            timeout = 3,
+        })
+        return false
+    end
+    self:_runOnline(function()
+        if self.phone_companion then
+            self.phone_companion:stop()
+        end
+        local PhoneCompanion = require("gds_phone_companion")
+        local eff_api = self:getEffectiveApi()
+        self.phone_companion = PhoneCompanion:new{
+            config = self.config,
+            api = eff_api,
+            progress = self.progress,
+            audio = self.audio_ui and self.audio_ui.engine or nil,
+            browser = self,
+            plugin_dir = self.audio_ui and self.audio_ui.plugin_dir or self.plugin_dir,
+        }
+        self.phone_companion:start()
+    end)
+    return true
 end
 
 function Browser:promptFolderLink()
@@ -2649,11 +2683,17 @@ function Browser:syncOfflineProgressNow()
         end)
         local audio_synced = 0
         if self.config:get("sync_progress_to_drive") then
+            if self.progress.pullAudioIndex then
+                pcall(function() self.progress:pullAudioIndex() end)
+            end
             for _, entry in ipairs(self.config:listRecentAudio() or {}) do
-                local ok = self.progress:syncAudioProgress(entry.key, entry.rec)
+                local ok = self.progress:syncAudioProgress(entry.key, entry.rec, { skip_index = true })
                 if ok then
                     audio_synced = audio_synced + 1
                 end
+            end
+            if self.progress.syncAudioIndex then
+                self.progress:syncAudioIndex()
             end
         end
         self._last_sync_result = { books = res.synced, audio = audio_synced }

@@ -306,6 +306,11 @@ function AudioUI:resumeLast()
         end
         return self:showNowPlaying()
     end
+    if self.progress and self.progress.pullAudioIndex
+        and self.config and self.config:get("sync_progress_to_drive")
+        and GdsNetwork.isOnline() then
+        pcall(function() self.progress:pullAudioIndex() end)
+    end
     local recents = self.config and self.config.listRecentAudio and self.config:listRecentAudio() or {}
     local first = recents[1]
     if not (first and first.rec) then
@@ -332,6 +337,11 @@ function AudioUI:resumeLast()
 end
 
 function AudioUI:showRecent()
+    if self.progress and self.progress.pullAudioIndex
+        and self.config and self.config:get("sync_progress_to_drive")
+        and GdsNetwork.isOnline() then
+        pcall(function() self.progress:pullAudioIndex() end)
+    end
     local recents = self.config:listRecentAudio()
     if #recents == 0 then
         UIManager:show(InfoMessage:new{
@@ -1253,6 +1263,27 @@ function AudioUI:showSettings()
                         UIManager:close(dlg)
                         cfg:set("audio_bitrate_kbps", cycle({ 32, 48, 64, 96, 128, 192 }, tonumber(cfg:get("audio_bitrate_kbps"))))
                         self:showSettings()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Phone Player & Sync (Wi-Fi + QR)…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        if self.on_open_phone_companion then
+                            self.on_open_phone_companion()
+                        else
+                            local pc = require("gds_phone_companion"):new{
+                                config = self.config,
+                                api = self.api,
+                                progress = self.progress,
+                                audio = self.engine,
+                                plugin_dir = self.plugin_dir,
+                            }
+                            self.phone_companion = pc
+                            pc:start()
+                        end
                     end,
                 },
             },

@@ -1,0 +1,1501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.json">
+<title>GDriveStream Audio</title>
+<style>
+:root{
+  --bg:#0f1116;--card:#181c24;--card2:#212632;--border:#2b3242;
+  --text:#f3f4f6;--muted:#9aa3b2;--accent:#5b8cff;--accent2:#22c55e;--warn:#f59e0b;--danger:#ef4444;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.45}
+body{padding-bottom:76px}
+.wrap{max-width:680px;margin:0 auto;padding:12px 14px}
+header.top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0 12px;border-bottom:1px solid var(--border);margin-bottom:12px}
+.brand{font-weight:700;font-size:1.05rem;display:flex;align-items:center;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:.76rem;font-weight:600;background:var(--card2);border:1px solid var(--border);color:var(--muted)}
+.pill.ok{color:#86efac;border-color:#1e4d2b;background:#10291a}
+.pill.warn{color:#fcd34d;border-color:#5c4312;background:#261d09}
+.banner{padding:10px 12px;border-radius:10px;margin-bottom:12px;font-size:.88rem;border:1px solid var(--border);background:var(--card2)}
+.banner.ok{border-color:#1e4d2b;background:#10291a;color:#bbf7d0}
+.banner.err{border-color:#692323;background:#291214;color:#fecaca}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.col{display:flex;flex-direction:column;gap:4px}
+.muted{color:var(--muted);font-size:.85rem}
+.small{font-size:.78rem}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 14px;border-radius:10px;border:1px solid var(--border);background:var(--card2);color:var(--text);font-size:.92rem;font-weight:600;cursor:pointer;min-height:42px;text-decoration:none}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.good{background:#16a34a;border-color:#16a34a;color:#fff}
+.btn.danger{background:#7f1d1d;border-color:#991b1b;color:#fee2e2}
+.btn.sm{padding:6px 10px;min-height:34px;font-size:.82rem;border-radius:8px}
+.btn.block{width:100%}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.art{width:74px;height:74px;border-radius:12px;background:linear-gradient(135deg,#1e293b,#3b5bdb);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.35rem;flex-shrink:0;border:1px solid var(--border)}
+input[type=range]{width:100%;accent-color:var(--accent);height:28px;cursor:pointer}
+input[type=text],input[type=password],input[type=url],select,textarea{width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);background:#0b0d12;color:var(--text);font-size:.92rem;font-family:inherit}
+textarea{min-height:74px;font-family:monospace;font-size:.8rem}
+label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1d5db}
+.list-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--card);margin-bottom:8px;cursor:pointer}
+.list-item:active{background:var(--card2)}
+.list-item.active{border-color:var(--accent);background:#172136}
+.badge{display:inline-block;padding:2px 7px;border-radius:6px;font-size:.73rem;font-weight:700;background:var(--card2);color:var(--muted);border:1px solid var(--border)}
+.badge.done{background:#12301e;color:#86efac;border-color:#1e4d2b}
+.badge.dev{background:#1a2540;color:#93c5fd;border-color:#2c4272}
+.nav{position:fixed;bottom:0;left:0;right:0;background:rgba(17,19,24,.96);backdrop-filter:blur(10px);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);z-index:50;padding-bottom:env(safe-area-inset-bottom)}
+.nav button{background:none;border:none;color:var(--muted);padding:10px 4px;font-size:.78rem;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
+.nav button.active{color:var(--accent)}
+.hidden{display:none!important}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.tabbar{display:flex;gap:6px;margin-bottom:10px}
+.tabbar .btn{flex:1}
+.tabbar .btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">GDriveStream Audio</div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <span id="conn_pill" class="pill">Not Connected</span>
+      <button class="btn sm" id="sync_top_btn" onclick="syncAll(true)">Sync</button>
+    </div>
+  </header>
+
+  <div id="pwa_promo" class="card hidden" style="border-color:#2c4272;background:#141d30">
+    <div class="row">
+      <div class="col" style="flex:1">
+        <strong>Listen Away From Home Too</strong>
+        <span class="muted small">You're connected via Kindle Wi-Fi. Tap below to open &amp; bookmark the hosted HTTPS player so your phone keeps streaming even when away from Kindle.</span>
+      </div>
+      <a id="pwa_promo_link" class="btn primary sm" href="#" target="_blank" rel="noopener">Open PWA</a>
+    </div>
+  </div>
+
+  <div id="msg_box" class="banner hidden"></div>
+
+  <!-- TAB: PLAYER -->
+  <section id="view_player">
+    <div id="no_track_card" class="card">
+      <h3 style="margin:0 0 6px">Nothing Playing Yet</h3>
+      <p class="muted" style="margin:0 0 12px">Pick an audiobook from <b>Continue</b> (synced with your Kindle) or browse your Google Drive folders in <b>Library</b>.</p>
+      <div class="grid2">
+        <button class="btn primary" onclick="switchView('continue')">Continue Listening</button>
+        <button class="btn" onclick="switchView('library')">Browse Drive</button>
+      </div>
+    </div>
+
+    <div id="player_card" class="card hidden">
+      <div class="row" style="align-items:flex-start;margin-bottom:12px">
+        <div class="art" id="np_art">AB</div>
+        <div class="col" style="flex:1;min-width:0">
+          <div class="row">
+            <span id="np_title" style="font-weight:700;font-size:1.05rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Audiobook</span>
+            <span id="np_done_badge" class="badge done hidden">Done +</span>
+          </div>
+          <span id="np_track" class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Track 1</span>
+          <span id="np_chapter" class="small" style="color:#93c5fd"></span>
+          <span id="np_sync_meta" class="muted small"></span>
+        </div>
+      </div>
+
+      <audio id="audio_el" preload="metadata" playsinline style="display:none"></audio>
+
+      <div>
+        <input id="seek_bar" type="range" min="0" max="100" value="0" step="1">
+        <div class="row small muted" style="margin-top:2px">
+          <span id="time_cur">0:00</span>
+          <span id="time_eta">--</span>
+          <span id="time_tot">0:00</span>
+        </div>
+      </div>
+
+      <div class="grid5" style="margin-top:14px">
+        <button class="btn" onclick="skipTrack(-1)" title="Previous Track">|&lt;</button>
+        <button class="btn" onclick="seekRelative(-getSkipSec())" id="btn_back">-30s</button>
+        <button class="btn primary" onclick="togglePlay()" id="btn_play" style="font-size:1.05rem">Play</button>
+        <button class="btn" onclick="seekRelative(getSkipSec())" id="btn_fwd">+30s</button>
+        <button class="btn" onclick="skipTrack(1)" title="Next Track">&gt;|</button>
+      </div>
+
+      <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
+        <div class="row">
+          <span class="small" style="font-weight:700">Speed: <span id="speed_val">1.00×</span></span>
+          <div class="chips">
+            <button class="btn sm" onclick="setSpeed(1.0)">1.00×</button>
+            <button class="btn sm" onclick="setSpeed(1.25)">1.25×</button>
+            <button class="btn sm" onclick="setSpeed(1.5)">1.50×</button>
+            <button class="btn sm" onclick="setSpeed(1.75)">1.75×</button>
+          </div>
+        </div>
+        <input id="speed_bar" type="range" min="0.50" max="2.00" step="0.05" value="1.00">
+      </div>
+
+      <div class="grid3" style="margin-top:12px">
+        <button class="btn sm" onclick="promptBookmark()">+ Bookmark</button>
+        <button class="btn sm" onclick="cycleSleepTimer()" id="btn_sleep">Sleep: Off</button>
+        <button class="btn sm" onclick="toggleMarkFinished()" id="btn_done">Mark Done</button>
+      </div>
+    </div>
+
+    <div id="sub_lists_card" class="card hidden">
+      <div class="tabbar">
+        <button class="btn sm active" id="subtab_tracks" onclick="showSubTab('tracks')">Tracks (<span id="cnt_tracks">0</span>)</button>
+        <button class="btn sm" id="subtab_chapters" onclick="showSubTab('chapters')">Chapters (<span id="cnt_chapters">0</span>)</button>
+        <button class="btn sm" id="subtab_bookmarks" onclick="showSubTab('bookmarks')">Bookmarks (<span id="cnt_bookmarks">0</span>)</button>
+      </div>
+      <div id="panel_tracks"></div>
+      <div id="panel_chapters" class="hidden"></div>
+      <div id="panel_bookmarks" class="hidden"></div>
+    </div>
+  </section>
+
+  <!-- TAB: CONTINUE -->
+  <section id="view_continue" class="hidden">
+    <div id="kindle_live_card" class="card hidden" style="border-color:var(--accent)">
+      <div class="row" style="margin-bottom:6px">
+        <span class="badge dev">Playing on Kindle</span>
+        <span id="kl_pos" class="small muted">0:00</span>
+      </div>
+      <div style="font-weight:700" id="kl_title">Audiobook</div>
+      <div class="muted small" id="kl_track" style="margin-bottom:10px"></div>
+      <button class="btn primary block" onclick="takeOverFromKindle()">Take Over on Phone</button>
+    </div>
+
+    <div class="row" style="margin-bottom:10px">
+      <h3 style="margin:0">Continue Listening</h3>
+      <button class="btn sm" onclick="syncAll(true)">Pull Latest</button>
+    </div>
+    <div id="recent_list"></div>
+  </section>
+
+  <!-- TAB: LIBRARY -->
+  <section id="view_library" class="hidden">
+    <div class="card" style="padding:10px 12px">
+      <div class="row" style="margin-bottom:8px">
+        <button class="btn sm" id="lib_back_btn" onclick="libGoUp()">Up</button>
+        <div id="lib_crumb" style="font-weight:700;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Google Drive</div>
+        <button class="btn sm" onclick="libOpenQuick('audio')" id="btn_lib_audio">Audiobooks</button>
+        <button class="btn sm" onclick="libOpenQuick('root')">Root</button>
+      </div>
+      <div class="row">
+        <input type="text" id="lib_search" placeholder="Search Drive audio/folders…" onkeydown="if(event.key==='Enter')libRunSearch()">
+        <button class="btn sm primary" onclick="libRunSearch()">Go</button>
+      </div>
+    </div>
+    <div id="lib_play_folder_wrap" class="hidden" style="margin-bottom:10px">
+      <button class="btn good block" onclick="playCurrentFolder()" id="btn_play_folder">Play Folder as Audiobook</button>
+    </div>
+    <div id="lib_items"></div>
+  </section>
+
+  <!-- TAB: SETTINGS / PAIR -->
+  <section id="view_settings" class="hidden">
+    <div class="card">
+      <h3 style="margin:0 0 8px">Sync &amp; Playback Preferences</h3>
+      <div class="muted small" id="sync_status_detail">Not synced yet.</div>
+      <div class="grid2" style="margin-top:10px">
+        <button class="btn primary" onclick="syncAll(true)">Sync Now</button>
+        <button class="btn" onclick="exportAllBookmarks()">Export Bookmarks (.md)</button>
+      </div>
+      <label for="pref_skip">Skip Forward/Back Step</label>
+      <select id="pref_skip" onchange="savePrefs()">
+        <option value="15">15 seconds</option>
+        <option value="30" selected>30 seconds</option>
+        <option value="45">45 seconds</option>
+        <option value="60">60 seconds</option>
+      </select>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+        <input type="checkbox" id="pref_smart_rewind" checked onchange="savePrefs()" style="width:auto">
+        Smart rewind after pauses (&ge; 30s)
+      </label>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 6px">Pair With Kindle / Google Drive</h3>
+      <p class="muted small" style="margin:0 0 10px">Fastest: on Kindle open <b>Tools &rarr; Google Drive Stream &rarr; Phone Player &amp; Sync</b> and scan the QR code.</p>
+
+      <label for="kindle_url_in">Or Enter Kindle Companion URL (on same Wi-Fi)</label>
+      <div class="row">
+        <input type="url" id="kindle_url_in" placeholder="http://192.168.1.42:8776/?pin=123456">
+        <button class="btn primary sm" onclick="pairFromKindleUrl()">Pair</button>
+      </div>
+
+      <label for="auth_file_in">Or Load <code>gdrivestream_auth.json</code> / <code>client_secret_*.json</code></label>
+      <input type="file" id="auth_file_in" accept=".json,application/json" onchange="handleAuthFile(this)">
+
+      <div id="direct_oauth_box" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+        <label for="cid_in">Google OAuth Client ID</label>
+        <input type="text" id="cid_in" placeholder="xxxx.apps.googleusercontent.com">
+        <label for="csec_in">OAuth Client Secret (if any)</label>
+        <input type="password" id="csec_in" placeholder="GOCSPX-...">
+        <div class="grid2" style="margin-top:8px">
+          <button class="btn primary sm" onclick="startPhoneOAuth()">1. Google Sign-In</button>
+          <button class="btn sm" onclick="finishPhoneOAuth()">2. Complete Sign-In</button>
+        </div>
+        <label for="cb_url_in">Redirected URL (if step 1 opened 127.0.0.1 error)</label>
+        <input type="text" id="cb_url_in" placeholder="http://127.0.0.1:1/callback?code=...">
+      </div>
+
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+        <button class="btn danger sm" onclick="resetPairing()">Clear Phone Credentials</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<nav class="nav">
+  <button id="nav_player" class="active" onclick="switchView('player')"><span>Player</span></button>
+  <button id="nav_continue" onclick="switchView('continue')"><span>Continue</span></button>
+  <button id="nav_library" onclick="switchView('library')"><span>Library</span></button>
+  <button id="nav_settings" onclick="switchView('settings')"><span>Sync / Pair</span></button>
+</nav>
+
+<script>
+const AUDIO_EXTS = new Set(['mp3','m4b','m4a','aac','ogg','oga','opus','flac','wav']);
+const STORE_CREDS = 'gds_phone_creds_v1';
+const STORE_STATE = 'gds_phone_state_v1';
+const STORE_PREFS = 'gds_phone_prefs_v1';
+
+let app = {
+  creds: null,
+  lan: null, // { base, pin }
+  state: { items: {}, bookmarks: {}, finished_audio: {}, active: null },
+  prefs: { skip_seconds: 30, smart_rewind: true },
+  player: {
+    key: null, kind: 'file', folder_id: null, title: '',
+    tracks: [], index: 0, chapters: [], speed: 1.0,
+    pausedAt: null, sleepAt: null, sleepEndOfTrack: false,
+    dirty: false, lastSyncAt: 0, seeking: false,
+  },
+  lib: { stack: [], items: [], searchQuery: '' },
+  subTab: 'tracks',
+  oauthVerifier: '',
+};
+
+const audioEl = document.getElementById('audio_el');
+let sleepTicker = null;
+let autoSyncTimer = null;
+
+function notify(msg, isErr) {
+  const box = document.getElementById('msg_box');
+  if (!msg) { box.classList.add('hidden'); return; }
+  box.textContent = msg;
+  box.className = 'banner ' + (isErr ? 'err' : 'ok');
+  clearTimeout(notify._t);
+  notify._t = setTimeout(() => box.classList.add('hidden'), isErr ? 6000 : 3500);
+}
+
+function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return Math.round(n / 1024) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+
+function esc(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function naturalCmp(a, b) {
+  const rx = /(\d+|\D+)/g;
+  const pa = String(a || '').toLowerCase().match(rx) || [];
+  const pb = String(b || '').toLowerCase().match(rx) || [];
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    if (pa[i] !== pb[i]) {
+      const na = /^\d+$/.test(pa[i]), nb = /^\d+$/.test(pb[i]);
+      if (na && nb) {
+        const d = Number(pa[i]) - Number(pb[i]);
+        if (d !== 0) return d;
+      }
+      return pa[i] < pb[i] ? -1 : 1;
+    }
+  }
+  return pa.length - pb.length;
+}
+
+function getSkipSec() {
+  return Number(app.prefs.skip_seconds) || 30;
+}
+
+function smartRewindSec(pausedFor) {
+  if (!app.prefs.smart_rewind || !pausedFor || pausedFor < 30) return 0;
+  if (pausedFor < 300) return 5;
+  if (pausedFor < 3600) return 10;
+  return 20;
+}
+
+function saveLocalState() {
+  try { localStorage.setItem(STORE_STATE, JSON.stringify(app.state)); } catch (_) {}
+}
+function saveLocalCreds() {
+  try {
+    if (app.creds) localStorage.setItem(STORE_CREDS, JSON.stringify(app.creds));
+    else localStorage.removeItem(STORE_CREDS);
+  } catch (_) {}
+  pushCredsToSW();
+}
+function savePrefs() {
+  app.prefs.skip_seconds = Number(document.getElementById('pref_skip').value) || 30;
+  app.prefs.smart_rewind = !!document.getElementById('pref_smart_rewind').checked;
+  try { localStorage.setItem(STORE_PREFS, JSON.stringify(app.prefs)); } catch (_) {}
+  document.getElementById('btn_back').textContent = '-' + app.prefs.skip_seconds + 's';
+  document.getElementById('btn_fwd').textContent = '+' + app.prefs.skip_seconds + 's';
+}
+
+function b64UrlDecodeUtf8(str) {
+  let b64 = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+async function pushCredsToSW() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sw = navigator.serviceWorker.controller || reg.active;
+    if (sw) sw.postMessage({ type: 'SET_CREDS', creds: app.creds });
+  } catch (_) {}
+}
+
+function initServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  if (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+  navigator.serviceWorker.register('./sw.js').then(() => pushCredsToSW()).catch(() => {});
+  navigator.serviceWorker.addEventListener('message', (ev) => {
+    if (ev.data && ev.data.type === 'TOKEN_REFRESHED' && app.creds) {
+      app.creds.access_token = ev.data.access_token;
+      app.creds.token_expires_at = ev.data.token_expires_at;
+      try { localStorage.setItem(STORE_CREDS, JSON.stringify(app.creds)); } catch (_) {}
+    }
+  });
+}
+
+// ---------------- Drive API (Browser) ----------------
+
+async function getAccessToken(force) {
+  const c = app.creds;
+  if (!c || c.auth_mode === 'api_key') return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (!force && c.access_token && (!c.token_expires_at || now < c.token_expires_at - 30)) {
+    return c.access_token;
+  }
+  if (!c.client_id || !c.refresh_token) throw new Error('Missing OAuth refresh token');
+  const params = new URLSearchParams({
+    client_id: c.client_id,
+    refresh_token: c.refresh_token,
+    grant_type: 'refresh_token',
+  });
+  if (c.client_secret) params.set('client_secret', c.client_secret);
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.access_token) throw new Error(data.error_description || data.error || 'OAuth refresh failed');
+  c.access_token = data.access_token;
+  c.token_expires_at = now + Math.max(60, (Number(data.expires_in) || 3600) - 60);
+  saveLocalCreds();
+  return c.access_token;
+}
+
+async function driveJson(url, opts = {}) {
+  const run = async (force) => {
+    const hdrs = Object.assign({ Accept: 'application/json' }, opts.headers || {});
+    let finalUrl = url;
+    if (app.creds.auth_mode === 'api_key') {
+      finalUrl += (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(app.creds.api_key || '');
+    } else {
+      const tok = await getAccessToken(force);
+      hdrs.Authorization = 'Bearer ' + tok;
+    }
+    return fetch(finalUrl, Object.assign({}, opts, { headers: hdrs }));
+  };
+  let r = await run(false);
+  if (r.status === 401 && app.creds && app.creds.auth_mode !== 'api_key') {
+    r = await run(true);
+  }
+  const text = await r.text();
+  if (!r.ok) throw new Error('Drive API ' + r.status + ': ' + text.slice(0, 180));
+  return text ? JSON.parse(text) : {};
+}
+
+function safeFileId(id) {
+  return String(id || 'unknown').replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+async function readAppDataJson(filename) {
+  if (!app.creds || app.creds.auth_mode !== 'oauth') return null;
+  const q = "name = '" + filename.replace(/'/g, "\\'") + "' and 'appDataFolder' in parents and trashed = false";
+  const list = await driveJson('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1&fields=files(id,name)&q=' + encodeURIComponent(q));
+  const f = list.files && list.files[0];
+  if (!f || !f.id) return null;
+  return await driveJson('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f.id) + '?alt=media');
+}
+
+async function writeAppDataJson(filename, payload) {
+  if (!app.creds || app.creds.auth_mode !== 'oauth') return false;
+  const body = JSON.stringify(payload);
+  const q = "name = '" + filename.replace(/'/g, "\\'") + "' and 'appDataFolder' in parents and trashed = false";
+  const list = await driveJson('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1&fields=files(id)&q=' + encodeURIComponent(q));
+  const existing = list.files && list.files[0];
+  if (existing && existing.id) {
+    await driveJson('https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(existing.id) + '?uploadType=media', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body,
+    });
+    return true;
+  }
+  const boundary = 'gds_' + Date.now();
+  const meta = JSON.stringify({ name: filename, parents: ['appDataFolder'] });
+  const multipart = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'
+    + meta + '\r\n--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'
+    + body + '\r\n--' + boundary + '--';
+  await driveJson('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+    body: multipart,
+  });
+  return true;
+}
+
+function normalizeDriveItem(raw) {
+  const isFolder = raw.mimeType === 'application/vnd.google-apps.folder';
+  const name = raw.name || 'Untitled';
+  const m = name.match(/\.([A-Za-z0-9]{1,8})$/);
+  const ext = isFolder ? '' : (m ? m[1].toLowerCase() : '');
+  return {
+    id: raw.id,
+    name,
+    ext,
+    size: Number(raw.size) || 0,
+    mimeType: raw.mimeType || '',
+    is_folder: isFolder,
+    is_audio: !isFolder && AUDIO_EXTS.has(ext),
+  };
+}
+
+async function listFolder(folderId, searchQ) {
+  if (app.lan) {
+    const qs = searchQ
+      ? ('q=' + encodeURIComponent(searchQ))
+      : ('folder_id=' + encodeURIComponent(folderId || 'root'));
+    const r = await fetch(app.lan.base + '/api/list?pin=' + encodeURIComponent(app.lan.pin) + '&' + qs);
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'Kindle list failed');
+    return d.files || [];
+  }
+  let q;
+  if (searchQ) {
+    q = "name contains '" + searchQ.replace(/'/g, "\\'") + "' and trashed = false";
+  } else {
+    q = "'" + (folderId || 'root').replace(/'/g, "\\'") + "' in parents and trashed = false";
+  }
+  const url = 'https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&pageSize=200'
+    + '&fields=' + encodeURIComponent('files(id,name,mimeType,size)')
+    + '&q=' + encodeURIComponent(q);
+  const d = await driveJson(url);
+  const list = (d.files || []).map(normalizeDriveItem);
+  list.sort((a, b) => {
+    if (a.is_folder !== b.is_folder) return a.is_folder ? -1 : 1;
+    return naturalCmp(a.name, b.name);
+  });
+  return list;
+}
+
+async function listAudioInFolder(folderId) {
+  const all = await listFolder(folderId);
+  return all.filter((it) => it.is_audio).sort((a, b) => naturalCmp(a.name, b.name));
+}
+
+// ---------------- Merge & Sync (Phone <-> Kindle <-> Drive AppData) ----------------
+
+function mergeBookmarksList(localList, remoteList) {
+  const out = [];
+  const bySig = new Map();
+  const sig = (b) => (Number(b.track_index) || 1) + '|' + Math.floor(Number(b.pos_seconds) || 0);
+  for (const b of (localList || [])) {
+    const cp = Object.assign({}, b);
+    bySig.set(sig(cp), out.length);
+    out.push(cp);
+  }
+  let changed = 0;
+  for (const b of (remoteList || [])) {
+    const cp = {
+      track_index: Number(b.track_index) || 1,
+      track_name: b.track_name || '',
+      pos_seconds: Math.floor(Number(b.pos_seconds) || 0),
+      name: b.name || '',
+      created_at: Number(b.created_at) || Math.floor(Date.now() / 1000),
+    };
+    const k = sig(cp);
+    if (!bySig.has(k)) {
+      bySig.set(k, out.length);
+      out.push(cp);
+      changed++;
+    } else {
+      const cur = out[bySig.get(k)];
+      if (!cur.name && cp.name) { cur.name = cp.name; changed++; }
+    }
+  }
+  out.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  return { list: out.slice(-50), changed };
+}
+
+function mergeRemoteState(remote) {
+  if (!remote || typeof remote !== 'object') return;
+  if (remote.active) app.state.active = remote.active;
+  const rItems = remote.items || {};
+  for (const [k, rec] of Object.entries(rItems)) {
+    if (!rec || !rec.track_index) continue;
+    const loc = app.state.items[k];
+    const rTs = Number(rec.updated_at || rec.updated || 0);
+    const lTs = loc ? Number(loc.updated_at || loc.updated || 0) : 0;
+    if (rTs > lTs) app.state.items[k] = Object.assign({}, rec, { key: k });
+    if (Array.isArray(rec.bookmarks)) {
+      const m = mergeBookmarksList(app.state.bookmarks[k], rec.bookmarks);
+      if (m.list.length) app.state.bookmarks[k] = m.list;
+    }
+    if (rec.finished) app.state.finished_audio[k] = app.state.finished_audio[k] || Math.floor(Date.now() / 1000);
+  }
+  const rBms = remote.bookmarks || {};
+  for (const [k, list] of Object.entries(rBms)) {
+    if (Array.isArray(list)) {
+      const m = mergeBookmarksList(app.state.bookmarks[k], list);
+      if (m.list.length) app.state.bookmarks[k] = m.list;
+    }
+  }
+  const rFin = remote.finished_audio || {};
+  for (const [id, ts] of Object.entries(rFin)) {
+    if (ts && !app.state.finished_audio[id]) app.state.finished_audio[id] = Number(ts) || Math.floor(Date.now() / 1000);
+  }
+  saveLocalState();
+}
+
+function snapshotCurrentPlayback() {
+  const p = app.player;
+  if (!p.key || !p.tracks[p.index]) return null;
+  const tr = p.tracks[p.index];
+  const pos = Math.floor(audioEl.currentTime || 0);
+  const dur = Math.floor(audioEl.duration || 0);
+  const rec = {
+    key: p.key,
+    kind: p.kind,
+    folder_id: p.folder_id || undefined,
+    title: p.title || tr.name,
+    track_id: tr.id,
+    track_name: tr.name,
+    track_index: p.index + 1, // Kindle uses 1-based index
+    track_count: p.tracks.length,
+    pos_seconds: pos,
+    duration_seconds: dur > 0 ? dur : undefined,
+    speed: Number(p.speed) || 1.0,
+    device: 'phone',
+    updated_at: Math.floor(Date.now() / 1000),
+  };
+  app.state.items[p.key] = rec;
+  saveLocalState();
+  return rec;
+}
+
+async function syncAll(interactive) {
+  if (!app.lan && !app.creds) return;
+  snapshotCurrentPlayback();
+  const payload = {
+    updated_at: Math.floor(Date.now() / 1000),
+    items: app.state.items || {},
+    bookmarks: app.state.bookmarks || {},
+    finished_audio: app.state.finished_audio || {},
+  };
+  let via = [];
+  try {
+    if (app.lan) {
+      const res = await fetch(app.lan.base + '/api/sync?pin=' + encodeURIComponent(app.lan.pin), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && data.state) {
+        mergeRemoteState(data.state);
+        via.push(data.cloud_synced ? 'Kindle + Drive' : 'Kindle Wi-Fi');
+      }
+    } else if (app.creds && app.creds.auth_mode === 'oauth' && app.creds.sync_progress_to_drive !== false) {
+      const remoteIdx = await readAppDataJson('gdrivestream_audio_index.json');
+      if (remoteIdx) mergeRemoteState(remoteIdx);
+      const merged = {
+        updated_at: Math.floor(Date.now() / 1000),
+        items: app.state.items,
+        bookmarks: app.state.bookmarks,
+        finished_audio: app.state.finished_audio,
+      };
+      await writeAppDataJson('gdrivestream_audio_index.json', merged);
+      if (app.player.key && app.state.items[app.player.key]) {
+        const single = Object.assign({}, app.state.items[app.player.key], {
+          bookmarks: app.state.bookmarks[app.player.key] || undefined,
+          finished: !!app.state.finished_audio[app.player.key] || undefined,
+        });
+        await writeAppDataJson('gdrivestream_audio_' + safeFileId(app.player.key) + '.json', single);
+      }
+      via.push('Google Drive');
+    }
+    app.player.lastSyncAt = Date.now();
+    app.player.dirty = false;
+    updateConnectionPill();
+    renderRecent();
+    renderPlayerUI();
+    if (interactive) notify('Synced cleanly via ' + (via.join(' & ') || 'Local') + '.');
+  } catch (e) {
+    if (interactive) notify('Sync note: ' + e.message, true);
+  }
+}
+
+async function fetchLatestForAudiobook(key) {
+  try {
+    if (app.lan) {
+      const r = await fetch(app.lan.base + '/api/state?cloud=1&pin=' + encodeURIComponent(app.lan.pin));
+      const d = await r.json();
+      if (d && d.ok) mergeRemoteState(d);
+    } else if (app.creds && app.creds.auth_mode === 'oauth' && app.creds.sync_progress_to_drive !== false) {
+      const rem = await readAppDataJson('gdrivestream_audio_' + safeFileId(key) + '.json');
+      if (rem) {
+        mergeRemoteState({ items: { [key]: rem } });
+      }
+    }
+  } catch (_) {}
+  return app.state.items[key] || null;
+}
+
+// ---------------- Audio Playback ----------------
+
+async function resolveAudioUrl(track) {
+  if (app.lan) {
+    return app.lan.base + '/stream?id=' + encodeURIComponent(track.id) + '&pin=' + encodeURIComponent(app.lan.pin);
+  }
+  if (!app.creds) throw new Error('Connect Google Drive or Kindle first.');
+  if (app.creds.auth_mode === 'api_key') {
+    return 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(track.id)
+      + '?alt=media&supportsAllDrives=true&key=' + encodeURIComponent(app.creds.api_key || '');
+  }
+  if ('serviceWorker' in navigator) {
+    await navigator.serviceWorker.ready;
+    await pushCredsToSW();
+    if (!navigator.serviceWorker.controller) {
+      await new Promise((res) => {
+        const t = setTimeout(res, 1200);
+        navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(t); res(); }, { once: true });
+      });
+    }
+    return './gdrive-stream/' + encodeURIComponent(track.id) + '/' + encodeURIComponent(track.name || 'audio.mp3');
+  }
+  throw new Error('Open the Hosted PWA or Kindle Wi-Fi URL so OAuth streaming headers can be attached.');
+}
+
+async function loadChaptersForTrack(track) {
+  app.player.chapters = [];
+  renderSubLists();
+  if (!track || !app.lan) return;
+  try {
+    const r = await fetch(app.lan.base + '/api/chapters?id=' + encodeURIComponent(track.id) + '&pin=' + encodeURIComponent(app.lan.pin));
+    const d = await r.json();
+    if (d && Array.isArray(d.chapters)) {
+      app.player.chapters = d.chapters;
+      renderSubLists();
+      renderPlayerUI();
+    }
+  } catch (_) {}
+}
+
+async function startAudiobook(opts) {
+  const { key, kind, folder_id, title, tracks, trackIndex0, startSeconds, speed, askResume } = opts;
+  if (!tracks || !tracks.length) { notify('No playable tracks found.', true); return; }
+
+  let idx = Math.max(0, Math.min(tracks.length - 1, Number(trackIndex0) || 0));
+  let sec = Number(startSeconds) || 0;
+  let sp = Number(speed) || 1.0;
+
+  if (askResume) {
+    const rec = await fetchLatestForAudiobook(key);
+    if (rec && (rec.pos_seconds || 0) > 5) {
+      const rIdx = rec.track_id ? tracks.findIndex((t) => t.id === rec.track_id) : ((Number(rec.track_index) || 1) - 1);
+      if (rIdx >= 0 && rIdx < tracks.length) idx = rIdx;
+      sec = Math.max(0, Number(rec.pos_seconds) - 10); // default 10s resume rewind matching Kindle
+      if (rec.speed) sp = Number(rec.speed);
+      notify('Resuming from synced ' + (rec.device || 'saved') + ' position: ' + fmtClock(sec));
+    }
+  }
+
+  app.player.key = key;
+  app.player.kind = kind || (tracks.length > 1 ? 'folder' : 'file');
+  app.player.folder_id = folder_id || null;
+  app.player.title = title || tracks[0].name;
+  app.player.tracks = tracks;
+  app.player.speed = Math.max(0.5, Math.min(2.0, sp));
+  app.player.pausedAt = null;
+
+  switchView('player');
+  await loadTrackAtIndex(idx, sec, true);
+}
+
+async function loadTrackAtIndex(idx, seekSec, autoPlay) {
+  const tracks = app.player.tracks;
+  if (!tracks[idx]) return;
+  app.player.index = idx;
+  const track = tracks[idx];
+  renderPlayerUI();
+  renderSubLists();
+
+  try {
+    const src = await resolveAudioUrl(track);
+    audioEl.src = src;
+    audioEl.playbackRate = app.player.speed || 1.0;
+
+    const applySeek = () => {
+      if (seekSec && seekSec > 0) {
+        try { audioEl.currentTime = seekSec; } catch (_) {}
+      }
+      updateMediaSession();
+    };
+    audioEl.addEventListener('loadedmetadata', applySeek, { once: true });
+    if (autoPlay) {
+      audioEl.play().catch(() => {});
+    }
+    loadChaptersForTrack(track);
+  } catch (e) {
+    notify(e.message, true);
+  }
+}
+
+function togglePlay() {
+  if (!app.player.tracks.length) return;
+  if (audioEl.paused) {
+    if (app.player.pausedAt) {
+      const back = smartRewindSec(Math.floor((Date.now() - app.player.pausedAt) / 1000));
+      app.player.pausedAt = null;
+      if (back > 0 && audioEl.currentTime > back) {
+        audioEl.currentTime = Math.max(0, audioEl.currentTime - back);
+      }
+    }
+    audioEl.play().catch((e) => notify('Tap Play again to start audio: ' + e.message, true));
+  } else {
+    audioEl.pause();
+  }
+}
+
+function seekRelative(delta) {
+  if (!audioEl.src) return;
+  const next = Math.max(0, Math.min((audioEl.duration || 1e9) - 1, (audioEl.currentTime || 0) + delta));
+  audioEl.currentTime = next;
+  renderPlayerUI();
+  snapshotCurrentPlayback();
+  syncAll(false);
+}
+
+function skipTrack(delta) {
+  const next = app.player.index + delta;
+  if (next < 0 || next >= app.player.tracks.length) {
+    notify(delta > 0 ? 'Already on last track.' : 'Already on first track.', true);
+    return;
+  }
+  loadTrackAtIndex(next, 0, !audioEl.paused);
+  snapshotCurrentPlayback();
+  syncAll(false);
+}
+
+function setSpeed(sp) {
+  sp = Math.round(Math.max(0.5, Math.min(2.0, Number(sp) || 1.0)) * 100) / 100;
+  app.player.speed = sp;
+  audioEl.playbackRate = sp;
+  document.getElementById('speed_bar').value = sp.toFixed(2);
+  document.getElementById('speed_val').textContent = sp.toFixed(2) + '×';
+  renderPlayerUI();
+  updateMediaSession();
+  snapshotCurrentPlayback();
+}
+
+function cycleSleepTimer() {
+  const opts = [0, 15, 30, 45, 60, 'track'];
+  let cur = 0;
+  if (app.player.sleepEndOfTrack) cur = 'track';
+  else if (app.player.sleepAt) cur = Math.ceil((app.player.sleepAt - Date.now()) / 60000);
+  let idx = opts.findIndex((o) => o === cur);
+  if (idx < 0 && typeof cur === 'number' && cur > 0) idx = opts.findIndex((o) => typeof o === 'number' && cur <= o);
+  const next = opts[(idx + 1) % opts.length];
+  clearInterval(sleepTicker);
+  app.player.sleepAt = null;
+  app.player.sleepEndOfTrack = false;
+  if (next === 'track') {
+    app.player.sleepEndOfTrack = true;
+    notify('Sleep timer: stop at end of track');
+  } else if (next > 0) {
+    app.player.sleepAt = Date.now() + next * 60000;
+    notify('Sleep timer: ' + next + ' minutes');
+    sleepTicker = setInterval(() => {
+      if (app.player.sleepAt && Date.now() >= app.player.sleepAt) {
+        app.player.sleepAt = null;
+        clearInterval(sleepTicker);
+        audioEl.pause();
+        notify('Sleep timer paused playback.');
+      }
+      renderSleepButton();
+    }, 5000);
+  } else {
+    notify('Sleep timer off');
+  }
+  renderSleepButton();
+}
+
+function renderSleepButton() {
+  const b = document.getElementById('btn_sleep');
+  if (app.player.sleepEndOfTrack) b.textContent = 'Sleep: Track End';
+  else if (app.player.sleepAt) {
+    const mins = Math.max(1, Math.ceil((app.player.sleepAt - Date.now()) / 60000));
+    b.textContent = 'Sleep: ' + mins + 'm';
+  } else b.textContent = 'Sleep: Off';
+}
+
+function promptBookmark() {
+  const p = app.player;
+  const tr = p.tracks[p.index];
+  if (!p.key || !tr) return;
+  const pos = Math.floor(audioEl.currentTime || 0);
+  const note = window.prompt('Bookmark label at ' + fmtClock(pos) + ' (optional):', '') || '';
+  const list = app.state.bookmarks[p.key] || [];
+  list.push({
+    track_index: p.index + 1,
+    track_name: tr.name,
+    pos_seconds: pos,
+    name: note.trim() || undefined,
+    created_at: Math.floor(Date.now() / 1000),
+  });
+  app.state.bookmarks[p.key] = list.slice(-50);
+  saveLocalState();
+  renderSubLists();
+  showSubTab('bookmarks');
+  syncAll(false);
+  notify('Bookmarked at ' + fmtClock(pos));
+}
+
+function toggleMarkFinished() {
+  const k = app.player.key;
+  if (!k) return;
+  if (app.state.finished_audio[k]) delete app.state.finished_audio[k];
+  else app.state.finished_audio[k] = Math.floor(Date.now() / 1000);
+  saveLocalState();
+  renderPlayerUI();
+  syncAll(false);
+}
+
+function exportAllBookmarks() {
+  const bms = app.state.bookmarks || {};
+  const lines = ['# Google Drive Stream — Audiobook Bookmarks', ''];
+  let count = 0;
+  for (const [k, list] of Object.entries(bms)) {
+    if (!Array.isArray(list) || !list.length) continue;
+    const rec = app.state.items[k];
+    lines.push('## ' + ((rec && rec.title) || k), '');
+    for (const bm of list) {
+      count++;
+      const loc = (bm.track_index > 1 ? ('Track ' + bm.track_index + ' · ') : '') + fmtClock(bm.pos_seconds || 0);
+      lines.push('- **' + loc + '** — ' + (bm.name || bm.track_name || 'Bookmark'));
+    }
+    lines.push('');
+  }
+  if (!count) { notify('No bookmarks saved yet.', true); return; }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'GDriveStream-Bookmarks.md';
+  a.click();
+}
+
+function updateMediaSession() {
+  if (!('mediaSession' in navigator) || !app.player.tracks[app.player.index]) return;
+  const tr = app.player.tracks[app.player.index];
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: tr.name || app.player.title,
+      artist: 'Google Drive Stream',
+      album: app.player.title || 'Audiobook',
+    });
+    navigator.mediaSession.setActionHandler('play', () => togglePlay());
+    navigator.mediaSession.setActionHandler('pause', () => togglePlay());
+    navigator.mediaSession.setActionHandler('seekbackward', (d) => seekRelative(-(d && d.seekOffset || getSkipSec())));
+    navigator.mediaSession.setActionHandler('seekforward', (d) => seekRelative((d && d.seekOffset || getSkipSec())));
+    navigator.mediaSession.setActionHandler('previoustrack', () => skipTrack(-1));
+    navigator.mediaSession.setActionHandler('nexttrack', () => skipTrack(1));
+    navigator.mediaSession.setActionHandler('seekto', (d) => {
+      if (d && typeof d.seekTime === 'number') { audioEl.currentTime = d.seekTime; renderPlayerUI(); }
+    });
+    if (audioEl.duration > 0 && navigator.mediaSession.setPositionState) {
+      navigator.mediaSession.setPositionState({
+        duration: audioEl.duration,
+        playbackRate: audioEl.playbackRate || 1.0,
+        position: Math.min(audioEl.duration, audioEl.currentTime || 0),
+      });
+    }
+  } catch (_) {}
+}
+
+audioEl.addEventListener('timeupdate', () => {
+  if (!app.player.seeking) renderPlayerUI();
+  const sec = Math.floor(audioEl.currentTime || 0);
+  if (sec !== app.player._lastSec) {
+    app.player._lastSec = sec;
+    snapshotCurrentPlayback();
+  }
+});
+audioEl.addEventListener('play', () => { renderPlayerUI(); updateMediaSession(); });
+audioEl.addEventListener('pause', () => {
+  app.player.pausedAt = Date.now();
+  renderPlayerUI();
+  snapshotCurrentPlayback();
+  syncAll(false);
+});
+audioEl.addEventListener('seeked', () => { renderPlayerUI(); updateMediaSession(); snapshotCurrentPlayback(); syncAll(false); });
+audioEl.addEventListener('ended', () => {
+  const tr = app.player.tracks[app.player.index];
+  if (tr) app.state.finished_audio[tr.id] = Math.floor(Date.now() / 1000);
+  if (app.player.sleepEndOfTrack) {
+    app.player.sleepEndOfTrack = false;
+    renderSleepButton();
+    if (app.player.index + 1 < app.player.tracks.length) {
+      app.player.index++;
+      snapshotCurrentPlayback();
+    }
+    saveLocalState();
+    syncAll(false);
+    notify('Sleep timer: stopped at end of track.');
+    return;
+  }
+  if (app.player.index + 1 < app.player.tracks.length) {
+    loadTrackAtIndex(app.player.index + 1, 0, true);
+    snapshotCurrentPlayback();
+    syncAll(false);
+  } else {
+    if (app.player.key) app.state.finished_audio[app.player.key] = Math.floor(Date.now() / 1000);
+    saveLocalState();
+    syncAll(false);
+    renderPlayerUI();
+    notify('Audiobook finished! Marked Done +.');
+  }
+});
+
+document.getElementById('seek_bar').addEventListener('input', (e) => {
+  app.player.seeking = true;
+  document.getElementById('time_cur').textContent = fmtClock(e.target.value);
+});
+document.getElementById('seek_bar').addEventListener('change', (e) => {
+  app.player.seeking = false;
+  audioEl.currentTime = Number(e.target.value) || 0;
+  renderPlayerUI();
+  snapshotCurrentPlayback();
+  syncAll(false);
+});
+document.getElementById('speed_bar').addEventListener('input', (e) => setSpeed(e.target.value));
+window.addEventListener('pagehide', () => { snapshotCurrentPlayback(); syncAll(false); });
+
+// ---------------- Rendering ----------------
+
+function updateConnectionPill() {
+  const el = document.getElementById('conn_pill');
+  if (app.lan && app.creds) { el.textContent = 'Kindle + Drive'; el.className = 'pill ok'; }
+  else if (app.lan) { el.textContent = 'Kindle Wi-Fi'; el.className = 'pill ok'; }
+  else if (app.creds) { el.textContent = 'Google Drive'; el.className = 'pill ok'; }
+  else { el.textContent = 'Pair Needed'; el.className = 'pill warn'; }
+
+  const det = document.getElementById('sync_status_detail');
+  const syncAge = app.player.lastSyncAt ? (Math.round((Date.now() - app.player.lastSyncAt) / 1000) + 's ago') : 'not yet this session';
+  det.textContent = (app.creds || app.lan)
+    ? ('Mode: ' + (app.lan ? 'Kindle Wi-Fi + ' : '') + (app.creds ? (app.creds.auth_mode || 'oauth') : 'LAN') + ' · Last sync: ' + syncAge)
+    : 'Not paired yet.';
+}
+
+function renderPlayerUI() {
+  const p = app.player;
+  const has = p.tracks.length > 0 && p.tracks[p.index];
+  document.getElementById('no_track_card').classList.toggle('hidden', !!has);
+  document.getElementById('player_card').classList.toggle('hidden', !has);
+  document.getElementById('sub_lists_card').classList.toggle('hidden', !has);
+  if (!has) return;
+
+  const tr = p.tracks[p.index];
+  document.getElementById('np_title').textContent = p.title || tr.name;
+  document.getElementById('np_track').textContent = 'Track ' + (p.index + 1) + '/' + p.tracks.length + ': ' + tr.name;
+  document.getElementById('np_art').textContent = (p.title || 'AB').slice(0, 2).toUpperCase();
+  const isDone = !!app.state.finished_audio[p.key];
+  document.getElementById('np_done_badge').classList.toggle('hidden', !isDone);
+  document.getElementById('btn_done').textContent = isDone ? 'Unmark Done' : 'Mark Done';
+
+  const cur = audioEl.currentTime || 0;
+  const dur = audioEl.duration || 0;
+  const bar = document.getElementById('seek_bar');
+  bar.max = dur > 0 ? Math.floor(dur) : 100;
+  if (!p.seeking) bar.value = Math.floor(cur);
+
+  document.getElementById('time_cur').textContent = fmtClock(cur);
+  document.getElementById('time_tot').textContent = dur > 0 ? fmtClock(dur) : '--:--';
+  const rem = dur > 0 ? Math.max(0, (dur - cur) / (p.speed || 1)) : 0;
+  document.getElementById('time_eta').textContent = dur > 0 ? ('-' + fmtClock(rem) + ' left @ ' + (p.speed || 1).toFixed(2) + '×') : '';
+  document.getElementById('btn_play').textContent = audioEl.paused ? 'Play' : 'Pause';
+  document.getElementById('speed_bar').value = (p.speed || 1.0).toFixed(2);
+  document.getElementById('speed_val').textContent = (p.speed || 1.0).toFixed(2) + '×';
+
+  let chText = '';
+  if (p.chapters.length) {
+    let ch = p.chapters[0], chIdx = 1;
+    for (let i = 0; i < p.chapters.length; i++) {
+      if (p.chapters[i].start <= cur + 0.5) { ch = p.chapters[i]; chIdx = i + 1; }
+    }
+    if (ch) chText = 'Ch ' + chIdx + '/' + p.chapters.length + ': ' + (ch.title || 'Chapter ' + chIdx);
+  }
+  document.getElementById('np_chapter').textContent = chText;
+  document.getElementById('np_sync_meta').textContent = p.lastSyncAt ? ('Synced ' + new Date(p.lastSyncAt).toLocaleTimeString()) : '';
+}
+
+function showSubTab(name) {
+  app.subTab = name;
+  for (const t of ['tracks', 'chapters', 'bookmarks']) {
+    document.getElementById('subtab_' + t).classList.toggle('active', t === name);
+    document.getElementById('panel_' + t).classList.toggle('hidden', t !== name);
+  }
+}
+
+function renderSubLists() {
+  const p = app.player;
+  document.getElementById('cnt_tracks').textContent = p.tracks.length;
+  document.getElementById('cnt_chapters').textContent = p.chapters.length;
+  const bms = (p.key && app.state.bookmarks[p.key]) || [];
+  document.getElementById('cnt_bookmarks').textContent = bms.length;
+
+  document.getElementById('panel_tracks').innerHTML = p.tracks.map((t, i) => {
+    const done = !!app.state.finished_audio[t.id];
+    return '<div class="list-item ' + (i === p.index ? 'active' : '') + '" onclick="loadTrackAtIndex(' + i + ',0,true)">'
+      + '<div style="min-width:0;flex:1"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (i + 1) + '. ' + esc(t.name) + '</div>'
+      + '<div class="small muted">' + (t.size ? fmtBytes(t.size) : '') + '</div></div>'
+      + (done ? '<span class="badge done">Done +</span>' : '') + '</div>';
+  }).join('') || '<div class="muted small">No tracks</div>';
+
+  document.getElementById('panel_chapters').innerHTML = p.chapters.map((c, i) =>
+    '<div class="list-item" onclick="audioEl.currentTime=' + (Number(c.start) || 0) + ';audioEl.play().catch(()=>{})">'
+    + '<span>' + (i + 1) + '. ' + esc(c.title || 'Chapter ' + (i + 1)) + '</span>'
+    + '<span class="badge">' + fmtClock(c.start) + '</span></div>'
+  ).join('') || '<div class="muted small">No embedded chapters detected for this track.</div>';
+
+  document.getElementById('panel_bookmarks').innerHTML = bms.slice().reverse().map((bm, revIdx) => {
+    const realIdx = bms.length - 1 - revIdx;
+    return '<div class="list-item" onclick="jumpBookmark(' + realIdx + ')">'
+      + '<div style="min-width:0;flex:1"><div style="font-weight:600">' + esc(bm.name || bm.track_name || 'Bookmark') + '</div>'
+      + '<div class="small muted">' + (p.tracks.length > 1 ? ('Track ' + (bm.track_index || 1) + ' · ') : '') + fmtClock(bm.pos_seconds) + '</div></div>'
+      + '<button class="btn sm danger" onclick="event.stopPropagation();deleteBookmark(' + realIdx + ')">Del</button></div>';
+  }).join('') || '<div class="muted small">No bookmarks yet. Tap + Bookmark while listening.</div>';
+}
+
+function jumpBookmark(idx) {
+  const list = app.state.bookmarks[app.player.key] || [];
+  const bm = list[idx];
+  if (!bm) return;
+  const ti = Math.max(0, (Number(bm.track_index) || 1) - 1);
+  if (ti === app.player.index) {
+    audioEl.currentTime = Number(bm.pos_seconds) || 0;
+    audioEl.play().catch(() => {});
+  } else {
+    loadTrackAtIndex(ti, Number(bm.pos_seconds) || 0, true);
+  }
+}
+
+function deleteBookmark(idx) {
+  const list = app.state.bookmarks[app.player.key] || [];
+  list.splice(idx, 1);
+  app.state.bookmarks[app.player.key] = list;
+  saveLocalState();
+  renderSubLists();
+  syncAll(false);
+}
+
+function renderRecent() {
+  const act = app.state.active;
+  const klCard = document.getElementById('kindle_live_card');
+  if (act && act.tracks && act.tracks.length) {
+    klCard.classList.remove('hidden');
+    document.getElementById('kl_title').textContent = act.title || act.track_name || 'Kindle Audiobook';
+    document.getElementById('kl_track').textContent = 'Track ' + (act.track_index || 1) + '/' + (act.track_count || act.tracks.length) + ': ' + (act.track_name || '');
+    document.getElementById('kl_pos').textContent = fmtClock(act.pos_seconds || 0);
+  } else {
+    klCard.classList.add('hidden');
+  }
+
+  const arr = Object.entries(app.state.items || {})
+    .filter(([, r]) => r && r.track_index)
+    .map(([k, r]) => Object.assign({}, r, { key: k }))
+    .sort((a, b) => (Number(b.updated_at || b.updated || 0)) - (Number(a.updated_at || a.updated || 0)));
+
+  document.getElementById('recent_list').innerHTML = arr.map((r) => {
+    const done = !!app.state.finished_audio[r.key];
+    const dev = r.device ? ('<span class="badge dev">' + esc(r.device) + '</span>') : '';
+    return '<div class="list-item" onclick=\'resumeRecent(' + JSON.stringify(r.key) + ')\'>'
+      + '<div style="min-width:0;flex:1"><div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.title || r.track_name) + '</div>'
+      + '<div class="small muted">Track ' + (r.track_index || 1) + '/' + (r.track_count || 1) + ' · ' + fmtClock(r.pos_seconds || 0) + '</div></div>'
+      + '<div style="display:flex;gap:4px;align-items:center">' + dev + (done ? '<span class="badge done">Done +</span>' : '') + '</div></div>';
+  }).join('') || '<div class="card muted small">No synced audiobooks yet. Start one from Library or tap Sync after playing on Kindle.</div>';
+}
+
+async function takeOverFromKindle() {
+  const act = app.state.active;
+  if (!act || !act.tracks) return;
+  await startAudiobook({
+    key: act.key,
+    kind: act.kind,
+    folder_id: act.folder_id,
+    title: act.title,
+    tracks: act.tracks,
+    trackIndex0: Math.max(0, (Number(act.track_index) || 1) - 1),
+    startSeconds: Math.max(0, (Number(act.pos_seconds) || 0) - 5),
+    speed: act.speed || 1.0,
+    askResume: false,
+  });
+}
+
+async function resumeRecent(key) {
+  const rec = await fetchLatestForAudiobook(key) || app.state.items[key];
+  if (!rec) return;
+  try {
+    let tracks;
+    if (rec.kind === 'folder' && rec.folder_id) {
+      tracks = await listAudioInFolder(rec.folder_id);
+    } else if (rec.track_id) {
+      tracks = [{ id: rec.track_id, name: rec.track_name || rec.title || 'Audio', is_audio: true }];
+    }
+    if (!tracks || !tracks.length) { notify('No tracks found in Drive folder.', true); return; }
+    await startAudiobook({
+      key,
+      kind: rec.kind,
+      folder_id: rec.folder_id,
+      title: rec.title,
+      tracks,
+      trackIndex0: Math.max(0, (Number(rec.track_index) || 1) - 1),
+      startSeconds: rec.pos_seconds || 0,
+      speed: rec.speed || 1.0,
+      askResume: true,
+    });
+  } catch (e) {
+    notify('Could not open audiobook: ' + e.message, true);
+  }
+}
+
+// ---------------- Library Browser ----------------
+
+async function libLoad(folderId, folderName, pushStack, searchQ) {
+  const wrap = document.getElementById('lib_items');
+  wrap.innerHTML = '<div class="card muted">Loading Drive…</div>';
+  try {
+    const items = await listFolder(folderId, searchQ);
+    if (pushStack) app.lib.stack.push({ id: folderId, name: folderName || 'Folder' });
+    app.lib.searchQuery = searchQ || '';
+    app.lib.items = items;
+    renderLibrary();
+  } catch (e) {
+    wrap.innerHTML = '<div class="banner err">' + esc(e.message) + '</div>';
+  }
+}
+
+function renderLibrary() {
+  const top = app.lib.stack[app.lib.stack.length - 1];
+  document.getElementById('lib_crumb').textContent = app.lib.searchQuery ? ('Search: ' + app.lib.searchQuery) : (top ? top.name : 'Google Drive');
+  document.getElementById('lib_back_btn').disabled = !app.lib.searchQuery && app.lib.stack.length <= 1;
+
+  const audioTracks = app.lib.items.filter((i) => i.is_audio);
+  document.getElementById('lib_play_folder_wrap').classList.toggle('hidden', audioTracks.length === 0 || !!app.lib.searchQuery);
+  document.getElementById('btn_play_folder').textContent = 'Play Folder as Audiobook (' + audioTracks.length + ' tracks)';
+
+  const shown = app.lib.items.filter((i) => i.is_folder || i.is_audio);
+  document.getElementById('lib_items').innerHTML = shown.map((it, idx) => {
+    const done = !!app.state.finished_audio[it.id];
+    const sub = it.is_folder ? 'Folder' : (it.ext.toUpperCase() + (it.size ? ' · ' + fmtBytes(it.size) : ''));
+    return '<div class="list-item" onclick="libTap(' + idx + ')">'
+      + '<div style="min-width:0;flex:1"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (it.is_folder ? '[DIR] ' : '') + esc(it.name) + '</div>'
+      + '<div class="small muted">' + sub + '</div></div>'
+      + (done ? '<span class="badge done">Done +</span>' : '') + '</div>';
+  }).join('') || '<div class="card muted small">No audiobook files or folders here.</div>';
+}
+
+function libTap(filteredIdx) {
+  const shown = app.lib.items.filter((i) => i.is_folder || i.is_audio);
+  const it = shown[filteredIdx];
+  if (!it) return;
+  if (it.is_folder) {
+    libLoad(it.id, it.name, true, '');
+    return;
+  }
+  const top = app.lib.stack[app.lib.stack.length - 1];
+  const folderTracks = app.lib.items.filter((x) => x.is_audio);
+  if (!app.lib.searchQuery && folderTracks.length > 1 && top) {
+    const startIdx = Math.max(0, folderTracks.findIndex((x) => x.id === it.id));
+    startAudiobook({
+      key: top.id, kind: 'folder', folder_id: top.id, title: top.name,
+      tracks: folderTracks, trackIndex0: startIdx, askResume: true,
+    });
+  } else {
+    startAudiobook({
+      key: it.id, kind: 'file', title: it.name,
+      tracks: [it], trackIndex0: 0, askResume: true,
+    });
+  }
+}
+
+function playCurrentFolder() {
+  const top = app.lib.stack[app.lib.stack.length - 1];
+  const tracks = app.lib.items.filter((x) => x.is_audio);
+  if (!top || !tracks.length) return;
+  startAudiobook({ key: top.id, kind: 'folder', folder_id: top.id, title: top.name, tracks, trackIndex0: 0, askResume: true });
+}
+
+function libGoUp() {
+  if (app.lib.searchQuery) {
+    const top = app.lib.stack[app.lib.stack.length - 1];
+    if (top) libLoad(top.id, top.name, false, '');
+    return;
+  }
+  if (app.lib.stack.length > 1) {
+    app.lib.stack.pop();
+    const top = app.lib.stack[app.lib.stack.length - 1];
+    libLoad(top.id, top.name, false, '');
+  }
+}
+
+function libOpenQuick(which) {
+  const c = app.creds || {};
+  app.lib.stack = [];
+  if (which === 'audio' && c.audio_folder_id) {
+    libLoad(c.audio_folder_id, c.audio_folder_name || 'Audiobooks', true, '');
+  } else {
+    libLoad(c.root_folder_id || 'root', c.root_folder_name || 'My Drive', true, '');
+  }
+}
+
+function libRunSearch() {
+  const q = document.getElementById('lib_search').value.trim();
+  if (q) libLoad('', '', false, q);
+}
+
+// ---------------- Navigation & Pairing ----------------
+
+function switchView(name) {
+  for (const v of ['player', 'continue', 'library', 'settings']) {
+    document.getElementById('view_' + v).classList.toggle('hidden', v !== name);
+    document.getElementById('nav_' + v).classList.toggle('active', v === name);
+  }
+  if (name === 'library' && app.lib.stack.length === 0 && (app.creds || app.lan)) {
+    libOpenQuick(app.creds && app.creds.audio_folder_id ? 'audio' : 'root');
+  }
+  if (name === 'continue') renderRecent();
+}
+
+async function pairFromKindleUrl() {
+  const raw = document.getElementById('kindle_url_in').value.trim();
+  try {
+    const u = new URL(raw.includes('://') ? raw : ('http://' + raw));
+    const pin = u.searchParams.get('pin') || '';
+    const base = u.origin;
+    const r = await fetch(base + '/api/pairing?pin=' + encodeURIComponent(pin));
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'Pairing failed');
+    app.lan = { base, pin };
+    app.creds = d.pairing;
+    saveLocalCreds();
+    const st = await fetch(base + '/api/state?pin=' + encodeURIComponent(pin)).then((x) => x.json());
+    if (st && st.ok) mergeRemoteState(st);
+    updateConnectionPill();
+    renderRecent();
+    notify('Paired with Kindle!');
+    switchView('continue');
+  } catch (e) {
+    notify('Could not pair with Kindle: ' + e.message, true);
+  }
+}
+
+function handleAuthFile(inp) {
+  if (!inp.files || !inp.files[0]) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const d = JSON.parse(r.result);
+      const sec = d.installed || d.web || d;
+      if (d.refresh_token) {
+        app.creds = {
+          auth_mode: d.auth_mode || 'oauth',
+          client_id: sec.client_id || d.client_id || '',
+          client_secret: sec.client_secret || d.client_secret || '',
+          refresh_token: d.refresh_token,
+          root_folder_id: d.root_folder_id || 'root',
+          sync_progress_to_drive: d.sync_progress_to_drive !== false,
+        };
+        saveLocalCreds();
+        updateConnectionPill();
+        syncAll(true);
+        switchView('continue');
+      } else if (sec.client_id) {
+        document.getElementById('cid_in').value = sec.client_id;
+        document.getElementById('csec_in').value = sec.client_secret || '';
+        notify('Loaded OAuth client ID! Tap "1. Google Sign-In" to authorize.');
+      }
+    } catch (e) { notify('Invalid JSON: ' + e.message, true); }
+  };
+  r.readAsText(inp.files[0]);
+}
+
+async function startPhoneOAuth() {
+  const cid = document.getElementById('cid_in').value.trim();
+  if (!cid) { notify('Enter OAuth Client ID or load client_secret_*.json first.', true); return; }
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  app.oauthVerifier = '';
+  for (let i = 0; i < 64; i++) app.oauthVerifier += chars.charAt(Math.floor(Math.random() * chars.length));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(app.oauthVerifier));
+  const chal = btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: cid,
+    redirect_uri: 'http://127.0.0.1:1/callback',
+    response_type: 'code',
+    scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata',
+    access_type: 'offline',
+    prompt: 'consent',
+    code_challenge: chal,
+    code_challenge_method: 'S256',
+  }).toString();
+  window.open(url, '_blank');
+  notify('Approve in Google, then paste the redirected 127.0.0.1 URL and tap "2. Complete Sign-In".');
+}
+
+async function finishPhoneOAuth() {
+  const cid = document.getElementById('cid_in').value.trim();
+  const csec = document.getElementById('csec_in').value.trim();
+  const raw = document.getElementById('cb_url_in').value.trim();
+  const m = raw.match(/[?&]code=([^&]+)/);
+  const code = m ? decodeURIComponent(m[1]) : raw;
+  if (!cid || !code) { notify('Paste redirected URL first.', true); return; }
+  try {
+    const params = new URLSearchParams({
+      client_id: cid, code, code_verifier: app.oauthVerifier,
+      grant_type: 'authorization_code', redirect_uri: 'http://127.0.0.1:1/callback',
+    });
+    if (csec) params.set('client_secret', csec);
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params.toString(),
+    });
+    const tok = await res.json();
+    if (!res.ok || !tok.refresh_token) throw new Error(tok.error_description || tok.error || 'No refresh_token returned');
+    app.creds = {
+      auth_mode: 'oauth', client_id: cid, client_secret: csec,
+      refresh_token: tok.refresh_token, access_token: tok.access_token,
+      token_expires_at: Math.floor(Date.now() / 1000) + Math.max(60, (Number(tok.expires_in) || 3600) - 60),
+      root_folder_id: 'root', sync_progress_to_drive: true,
+    };
+    saveLocalCreds();
+    updateConnectionPill();
+    await syncAll(true);
+    switchView('continue');
+  } catch (e) { notify('Sign-in failed: ' + e.message, true); }
+}
+
+function resetPairing() {
+  app.creds = null; app.lan = null;
+  saveLocalCreds();
+  updateConnectionPill();
+  notify('Cleared phone credentials.');
+}
+
+// ---------------- Boot ----------------
+
+(function boot() {
+  initServiceWorker();
+  try {
+    const p = JSON.parse(localStorage.getItem(STORE_PREFS) || 'null');
+    if (p) app.prefs = Object.assign(app.prefs, p);
+  } catch (_) {}
+  document.getElementById('pref_skip').value = String(app.prefs.skip_seconds || 30);
+  document.getElementById('pref_smart_rewind').checked = app.prefs.smart_rewind !== false;
+  document.getElementById('btn_back').textContent = '-' + getSkipSec() + 's';
+  document.getElementById('btn_fwd').textContent = '+' + getSkipSec() + 's';
+
+  try {
+    const st = JSON.parse(localStorage.getItem(STORE_STATE) || 'null');
+    if (st) app.state = Object.assign(app.state, st);
+  } catch (_) {}
+  try {
+    const c = JSON.parse(localStorage.getItem(STORE_CREDS) || 'null');
+    if (c) app.creds = c;
+  } catch (_) {}
+
+  // Pairing via URL hash (#pair=...) — never sent over network to static host
+  if (location.hash && location.hash.startsWith('#pair=')) {
+    try {
+      const jsonStr = b64UrlDecodeUtf8(location.hash.slice(6));
+      const paired = JSON.parse(jsonStr);
+      if (paired && (paired.refresh_token || paired.api_key)) {
+        app.creds = paired;
+        saveLocalCreds();
+        history.replaceState(null, '', location.pathname + location.search);
+        notify('Phone paired with your Kindle Drive account!');
+      }
+    } catch (e) { notify('Invalid pairing QR payload: ' + e.message, true); }
+  }
+
+  // Boot from Kindle LAN server if served directly by Kindle
+  if (window.__GDS_KINDLE_BOOT__) {
+    const b = window.__GDS_KINDLE_BOOT__;
+    app.lan = { base: location.origin, pin: b.pin };
+    if (b.pairing) { app.creds = b.pairing; saveLocalCreds(); }
+    if (b.state) mergeRemoteState(b.state);
+    if (b.pwa_url) {
+      document.getElementById('pwa_promo').classList.remove('hidden');
+      document.getElementById('pwa_promo_link').href = b.pwa_url;
+    }
+  }
+
+  updateConnectionPill();
+  renderRecent();
+  if (app.creds && app.creds.audio_folder_id) {
+    document.getElementById('btn_lib_audio').classList.remove('hidden');
+  } else {
+    document.getElementById('btn_lib_audio').classList.add('hidden');
+  }
+
+  if (app.creds || app.lan) {
+    switchView('continue');
+    syncAll(false);
+  } else {
+    switchView('settings');
+  }
+
+  autoSyncTimer = setInterval(() => {
+    if (!audioEl.paused) { snapshotCurrentPlayback(); syncAll(false); }
+  }, 20000);
+})();
+</script>
+</body>
+</html>

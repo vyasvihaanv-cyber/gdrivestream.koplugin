@@ -367,7 +367,7 @@ function startGoogleOAuth() {
     client_id: cid,
     redirect_uri: _redirectUri,
     response_type: 'code',
-    scope: 'https://www.googleapis.com/auth/drive.readonly',
+    scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata',
     access_type: 'offline',
     prompt: 'consent',
     code_challenge: challenge,
@@ -398,7 +398,8 @@ function finishGoogleOAuth() {
       code_verifier: _verifier,
       redirect_uri: _redirectUri,
       folder_url: document.getElementById('folder_url').value,
-      max_ram_mb: parseInt(document.getElementById('max_ram_mb').value, 10) || 24
+      max_ram_mb: parseInt(document.getElementById('max_ram_mb').value, 10) || 24,
+      sync_progress_to_drive: true
     })
   }).then(function(r) { return r.json(); }).then(function(res) {
     if (res && res.ok) {
@@ -484,6 +485,11 @@ function WebSetup:_handleRequest(method, path, headers, body)
         tokens.auth_mode = Config.AUTH_MODES.OAUTH
         tokens.folder_url = payload.folder_url
         tokens.max_ram_mb = payload.max_ram_mb
+        if payload.sync_progress_to_drive ~= nil then
+            tokens.sync_progress_to_drive = payload.sync_progress_to_drive ~= false
+        else
+            tokens.sync_progress_to_drive = true
+        end
         local applied, aerr = self.config:applyCredentialsTable(tokens)
         if not applied then
             return "400 Bad Request", "application/json", json.encode({ error = aerr })

@@ -106,10 +106,15 @@ def test_packaging():
         "gdrivestream.koplugin/gds_api.lua",
         "gdrivestream.koplugin/gds_progress.lua",
         "gdrivestream.koplugin/gds_web_setup.lua",
+        "gdrivestream.koplugin/gds_phone_companion.lua",
+        "gdrivestream.koplugin/phone_player.html",
         "gdrivestream.koplugin/gds_browser.lua",
         "gdrivestream.koplugin/gds_library_hook.lua",
     ):
         assert required in names, f"Missing from plugin ZIP: {required}"
+    for pwa_file in ("index.html", "sw.js", "manifest.json"):
+        p = os.path.join(PROJECT_ROOT, "docs", pwa_file)
+        assert os.path.isfile(p) and os.path.getsize(p) > 0, f"Missing docs/{pwa_file}"
     print(f"  [OK] {plugin_zip} verified ({len(names)} entries, clean top-level gdrivestream.koplugin/)")
 
 

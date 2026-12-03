@@ -150,6 +150,14 @@ KOReader has no audio decoder or speaker driver, and Kindles have no internal sp
 
 ---
 
+### Listening on Your Phone & Two-Way Kindle Sync
+
+1. Open **Tools → Google Drive Stream → Phone Player & Sync (Wi-Fi + QR)…** on your Kindle.
+2. **At home on the same Wi-Fi:** Scan **Show QR: Listen on Same Wi-Fi** (or open `http://<kindle-ip>:8776/?pin=...`) on iPhone/Android to browse Drive folders, stream audio (`HTTP 206 Range`, zero Kindle flash writes), take over what's playing on Kindle, and 2-way sync listening positions, bookmarks, playback speed, and `Done +` finished badges.
+3. **Away from home (anywhere via Google Drive):** Enable **GitHub Pages** (`Settings → Pages → Deploy from a branch: main /docs`) on your fork/repo, then scan **Show QR: Pair Phone for Anywhere (PWA)** (`https://<user>.github.io/<repo>/#pair=...`). The pairing payload lives only in the URL `#` fragment (never sent to GitHub), stores in your phone browser's `localStorage`, streams directly from Google Drive API via [`docs/sw.js`](docs/sw.js), supports lock-screen MediaSession controls, and syncs positions, bookmarks, and finished state through Google Drive's hidden `appDataFolder` (`gdrivestream_audio_index.json` + per-audiobook snapshots).
+
+---
+
 ### Step 5: Bind Touch Gestures (Optional)
 
 In KOReader, go to **⚙ Settings → Taps and gestures → Gesture manager** (or QuickMenu) and bind any of these 6 actions:

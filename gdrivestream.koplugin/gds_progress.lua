@@ -313,27 +313,254 @@ function ProgressStore:purgeEphemeralSidecar(ram_path)
     end)
 end
 
---- Sync an audiobook progress record (`pos_seconds`, `track_index`, etc.) to Drive appDataFolder.
-function ProgressStore:syncAudioProgress(key, rec)
+local AUDIO_INDEX_FILE = "gdrivestream_audio_index.json"
+
+function ProgressStore:mergeAudioBookmarks(key, remote_list)
+    if not key or key == "" or type(remote_list) ~= "table" or #remote_list == 0 then
+        return self.config and self.config.getAudioBookmarks and self.config:getAudioBookmarks(key) or {}, 0
+    end
+    local existing = (self.config and self.config.getAudioBookmarks and self.config:getAudioBookmarks(key)) or {}
+    local by_sig = {}
+    local merged = {}
+
+    local function sigOf(bm)
+        local tidx = tonumber(bm.track_index) or 1
+        local pos = math.floor(tonumber(bm.pos_seconds) or 0)
+        return tostring(tidx) .. "|" .. tostring(pos)
+    end
+
+    for _, bm in ipairs(existing) do
+        if type(bm) == "table" then
+            local cp = deepCopy(bm)
+            local sig = sigOf(cp)
+            by_sig[sig] = #merged + 1
+            merged[#merged + 1] = cp
+        end
+    end
+
+    local added = 0
+    for _, bm in ipairs(remote_list) do
+        if type(bm) == "table" and (bm.pos_seconds ~= nil or bm.track_index ~= nil) then
+            local cp = deepCopy(bm)
+            cp.track_index = tonumber(cp.track_index) or 1
+            cp.pos_seconds = math.floor(tonumber(cp.pos_seconds) or 0)
+            cp.created_at = tonumber(cp.created_at) or os.time()
+            local sig = sigOf(cp)
+            local idx = by_sig[sig]
+            if not idx then
+                by_sig[sig] = #merged + 1
+                merged[#merged + 1] = cp
+                added = added + 1
+            else
+                local cur = merged[idx]
+                if (not cur.name or cur.name == "") and cp.name and cp.name ~= "" then
+                    cur.name = cp.name
+                    added = added + 1
+                end
+            end
+        end
+    end
+
+    if added > 0 and self.config then
+        table.sort(merged, function(a, b)
+            return (tonumber(a.created_at) or 0) < (tonumber(b.created_at) or 0)
+        end)
+        while #merged > 50 do
+            table.remove(merged, 1)
+        end
+        local all = self.config:get("audio_bookmarks")
+        if type(all) ~= "table" then
+            all = {}
+        end
+        all[key] = merged
+        self.config:set("audio_bookmarks", all)
+    end
+    return merged, added
+end
+
+function ProgressStore:buildAudioSyncPayload()
+    local items = {}
+    local raw_prog = self.config and self.config:get("audio_progress")
+    if type(raw_prog) == "table" then
+        for k, v in pairs(raw_prog) do
+            if type(v) == "table" and v.track_index then
+                local cp = deepCopy(v)
+                cp.key = cp.key or k
+                items[k] = cp
+            end
+        end
+    end
+    local bookmarks = {}
+    local raw_bm = self.config and self.config:get("audio_bookmarks")
+    if type(raw_bm) == "table" then
+        for k, list in pairs(raw_bm) do
+            if type(list) == "table" and #list > 0 then
+                bookmarks[k] = deepCopy(list)
+            end
+        end
+    end
+    local finished = {}
+    local raw_fin = self.config and self.config:get("finished_audio")
+    if type(raw_fin) == "table" then
+        for id, ts in pairs(raw_fin) do
+            finished[id] = tonumber(ts) or os.time()
+        end
+    end
+    return {
+        updated_at = os.time(),
+        items = items,
+        bookmarks = bookmarks,
+        finished_audio = finished,
+    }
+end
+
+function ProgressStore:mergeRemoteAudioState(payload)
+    local stats = { updated = 0, bookmarks = 0, finished = 0 }
+    if not self.config or type(payload) ~= "table" then
+        return stats
+    end
+
+    local function applyItem(k, rec)
+        if not k or k == "" or type(rec) ~= "table" then
+            return
+        end
+        if type(rec.bookmarks) == "table" and #rec.bookmarks > 0 then
+            local _, n = self:mergeAudioBookmarks(k, rec.bookmarks)
+            stats.bookmarks = stats.bookmarks + n
+        end
+        if rec.finished and self.config.markAudioFinished and not self.config:isAudioFinished(k) then
+            self.config:markAudioFinished(k)
+            stats.finished = stats.finished + 1
+        end
+        if type(rec.finished_tracks) == "table" and self.config.markAudioFinished then
+            for tid, val in pairs(rec.finished_tracks) do
+                if val and not self.config:isAudioFinished(tid) then
+                    self.config:markAudioFinished(tid)
+                    stats.finished = stats.finished + 1
+                end
+            end
+        end
+        if rec.track_index then
+            local local_rec = self.config.getAudioProgress and self.config:getAudioProgress(k) or nil
+            local remote_ts = tonumber(rec.updated_at or rec.updated) or 0
+            local local_ts = local_rec and tonumber(local_rec.updated_at or local_rec.updated) or 0
+            if remote_ts > local_ts then
+                local cp = deepCopy(rec)
+                cp.bookmarks = nil
+                cp.finished = nil
+                cp.finished_tracks = nil
+                self.config:saveAudioProgress(k, cp)
+                stats.updated = stats.updated + 1
+            end
+        end
+    end
+
+    local items = payload.items
+    if type(items) == "table" then
+        if #items > 0 then
+            for _, rec in ipairs(items) do
+                if type(rec) == "table" and rec.key then
+                    applyItem(rec.key, rec)
+                end
+            end
+        else
+            for k, rec in pairs(items) do
+                applyItem(k, rec)
+            end
+        end
+    end
+
+    if type(payload.bookmarks) == "table" then
+        for k, list in pairs(payload.bookmarks) do
+            if type(list) == "table" and #list > 0 then
+                local _, n = self:mergeAudioBookmarks(k, list)
+                stats.bookmarks = stats.bookmarks + n
+            end
+        end
+    end
+
+    if type(payload.finished_audio) == "table" and self.config.markAudioFinished then
+        for id, ts in pairs(payload.finished_audio) do
+            if ts and not self.config:isAudioFinished(id) then
+                self.config:markAudioFinished(id)
+                stats.finished = stats.finished + 1
+            end
+        end
+    end
+
+    return stats
+end
+
+--- Pull unified audiobook index (all recent items, bookmarks, finished flags) from Drive appDataFolder.
+function ProgressStore:pullAudioIndex()
+    if not self.config or not self.config:get("sync_progress_to_drive") or not self.api then
+        return nil, "Drive sync disabled"
+    end
+    local remote, err = self.api:readAppDataJson(AUDIO_INDEX_FILE)
+    if type(remote) ~= "table" then
+        return nil, err
+    end
+    return self:mergeRemoteAudioState(remote)
+end
+
+--- Pull remote index updates, then write merged audiobook index to Drive appDataFolder.
+function ProgressStore:syncAudioIndex()
+    if not self.config or not self.config:get("sync_progress_to_drive") or not self.api then
+        return false, "Drive sync disabled"
+    end
+    pcall(function() self:pullAudioIndex() end)
+    local payload = self:buildAudioSyncPayload()
+    local ok, err = self.api:writeAppDataJson(AUDIO_INDEX_FILE, payload)
+    if not ok then
+        logger.warn("GDriveStream: Failed to sync audiobook index:", err)
+        return false, err
+    end
+    return true
+end
+
+--- Sync an audiobook progress record (`pos_seconds`, `track_index`, bookmarks, finished) to Drive appDataFolder.
+function ProgressStore:syncAudioProgress(key, rec, opts)
     if not key or key == "" or type(rec) ~= "table" then
         return false, "Invalid audio progress payload"
     end
     if not self.config:get("sync_progress_to_drive") or not self.api then
         return false, "Drive sync disabled"
     end
+    opts = opts or {}
     local payload = deepCopy(rec)
     payload.key = key
+    payload.device = payload.device or "kindle"
     payload.updated_at = tonumber(payload.updated_at or payload.updated) or os.time()
+    if self.config.getAudioBookmarks then
+        local bms = self.config:getAudioBookmarks(key)
+        if type(bms) == "table" and #bms > 0 then
+            payload.bookmarks = deepCopy(bms)
+        end
+    end
+    if self.config.isAudioFinished and self.config:isAudioFinished(key) then
+        payload.finished = true
+    end
     local remote_name = "gdrivestream_audio_" .. safeFileId(key) .. ".json"
     local ok, err = self.api:writeAppDataJson(remote_name, payload)
     if not ok then
         logger.warn("GDriveStream: Failed to sync audiobook progress:", err)
         return false, err
     end
+    if not opts.skip_index then
+        pcall(function()
+            local idx_ok = true
+            local remote_idx = self.api:readAppDataJson(AUDIO_INDEX_FILE)
+            if type(remote_idx) == "table" then
+                self:mergeRemoteAudioState(remote_idx)
+            end
+            idx_ok = self.api:writeAppDataJson(AUDIO_INDEX_FILE, self:buildAudioSyncPayload())
+            return idx_ok
+        end)
+    end
     return true
 end
 
---- Fetch newer audiobook progress from Drive appDataFolder if available.
+--- Fetch newer audiobook progress (and merge bookmarks/finished state) from Drive appDataFolder.
 -- Returns latest_rec, updated_from_remote_bool.
 function ProgressStore:fetchAudioProgress(key, local_rec)
     if not key or key == "" or not self.config:get("sync_progress_to_drive") or not self.api then
@@ -341,16 +568,28 @@ function ProgressStore:fetchAudioProgress(key, local_rec)
     end
     local remote_name = "gdrivestream_audio_" .. safeFileId(key) .. ".json"
     local remote = self.api:readAppDataJson(remote_name)
-    if type(remote) ~= "table" or not remote.track_index then
+    if type(remote) ~= "table" then
+        return local_rec, false
+    end
+    if type(remote.bookmarks) == "table" and #remote.bookmarks > 0 then
+        self:mergeAudioBookmarks(key, remote.bookmarks)
+    end
+    if remote.finished and self.config and self.config.markAudioFinished then
+        self.config:markAudioFinished(key)
+    end
+    if not remote.track_index then
         return local_rec, false
     end
     local remote_ts = tonumber(remote.updated_at or remote.updated) or 0
     local local_ts = local_rec and tonumber(local_rec.updated_at or local_rec.updated) or 0
     if remote_ts > local_ts then
+        local clean = deepCopy(remote)
+        clean.bookmarks = nil
+        clean.finished = nil
         if self.config and self.config.saveAudioProgress then
-            self.config:saveAudioProgress(key, remote)
+            self.config:saveAudioProgress(key, clean)
         end
-        return remote, true
+        return clean, true
     end
     return local_rec, false
 end
