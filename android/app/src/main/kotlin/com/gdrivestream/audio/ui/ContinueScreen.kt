@@ -1,8 +1,10 @@
 package com.gdrivestream.audio.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,74 +13,163 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gdrivestream.audio.data.NaturalSort
+import java.util.Locale
 
 @Composable
 fun ContinueScreen(
     ui: MainUiState,
     vm: PlayerControllerViewModel,
+    onScanQr: () -> Unit,
+    onPickLocalAudio: () -> Unit,
 ) {
     val scroll = rememberScrollState()
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(scroll),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ui.kindleLive?.let { kl ->
-            GdsCard(borderColor = GdsColors.Accent) {
+            GdsCard(borderColor = GdsColors.Accent, containerColor = Color(0xFF141D2F)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DeviceBadge("Playing on Kindle")
-                    Text(NaturalSort.formatClock(kl.posSeconds), fontSize = 12.sp, color = GdsColors.TextMuted)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(GdsColors.Green),
+                        )
+                        StatusBadge(
+                            text = "LIVE ON KINDLE",
+                            textColor = GdsColors.GreenText,
+                            bgColor = GdsColors.GreenBg,
+                            borderColor = GdsColors.GreenBorder,
+                        )
+                        if (kotlin.math.abs(kl.speed - 1.0) >= 0.01) {
+                            StatusBadge(text = "%.2f×".format(Locale.US, kl.speed))
+                        }
+                    }
+                    Text(
+                        text = NaturalSort.formatClock(kl.posSeconds),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = GdsColors.Accent,
+                    )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(kl.title.ifBlank { kl.trackName }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text(
-                    text = "Track ${kl.trackIndex}/${kl.trackCount}: ${kl.trackName}",
-                    fontSize = 13.sp,
-                    color = GdsColors.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+
                 Spacer(Modifier.height(10.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BookCoverArt(title = kl.title.ifBlank { kl.trackName }, size = 54.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = kl.title.ifBlank { kl.trackName },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            color = GdsColors.TextPrimary,
+                        )
+                        Text(
+                            text = "Track ${kl.trackIndex}/${kl.trackCount} · ${kl.trackName}",
+                            fontSize = 12.sp,
+                            color = GdsColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (kl.durationSeconds != null && kl.durationSeconds > 0L) {
+                    val progress = (kl.posSeconds.toFloat() / kl.durationSeconds.toFloat()).coerceIn(0f, 1f)
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
+                        color = GdsColors.Accent,
+                        trackColor = GdsColors.CardAlt,
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = { vm.takeOverFromKindle() },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("Take Over on Phone")
+                    Icon(Icons.Default.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Take Over on Phone", fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Continue Listening", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Column {
+                Text(
+                    text = "Continue Listening",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = GdsColors.TextPrimary,
+                )
+                if (ui.lastSyncAtMillis > 0L) {
+                    Text(
+                        text = ui.syncStatusText,
+                        fontSize = 11.sp,
+                        color = GdsColors.TextMuted,
+                    )
+                }
+            }
             OutlinedButton(
                 onClick = { vm.syncAll(interactive = true) },
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, GdsColors.Border),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
+                Icon(Icons.Default.Sync, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
                 Text("Pull Latest", fontSize = 12.sp, color = GdsColors.TextPrimary)
             }
         }
@@ -86,45 +177,144 @@ fun ContinueScreen(
         if (ui.recentBooks.isEmpty()) {
             GdsCard {
                 Text(
-                    text = "No synced audiobooks yet. Start one from Library or tap Sync after playing on Kindle.",
+                    text = "Your shelf is ready",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = GdsColors.TextPrimary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Pick an audiobook from your Google Drive library, or link your Kindle to sync playback position automatically.",
                     color = GdsColors.TextMuted,
                     fontSize = 13.sp,
+                    lineHeight = 19.sp,
                 )
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = { vm.selectTab(MainTab.LIBRARY) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Browse Google Drive Library", fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onScanQr,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Link Kindle", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    }
+                    OutlinedButton(
+                        onClick = onPickLocalAudio,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                    ) {
+                        Icon(Icons.Default.AudioFile, contentDescription = null, tint = GdsColors.TextMuted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Local File", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    }
+                }
             }
         } else {
             ui.recentBooks.forEach { rec ->
                 val isDone = ui.finishedIds.contains(rec.key)
+                val isLoadedNow = ui.activeKey == rec.key && ui.playlist.isNotEmpty()
+                val titleText = rec.title.ifBlank { rec.trackName }
+                val progress = if (rec.durationSeconds != null && rec.durationSeconds > 0L) {
+                    (rec.posSeconds.toFloat() / rec.durationSeconds.toFloat()).coerceIn(0f, 1f)
+                } else null
+
                 GdsCard(
-                    modifier = Modifier.clickable { vm.resumeRecent(rec) },
+                    borderColor = if (isLoadedNow) GdsColors.Accent else GdsColors.Border,
+                    containerColor = if (isLoadedNow) Color(0xFF151E30) else GdsColors.Card,
+                    modifier = Modifier.clickable {
+                        if (isLoadedNow) vm.selectTab(MainTab.PLAYER) else vm.resumeRecent(rec)
+                    },
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        BookCoverArt(
+                            title = titleText,
+                            size = 54.dp,
+                            isActive = isLoadedNow && ui.isPlaying,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = rec.title.ifBlank { rec.trackName },
+                                text = titleText,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                color = GdsColors.TextPrimary,
                             )
-                            Spacer(Modifier.height(2.dp))
+                            val timeMeta = buildString {
+                                append("Track ${rec.trackIndex}/${rec.trackCount}")
+                                append(" · ${NaturalSort.formatClock(rec.posSeconds)}")
+                                if (rec.durationSeconds != null && rec.durationSeconds > 0L) {
+                                    append(" / ${NaturalSort.formatClock(rec.durationSeconds)}")
+                                }
+                            }
                             Text(
-                                text = "Track ${rec.trackIndex}/${rec.trackCount} · ${NaturalSort.formatClock(rec.posSeconds)}",
+                                text = timeMeta,
                                 fontSize = 12.sp,
                                 color = GdsColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (rec.device.isNotBlank()) DeviceBadge(rec.device)
+                                if (kotlin.math.abs(rec.speed - 1.0) >= 0.01) {
+                                    StatusBadge(text = "%.2f×".format(Locale.US, rec.speed))
+                                }
+                                if (isDone) DoneBadge()
+                            }
                         }
                         Spacer(Modifier.width(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (rec.device.isNotBlank()) DeviceBadge(rec.device)
-                            if (isDone) DoneBadge()
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (isLoadedNow) GdsColors.Accent else GdsColors.CardAlt)
+                                .clickable {
+                                    if (isLoadedNow) vm.togglePlayPause() else vm.resumeRecent(rec)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Resume",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
+                    }
+
+                    if (progress != null) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                            color = if (isDone) GdsColors.Green else GdsColors.Accent,
+                            trackColor = GdsColors.CardAlt,
+                        )
                     }
                 }
             }
         }
+        Spacer(Modifier.height(6.dp))
     }
 }

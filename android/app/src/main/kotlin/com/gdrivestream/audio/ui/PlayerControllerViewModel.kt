@@ -46,7 +46,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 
-enum class MainTab { PLAYER, CONTINUE, LIBRARY, SETTINGS }
+enum class MainTab { CONTINUE, LIBRARY, PLAYER }
 enum class PlayerSubTab { TRACKS, CHAPTERS, BOOKMARKS }
 
 data class FolderStackEntry(val id: String, val name: String)
@@ -54,7 +54,8 @@ data class FolderStackEntry(val id: String, val name: String)
 data class BannerMessage(val text: String, val isError: Boolean = false)
 
 data class MainUiState(
-    val activeTab: MainTab = MainTab.SETTINGS,
+    val activeTab: MainTab = MainTab.CONTINUE,
+    val isSettingsOpen: Boolean = false,
     val subTab: PlayerSubTab = PlayerSubTab.TRACKS,
     val banner: BannerMessage? = null,
     val creds: DriveCreds? = null,
@@ -154,7 +155,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 if (st.activeKey != null) markIdFinished(st.activeKey, sync = false)
                 app.persistSyncState()
                 syncAll(interactive = false)
-                showBanner("Audiobook finished! Marked Done +.")
+                showBanner("Audiobook finished! Marked Done ✓.")
             }
             refreshFromController()
         }
@@ -166,20 +167,25 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
 
     init {
         val hasConn = app.currentCreds != null || app.currentLan != null
+        val hasHistory = synchronized(app.syncStateLock) {
+            app.syncState.items.isNotEmpty() || app.syncState.activeKindle != null
+        }
         val oauthCfg = app.prefsStore.loadOAuthAppConfig()
         val sha1 = ApkSignatureHelper.getSigningSha1(app)
         val builtInPublisher = com.gdrivestream.audio.BuildConfig.GDS_DEFAULT_WEB_CLIENT_ID.isNotBlank()
-        val initialTab = when (app.currentCreds?.authMode) {
+        val initialAuthTab = when (app.currentCreds?.authMode) {
             "api_key" -> "api_key"
             else -> if (oauthCfg.webClientId.isNotBlank() || oauthCfg.desktopClientId.isBlank()) "native_google" else "oauth"
         }
+        val startTab = if (hasConn && !hasHistory) MainTab.LIBRARY else MainTab.CONTINUE
         _uiState.update {
             it.copy(
                 creds = app.currentCreds,
                 lan = app.currentLan,
                 prefs = app.currentUserPrefs,
-                activeTab = if (hasConn) MainTab.CONTINUE else MainTab.SETTINGS,
-                authModeTab = initialTab,
+                activeTab = startTab,
+                isSettingsOpen = false,
+                authModeTab = initialAuthTab,
                 hasBuiltInPublisherClient = builtInPublisher,
                 webClientIdInput = oauthCfg.webClientId,
                 webClientSecretInput = oauthCfg.webClientSecret,
@@ -192,6 +198,9 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             )
         }
         rebuildStateLists()
+        if (startTab == MainTab.LIBRARY) {
+            openQuickFolder(if (!app.currentCreds?.audioFolderId.isNullOrBlank()) "audio" else "root")
+        }
         connectController()
         startTicker()
         viewModelScope.launch {
@@ -276,13 +285,34 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         _uiState.update { it.copy(banner = null) }
     }
 
+    fun openSettings() {
+        _uiState.update { it.copy(isSettingsOpen = true) }
+    }
+
+    fun closeSettings() {
+        _uiState.update { it.copy(isSettingsOpen = false) }
+    }
+
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(activeTab = tab) }
+        _uiState.update { it.copy(activeTab = tab, isSettingsOpen = false) }
         if (tab == MainTab.LIBRARY && _uiState.value.libStack.isEmpty() && (app.currentCreds != null || app.currentLan != null)) {
             openQuickFolder(if (!app.currentCreds?.audioFolderId.isNullOrBlank()) "audio" else "root")
         }
         if (tab == MainTab.CONTINUE) {
             rebuildStateLists()
+        }
+    }
+
+    private fun enterWorkspaceAfterSignIn(creds: DriveCreds?) {
+        val hasHistory = synchronized(app.syncStateLock) {
+            app.syncState.items.isNotEmpty() || app.syncState.activeKindle != null
+        }
+        if (hasHistory) {
+            _uiState.update { it.copy(activeTab = MainTab.CONTINUE, isSettingsOpen = false) }
+            rebuildStateLists()
+        } else {
+            _uiState.update { it.copy(activeTab = MainTab.LIBRARY, isSettingsOpen = false) }
+            openQuickFolder(if (!creds?.audioFolderId.isNullOrBlank()) "audio" else "root")
         }
     }
 
@@ -342,9 +372,9 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                         clientSecretInput = parsed.creds.clientSecret,
                         apiKeyInput = parsed.creds.apiKey,
                         folderUrlInput = parsed.creds.rootFolderId,
-                        activeTab = MainTab.CONTINUE,
                     )
                 }
+                enterWorkspaceAfterSignIn(parsed.creds)
                 viewModelScope.launch {
                     pushPendingKindleIfAny(parsed.creds, "Drive access configured on phone!")
                     syncAll(interactive = true)
@@ -370,7 +400,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                         )
                     }
                     persistCurrentOAuthAppConfig()
-                    showBanner("Loaded Desktop OAuth Client ID! Tap \"Log in via Browser\" below.")
+                    showBanner("Loaded Desktop OAuth Client ID! Tap \"Log in via Browser\" in Settings.")
                 }
             }
             null -> showBanner("Unrecognized QR code, URL, or JSON.", isError = true)
@@ -427,7 +457,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 runCatching {
                     app.kindleLan.pushCredentialsToSetup(lan, creds)
                 }.onSuccess {
-                    _uiState.update { it.copy(lastKindlePushedHost = baseUrl, lanUrlInput = "") }
+                    _uiState.update { it.copy(lastKindlePushedHost = baseUrl, lanUrlInput = "", isSettingsOpen = false) }
                     showBanner("Kindle linked! Your Google Drive is opening on your Kindle now.")
                     syncAll(interactive = false)
                 }.onFailure { e ->
@@ -449,7 +479,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 }
                 app.persistSyncState()
                 rebuildStateLists()
-                _uiState.update { it.copy(activeTab = MainTab.CONTINUE, lan = lan, creds = app.currentCreds) }
+                _uiState.update { it.copy(activeTab = MainTab.CONTINUE, isSettingsOpen = false, lan = lan, creds = app.currentCreds) }
                 showBanner("Paired with Kindle Wi-Fi Companion!")
             }.onFailure { e ->
                 showBanner("Could not connect to Kindle: ${e.message}", isError = true)
@@ -550,9 +580,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     persistCurrentOAuthAppConfig()
                     _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
                     rebuildStateLists()
+                    enterWorkspaceAfterSignIn(creds)
                     pushPendingKindleIfAny(
                         creds,
-                        "Signed in with Google! Now scan your Kindle QR in Step 2 to link Kindle.",
+                        "Signed in with Google! Tap ☰ → Scan Kindle QR anytime to link your Kindle.",
                     )
                     syncAll(interactive = false)
                 }.onFailure { e ->
@@ -573,6 +604,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 app.setCreds(creds)
                 _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
                 rebuildStateLists()
+                enterWorkspaceAfterSignIn(creds)
                 pushPendingKindleIfAny(
                     creds,
                     "Signed in (short-lived token). Add Web Client Secret for offline Kindle refresh.",
@@ -604,10 +636,11 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         app.setCreds(creds)
         _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
         rebuildStateLists()
+        enterWorkspaceAfterSignIn(creds)
         viewModelScope.launch {
             pushPendingKindleIfAny(
                 creds,
-                "Shared Folder connected! Now scan your Kindle QR in Step 2 to link your Kindle.",
+                "Shared Folder connected!",
             )
         }
     }
@@ -651,7 +684,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         pendingOAuthVerifier = DriveApiClient.generatePkceVerifier()
         pendingOAuthRedirectUri = redirectUri
         val challenge = DriveApiClient.pkceChallengeS256(pendingOAuthVerifier)
-        showBanner("Approve Google access, then return here to scan your Kindle QR.")
+        showBanner("Approve Google access, then return here.")
         return DriveApiClient.buildOAuthConsentUrl(cid, redirectUri, challenge)
     }
 
@@ -666,7 +699,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     val path = reqLine.split(' ').getOrNull(1).orEmpty()
                     val code = PairingParser.extractOAuthCode(path)
                     val html = if (!code.isNullOrBlank()) {
-                        "<html><body style='font-family:sans-serif;background:#0f1116;color:#f3f4f6;text-align:center;padding:40px'><h2>Sign-In Complete</h2><p>Return to GDriveStream Audio to scan your Kindle QR.</p></body></html>"
+                        "<html><body style='font-family:sans-serif;background:#0f1116;color:#f3f4f6;text-align:center;padding:40px'><h2>Sign-In Complete</h2><p>Return to GDriveStream Audio to continue.</p></body></html>"
                     } else {
                         "<html><body style='font-family:sans-serif;background:#0f1116;color:#fecaca;text-align:center;padding:40px'><h2>Sign-In Cancelled</h2><p>No authorization code was received.</p></body></html>"
                     }
@@ -719,9 +752,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                         callbackUrlInput = "",
                     )
                 }
+                enterWorkspaceAfterSignIn(creds)
                 pushPendingKindleIfAny(
                     creds,
-                    "Signed in to Google Drive! Now scan your Kindle QR in Step 2 to link Kindle.",
+                    "Signed in to Google Drive!",
                 )
                 syncAll(interactive = false)
             }.onFailure { e ->
@@ -731,20 +765,38 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun clearCredentials() {
+        mediaController?.let { ctrl ->
+            runCatching {
+                ctrl.stop()
+                ctrl.clearMediaItems()
+            }
+        }
         app.setCreds(null)
         app.setLan(null)
         _uiState.update {
             it.copy(
                 creds = null,
                 lan = null,
+                isSettingsOpen = false,
+                activeTab = MainTab.CONTINUE,
+                activeKey = null,
+                activeFolderId = null,
+                activeTitle = "",
+                playlist = emptyList(),
+                currentTrackIndex = 0,
+                isPlaying = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                chapters = emptyList(),
                 lastKindlePushedHost = null,
                 pendingKindleSetupLan = null,
                 libStack = emptyList(),
+                libSearchQuery = "",
                 libItems = emptyList(),
             )
         }
         rebuildStateLists()
-        showBanner("Cleared phone credentials.")
+        showBanner("Signed out.")
     }
 
     fun setSkipSeconds(sec: Int) {

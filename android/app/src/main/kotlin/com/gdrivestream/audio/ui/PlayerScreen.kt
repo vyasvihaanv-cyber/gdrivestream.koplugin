@@ -1,5 +1,6 @@
 package com.gdrivestream.audio.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,22 +18,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,9 +57,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,45 +79,67 @@ fun PlayerScreen(
     val scroll = rememberScrollState()
     var showBookmarkDialog by remember { mutableStateOf(false) }
     var bookmarkLabel by remember { mutableStateOf("") }
+    var showSpeedPanel by remember { mutableStateOf(false) }
     val curSec = ui.positionMs / 1000L
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scroll),
+            .verticalScroll(scroll)
+            .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val currentTrack = ui.playlist.getOrNull(ui.currentTrackIndex)
         if (currentTrack == null) {
-            GdsCard {
-                Text(
-                    text = "Nothing Playing Yet",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = GdsColors.TextPrimary,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Pick an audiobook from Continue (synced with your Kindle) or browse your Google Drive folders in Library.",
-                    fontSize = 14.sp,
-                    color = GdsColors.TextMuted,
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { vm.selectTab(MainTab.CONTINUE) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
+            GdsCard(contentPadding = 20.dp) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(GdsColors.CardAlt)
+                            .border(1.dp, GdsColors.Border, CircleShape),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text("Continue")
+                        Icon(Icons.Default.Headphones, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(30.dp))
                     }
-                    OutlinedButton(
-                        onClick = { vm.selectTab(MainTab.LIBRARY) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, GdsColors.Border),
-                    ) {
-                        Text("Browse Drive", color = GdsColors.TextPrimary)
+                    Text(
+                        text = "Nothing Playing Yet",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GdsColors.TextPrimary,
+                    )
+                    Text(
+                        text = "Resume an audiobook from Continue or pick a folder from your Google Drive library.",
+                        fontSize = 13.sp,
+                        color = GdsColors.TextMuted,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { vm.selectTab(MainTab.CONTINUE) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Continue", fontSize = 13.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { vm.selectTab(MainTab.LIBRARY) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, GdsColors.Border),
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Library", fontSize = 13.sp, color = GdsColors.TextPrimary)
+                        }
                     }
                 }
             }
@@ -117,307 +148,399 @@ fun PlayerScreen(
 
         val isBookDone = ui.activeKey != null && ui.finishedIds.contains(ui.activeKey)
         val durSec = ui.durationMs / 1000L
+        val bookTitle = ui.activeTitle.ifBlank { currentTrack.name }
 
-        // Current chapter
+        // Resolve active chapter index & label
+        var activeChapterIndex = -1
         var currentChapterTitle = ""
         if (ui.chapters.isNotEmpty()) {
             var ch = ui.chapters.first()
-            var chIdx = 1
+            var chIdx = 0
             ui.chapters.forEachIndexed { i, c ->
                 if (c.startSeconds <= curSec + 0.5) {
                     ch = c
-                    chIdx = i + 1
+                    chIdx = i
                 }
             }
-            currentChapterTitle = "Ch $chIdx/${ui.chapters.size}: ${ch.title}"
+            activeChapterIndex = chIdx
+            currentChapterTitle = "Ch ${chIdx + 1}/${ui.chapters.size}: ${ch.title}"
         }
 
-        GdsCard {
-            Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .background(
-                            Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF3B5BDB))),
-                            RoundedCornerShape(12.dp),
+        // Main Hero Player Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = GdsColors.Card,
+            border = BorderStroke(1.dp, GdsColors.Border),
+        ) {
+            Column(
+                modifier = Modifier
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF192236), GdsColors.Card)
                         )
-                        .border(1.dp, GdsColors.Border, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val initials = (ui.activeTitle.ifBlank { "AB" }).take(2).uppercase(Locale.US)
-                    Text(initials, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    )
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                BookCoverArt(
+                    title = bookTitle,
+                    size = 104.dp,
+                    cornerRadius = 20.dp,
+                    fontSize = 30.sp,
+                    isActive = ui.isPlaying,
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = bookTitle,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 19.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    color = GdsColors.TextPrimary,
+                )
+
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    text = "Track ${ui.currentTrackIndex + 1}/${ui.playlist.size} · ${currentTrack.name}",
+                    color = GdsColors.TextMuted,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+
+                if (currentChapterTitle.isNotBlank() || isBookDone || ui.lastSyncAtMillis > 0L) {
+                    Spacer(Modifier.height(8.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = ui.activeTitle.ifBlank { currentTrack.name },
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (currentChapterTitle.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = GdsColors.BlueBadgeBg,
+                                border = BorderStroke(1.dp, GdsColors.BlueBadgeBorder),
+                                onClick = { vm.selectSubTab(PlayerSubTab.CHAPTERS) },
+                            ) {
+                                Text(
+                                    text = currentChapterTitle,
+                                    color = GdsColors.BlueBadgeText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
                         if (isBookDone) {
-                            Spacer(Modifier.width(6.dp))
                             DoneBadge()
                         }
-                    }
-                    Text(
-                        text = "Track ${ui.currentTrackIndex + 1}/${ui.playlist.size}: ${currentTrack.name}",
-                        color = GdsColors.TextMuted,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (currentChapterTitle.isNotBlank()) {
-                        Text(
-                            text = currentChapterTitle,
-                            color = GdsColors.BlueBadgeText,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (ui.lastSyncAtMillis > 0L) {
-                        val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-                        Text(
-                            text = "Synced ${fmt.format(Date(ui.lastSyncAtMillis))}",
-                            color = GdsColors.TextMuted,
-                            fontSize = 11.sp,
-                        )
+                        if (ui.lastSyncAtMillis > 0L) {
+                            val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+                            StatusBadge(text = "Synced ${fmt.format(Date(ui.lastSyncAtMillis))}")
+                        }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
 
-            // Seek bar
-            var dragging by remember { mutableStateOf(false) }
-            var dragPosSec by remember { mutableFloatStateOf(0f) }
-            val maxSecFloat = (durSec.takeIf { it > 0L } ?: 100L).toFloat()
-            val sliderVal = if (dragging) dragPosSec else curSec.toFloat().coerceIn(0f, maxSecFloat)
+                // Precision Seek Bar
+                var dragging by remember { mutableStateOf(false) }
+                var dragPosSec by remember { mutableFloatStateOf(0f) }
+                val maxSecFloat = (durSec.takeIf { it > 0L } ?: 100L).toFloat()
+                val sliderVal = if (dragging) dragPosSec else curSec.toFloat().coerceIn(0f, maxSecFloat)
 
-            Slider(
-                value = sliderVal,
-                onValueChange = {
-                    dragging = true
-                    dragPosSec = it
-                },
-                onValueChangeFinished = {
-                    val targetMs = (dragPosSec * 1000f).toLong()
-                    dragging = false
-                    vm.seekToMs(targetMs)
-                },
-                valueRange = 0f..maxSecFloat,
-                colors = SliderDefaults.colors(
-                    thumbColor = GdsColors.Accent,
-                    activeTrackColor = GdsColors.Accent,
-                    inactiveTrackColor = GdsColors.Border,
-                ),
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val displayedSec = if (dragging) dragPosSec.toLong() else curSec
-                Text(NaturalSort.formatClock(displayedSec), fontSize = 12.sp, color = GdsColors.TextMuted)
-                val etaText = if (durSec > 0L) {
-                    val rem = ((durSec - displayedSec).coerceAtLeast(0L) / ui.speed).toLong()
-                    "-${NaturalSort.formatClock(rem)} left @ ${"%.2f×".format(Locale.US, ui.speed)}"
-                } else ""
-                Text(etaText, fontSize = 12.sp, color = GdsColors.TextMuted)
-                Text(if (durSec > 0L) NaturalSort.formatClock(durSec) else "--:--", fontSize = 12.sp, color = GdsColors.TextMuted)
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // 5 Transport Controls
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(
-                    onClick = { vm.skipTrack(-1) },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                ) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev Track", tint = GdsColors.TextPrimary)
-                }
-                OutlinedButton(
-                    onClick = { vm.seekRelativeSeconds(-ui.prefs.skipSeconds) },
-                    modifier = Modifier.weight(1.1f).height(48.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Replay30, contentDescription = "Skip Back", tint = GdsColors.TextPrimary, modifier = Modifier.size(18.dp))
-                        Text("-${ui.prefs.skipSeconds}s", fontSize = 10.sp, color = GdsColors.TextPrimary)
-                    }
-                }
-                Button(
-                    onClick = { vm.togglePlayPause() },
-                    modifier = Modifier.weight(1.4f).height(48.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(0.dp),
-                ) {
-                    Icon(
-                        if (ui.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (ui.isPlaying) "Pause" else "Play",
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (ui.isPlaying) "Pause" else "Play", fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = { vm.seekRelativeSeconds(ui.prefs.skipSeconds) },
-                    modifier = Modifier.weight(1.1f).height(48.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Forward30, contentDescription = "Skip Forward", tint = GdsColors.TextPrimary, modifier = Modifier.size(18.dp))
-                        Text("+${ui.prefs.skipSeconds}s", fontSize = 10.sp, color = GdsColors.TextPrimary)
-                    }
-                }
-                OutlinedButton(
-                    onClick = { vm.skipTrack(1) },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                ) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Next Track", tint = GdsColors.TextPrimary)
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = GdsColors.Border)
-            Spacer(Modifier.height(10.dp))
-
-            // Continuous Speed Slider + Quick Presets
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Speed: ${"%.2f×".format(Locale.US, ui.speed)}",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
+                Slider(
+                    value = sliderVal,
+                    onValueChange = {
+                        dragging = true
+                        dragPosSec = it
+                    },
+                    onValueChangeFinished = {
+                        val targetMs = (dragPosSec * 1000f).toLong()
+                        dragging = false
+                        vm.seekToMs(targetMs)
+                    },
+                    valueRange = 0f..maxSecFloat,
+                    colors = SliderDefaults.colors(
+                        thumbColor = GdsColors.Accent,
+                        activeTrackColor = GdsColors.Accent,
+                        inactiveTrackColor = GdsColors.CardAlt,
+                    ),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1.0, 1.25, 1.5, 1.75).forEach { sp ->
-                        val active = kotlin.math.abs(ui.speed - sp) < 0.01
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (active) GdsColors.Accent else GdsColors.CardAlt,
-                            border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
-                            onClick = { vm.setSpeed(sp) },
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val displayedSec = if (dragging) dragPosSec.toLong() else curSec
+                    Text(
+                        text = NaturalSort.formatClock(displayedSec),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = GdsColors.TextPrimary,
+                    )
+                    val etaText = if (durSec > 0L) {
+                        val rem = ((durSec - displayedSec).coerceAtLeast(0L) / ui.speed).toLong()
+                        "-${NaturalSort.formatClock(rem)} left"
+                    } else ""
+                    Text(etaText, fontSize = 12.sp, color = GdsColors.TextMuted)
+                    Text(
+                        text = if (durSec > 0L) NaturalSort.formatClock(durSec) else "--:--",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = GdsColors.TextMuted,
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Primary Transport Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = GdsColors.CardAlt,
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                        onClick = { vm.skipTrack(-1) },
+                    ) {
+                        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.SkipPrevious, contentDescription = "Previous Track", tint = GdsColors.TextPrimary)
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = GdsColors.CardAlt,
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                        onClick = { vm.seekRelativeSeconds(-ui.prefs.skipSeconds) },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(
-                                text = "%.2f×".format(Locale.US, sp),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (active) Color.White else GdsColors.TextPrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            Icon(Icons.Default.FastRewind, contentDescription = "Skip Back", tint = GdsColors.TextPrimary, modifier = Modifier.size(20.dp))
+                            Text("-${ui.prefs.skipSeconds}s", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = GdsColors.TextPrimary)
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = GdsColors.Accent,
+                        onClick = { vm.togglePlayPause() },
+                    ) {
+                        Box(modifier = Modifier.size(66.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (ui.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (ui.isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp),
                             )
                         }
                     }
-                }
-            }
-            Slider(
-                value = ui.speed.toFloat().coerceIn(0.5f, 2.0f),
-                onValueChange = { raw ->
-                    val snapped = kotlin.math.round(raw * 20.0) / 20.0 // 0.05 increments
-                    vm.setSpeed(snapped)
-                },
-                valueRange = 0.5f..2.0f,
-                colors = SliderDefaults.colors(
-                    thumbColor = GdsColors.Accent,
-                    activeTrackColor = GdsColors.Accent,
-                    inactiveTrackColor = GdsColors.Border,
-                ),
-            )
 
-            // Secondary actions row
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        bookmarkLabel = ""
-                        showBookmarkDialog = true
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(9.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                ) {
-                    Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(15.dp), tint = GdsColors.TextPrimary)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Bookmark", fontSize = 12.sp, color = GdsColors.TextPrimary, maxLines = 1)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = GdsColors.CardAlt,
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                        onClick = { vm.seekRelativeSeconds(ui.prefs.skipSeconds) },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(Icons.Default.FastForward, contentDescription = "Skip Forward", tint = GdsColors.TextPrimary, modifier = Modifier.size(20.dp))
+                            Text("+${ui.prefs.skipSeconds}s", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = GdsColors.TextPrimary)
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = GdsColors.CardAlt,
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                        onClick = { vm.skipTrack(1) },
+                    ) {
+                        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.SkipNext, contentDescription = "Next Track", tint = GdsColors.TextPrimary)
+                        }
+                    }
                 }
-                OutlinedButton(
-                    onClick = { vm.cycleSleepTimer() },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(9.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = GdsColors.Border)
+                Spacer(Modifier.height(12.dp))
+
+                // Quick Actions Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Default.NightsStay, contentDescription = null, modifier = Modifier.size(15.dp), tint = GdsColors.TextPrimary)
-                    Spacer(Modifier.width(4.dp))
-                    Text(ui.sleepTimer.label, fontSize = 11.sp, color = GdsColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val speedActive = showSpeedPanel || kotlin.math.abs(ui.speed - 1.0) >= 0.01
+                    QuickActionPill(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.Speed,
+                        label = "%.2f×".format(Locale.US, ui.speed),
+                        isHighlighted = speedActive,
+                        highlightBg = GdsColors.AccentSoft,
+                        highlightBorder = GdsColors.Accent,
+                        highlightText = GdsColors.BlueBadgeText,
+                        onClick = { showSpeedPanel = !showSpeedPanel },
+                    )
+                    QuickActionPill(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.BookmarkAdd,
+                        label = "Bookmark",
+                        onClick = {
+                            bookmarkLabel = ""
+                            showBookmarkDialog = true
+                        },
+                    )
+                    val sleepActive = ui.sleepTimer.endOfTrack || ui.sleepTimer.minutesRemaining > 0
+                    QuickActionPill(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.NightsStay,
+                        label = when {
+                            ui.sleepTimer.endOfTrack -> "Track End"
+                            ui.sleepTimer.minutesRemaining > 0 -> "${ui.sleepTimer.minutesRemaining}m"
+                            else -> "Sleep"
+                        },
+                        isHighlighted = sleepActive,
+                        highlightBg = GdsColors.AccentSoft,
+                        highlightBorder = GdsColors.Accent,
+                        highlightText = GdsColors.BlueBadgeText,
+                        onClick = { vm.cycleSleepTimer() },
+                    )
+                    QuickActionPill(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.CheckCircle,
+                        label = if (isBookDone) "Done ✓" else "Finish",
+                        isHighlighted = isBookDone,
+                        highlightBg = GdsColors.GreenBg,
+                        highlightBorder = GdsColors.GreenBorder,
+                        highlightText = GdsColors.GreenText,
+                        onClick = { vm.toggleMarkFinished() },
+                    )
                 }
-                OutlinedButton(
-                    onClick = { vm.toggleMarkFinished() },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(9.dp),
-                    border = BorderStroke(1.dp, if (isBookDone) Color(0xFF1E4D2B) else GdsColors.Border),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (isBookDone) GdsColors.GreenBg else Color.Transparent,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp), tint = if (isBookDone) GdsColors.GreenText else GdsColors.TextPrimary)
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isBookDone) "Done" else "Mark Done", fontSize = 11.sp, color = if (isBookDone) GdsColors.GreenText else GdsColors.TextPrimary, maxLines = 1)
+
+                // Expandable Precision Speed Drawer
+                AnimatedVisibility(visible = showSpeedPanel) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GdsColors.SurfaceElevated)
+                            .border(1.dp, GdsColors.Border, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Playback Speed · ${"%.2f×".format(Locale.US, ui.speed)}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = GdsColors.TextPrimary,
+                            )
+                            TextButton(
+                                onClick = { showSpeedPanel = false },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Close", fontSize = 12.sp, color = GdsColors.TextMuted)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            listOf(0.85, 1.0, 1.25, 1.5, 1.75, 2.0).forEach { sp ->
+                                val active = kotlin.math.abs(ui.speed - sp) < 0.01
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (active) GdsColors.Accent else GdsColors.CardAlt,
+                                    border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
+                                    onClick = { vm.setSpeed(sp) },
+                                ) {
+                                    Text(
+                                        text = if (sp == 1.0 || sp == 2.0) "${sp.toInt()}×" else "%.2f×".format(Locale.US, sp),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) Color.White else GdsColors.TextPrimary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                        Slider(
+                            value = ui.speed.toFloat().coerceIn(0.5f, 2.0f),
+                            onValueChange = { raw ->
+                                val snapped = kotlin.math.round(raw * 20.0) / 20.0
+                                vm.setSpeed(snapped)
+                            },
+                            valueRange = 0.5f..2.0f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = GdsColors.Accent,
+                                activeTrackColor = GdsColors.Accent,
+                                inactiveTrackColor = GdsColors.Border,
+                            ),
+                        )
+                    }
                 }
             }
         }
 
-        // Sub-tabs: Tracks / Chapters / Bookmarks
+        // Segmented Lists Card: Tracks / Chapters / Bookmarks
         GdsCard {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val tabs = listOf(
-                    PlayerSubTab.TRACKS to "Tracks (${ui.playlist.size})",
-                    PlayerSubTab.CHAPTERS to "Chapters (${ui.chapters.size})",
-                    PlayerSubTab.BOOKMARKS to "Bookmarks (${ui.bookmarks.size})",
-                )
-                tabs.forEach { (tab, title) ->
-                    val selected = ui.subTab == tab
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) GdsColors.Accent else GdsColors.CardAlt,
-                        border = BorderStroke(1.dp, if (selected) GdsColors.Accent else GdsColors.Border),
-                        onClick = { vm.selectSubTab(tab) },
-                    ) {
-                        Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = title,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (selected) Color.White else GdsColors.TextPrimary,
-                                maxLines = 1,
-                            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = GdsColors.SurfaceElevated,
+                border = BorderStroke(1.dp, GdsColors.Border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val tabs = listOf(
+                        PlayerSubTab.TRACKS to "Tracks (${ui.playlist.size})",
+                        PlayerSubTab.CHAPTERS to "Chapters (${ui.chapters.size})",
+                        PlayerSubTab.BOOKMARKS to "Bookmarks (${ui.bookmarks.size})",
+                    )
+                    tabs.forEach { (tab, title) ->
+                        val selected = ui.subTab == tab
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (selected) GdsColors.Accent else Color.Transparent,
+                            onClick = { vm.selectSubTab(tab) },
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = title,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (selected) Color.White else GdsColors.TextMuted,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
             }
+
             Spacer(Modifier.height(10.dp))
 
             when (ui.subTab) {
@@ -427,23 +550,38 @@ fun PlayerScreen(
                             val isCurrent = idx == ui.currentTrackIndex
                             val isDone = ui.finishedIds.contains(track.id)
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isCurrent) Color(0xFF172136) else GdsColors.CardAlt,
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isCurrent) GdsColors.AccentSoft else GdsColors.CardAlt,
                                 border = BorderStroke(1.dp, if (isCurrent) GdsColors.Accent else GdsColors.Border),
                                 modifier = Modifier.fillMaxWidth().clickable { vm.selectTrack(idx) },
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isCurrent) GdsColors.Accent else GdsColors.Card),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isCurrent) {
+                                            Icon(Icons.Default.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        } else {
+                                            Text("${idx + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GdsColors.TextMuted)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "${idx + 1}. ${track.name}",
-                                            fontWeight = FontWeight.SemiBold,
+                                            text = track.name,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                                             fontSize = 13.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
+                                            color = GdsColors.TextPrimary,
                                         )
                                         if (track.size > 0L) {
                                             Text(NaturalSort.formatBytes(track.size), fontSize = 11.sp, color = GdsColors.TextMuted)
@@ -452,6 +590,14 @@ fun PlayerScreen(
                                     if (isDone) {
                                         Spacer(Modifier.width(8.dp))
                                         DoneBadge()
+                                    } else if (isCurrent) {
+                                        Spacer(Modifier.width(8.dp))
+                                        StatusBadge(
+                                            text = "Now",
+                                            textColor = Color.White,
+                                            bgColor = GdsColors.Accent,
+                                            borderColor = GdsColors.Accent,
+                                        )
                                     }
                                 }
                             }
@@ -468,28 +614,41 @@ fun PlayerScreen(
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ui.chapters.forEachIndexed { i, ch ->
+                                val isCurChapter = i == activeChapterIndex
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = GdsColors.CardAlt,
-                                    border = BorderStroke(1.dp, GdsColors.Border),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isCurChapter) GdsColors.AccentSoft else GdsColors.CardAlt,
+                                    border = BorderStroke(1.dp, if (isCurChapter) GdsColors.Accent else GdsColors.Border),
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         vm.seekToMs((ch.startSeconds * 1000.0).toLong())
                                     },
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(10.dp),
+                                        modifier = Modifier.padding(11.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
                                             text = "${i + 1}. ${ch.title}",
                                             fontSize = 13.sp,
+                                            fontWeight = if (isCurChapter) FontWeight.Bold else FontWeight.Medium,
+                                            color = GdsColors.TextPrimary,
                                             modifier = Modifier.weight(1f),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        StatusBadge(NaturalSort.formatClock(ch.startSeconds.toLong()))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            if (isCurChapter) {
+                                                StatusBadge(
+                                                    text = "Now",
+                                                    textColor = Color.White,
+                                                    bgColor = GdsColors.Accent,
+                                                    borderColor = GdsColors.Accent,
+                                                )
+                                            }
+                                            StatusBadge(NaturalSort.formatClock(ch.startSeconds.toLong()))
+                                        }
                                     }
                                 }
                             }
@@ -499,7 +658,7 @@ fun PlayerScreen(
                 PlayerSubTab.BOOKMARKS -> {
                     if (ui.bookmarks.isEmpty()) {
                         Text(
-                            text = "No bookmarks yet. Tap Bookmark while listening.",
+                            text = "No bookmarks yet. Tap Bookmark above while listening.",
                             color = GdsColors.TextMuted,
                             fontSize = 13.sp,
                         )
@@ -507,13 +666,13 @@ fun PlayerScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ui.bookmarks.asReversed().forEach { bm ->
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = GdsColors.CardAlt,
                                     border = BorderStroke(1.dp, GdsColors.Border),
                                     modifier = Modifier.fillMaxWidth().clickable { vm.jumpBookmark(bm) },
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
@@ -524,6 +683,7 @@ fun PlayerScreen(
                                                 fontSize = 13.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
+                                                color = GdsColors.TextPrimary,
                                             )
                                             val meta = buildString {
                                                 if (ui.playlist.size > 1) append("Track ${bm.trackIndex} · ")
@@ -532,7 +692,7 @@ fun PlayerScreen(
                                             Text(meta, fontSize = 11.sp, color = GdsColors.TextMuted)
                                         }
                                         IconButton(onClick = { vm.deleteBookmark(bm) }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete Bookmark", tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete Bookmark", tint = GdsColors.DangerText, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
@@ -542,6 +702,7 @@ fun PlayerScreen(
                 }
             }
         }
+        Spacer(Modifier.height(6.dp))
     }
 
     if (showBookmarkDialog) {
@@ -573,5 +734,46 @@ fun PlayerScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun QuickActionPill(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    label: String,
+    isHighlighted: Boolean = false,
+    highlightBg: Color = GdsColors.CardAlt,
+    highlightBorder: Color = GdsColors.Border,
+    highlightText: Color = GdsColors.TextPrimary,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(11.dp),
+        color = if (isHighlighted) highlightBg else GdsColors.CardAlt,
+        border = BorderStroke(1.dp, if (isHighlighted) highlightBorder else GdsColors.Border),
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (isHighlighted) highlightText else GdsColors.TextPrimary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isHighlighted) highlightText else GdsColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

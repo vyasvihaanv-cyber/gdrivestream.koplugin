@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,14 +17,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -67,24 +66,28 @@ fun SettingsScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(scroll),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .navigationBarsPadding()
+            .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // STEP 1: Consumer-First Google Sign-In
+        // Account & Google Drive Scope
         GdsCard(
-            borderColor = if (isSignedIn) Color(0xFF1E4D2B) else GdsColors.Accent,
+            borderColor = if (isSignedIn) GdsColors.GreenBorder else GdsColors.Accent,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Step 1 · Google Sign-In", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Google Drive Account", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 StatusBadge(
-                    text = if (isSignedIn) "Signed In" else "Required",
+                    text = if (isSignedIn) "Connected" else "Not Connected",
                     textColor = if (isSignedIn) GdsColors.GreenText else GdsColors.WarnText,
                     bgColor = if (isSignedIn) GdsColors.GreenBg else GdsColors.WarnBg,
-                    borderColor = if (isSignedIn) Color(0xFF1E4D2B) else Color(0xFF5C4312),
+                    borderColor = if (isSignedIn) GdsColors.GreenBorder else GdsColors.WarnBorder,
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -101,7 +104,7 @@ fun SettingsScreen(
                         color = GdsColors.GreenText,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -122,32 +125,20 @@ fun SettingsScreen(
                         Text("Save", fontSize = 12.sp, color = GdsColors.TextPrimary)
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { vm.selectTab(MainTab.LIBRARY) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text("Browse Drive", fontSize = 12.sp)
-                    }
-                    OutlinedButton(
-                        onClick = { vm.clearCredentials() },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, GdsColors.Danger),
-                    ) {
-                        Text("Sign Out", fontSize = 12.sp, color = GdsColors.DangerText)
-                    }
-                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "To sign out or switch Google accounts, open the ☰ menu in the top-left corner.",
+                    fontSize = 11.sp,
+                    color = GdsColors.TextMuted,
+                )
             } else {
                 Text(
-                    text = "Log in with Google OR scan your Kindle QR right away below — either order links both devices.",
+                    text = "Log in with Google OR scan your Kindle QR below — either order links both devices.",
                     fontSize = 12.sp,
                     color = GdsColors.TextMuted,
                 )
                 Spacer(Modifier.height(12.dp))
 
-                // Clean Google-styled Native Account Picker Button
                 Button(
                     onClick = {
                         if (ui.webClientIdInput.isBlank()) {
@@ -160,16 +151,11 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF3F4F6),
-                        contentColor = Color(0xFF111318),
+                        containerColor = Color(0xFFF8FAFC),
+                        contentColor = Color(0xFF0F172A),
                     ),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.AccountCircle,
-                        contentDescription = null,
-                        tint = Color(0xFF1A73E8),
-                        modifier = Modifier.size(22.dp),
-                    )
+                    GoogleGIcon(modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = "Log in with Google",
@@ -187,40 +173,40 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Default.AudioFile, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Or Play File from Phone / Drive App (No Sign-In)", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    Text("Or Play File from Phone / Drive App", fontSize = 12.sp, color = GdsColors.TextPrimary)
                 }
             }
         }
 
-        // STEP 2: Give Kindle Drive Access via QR
+        // Kindle Wi-Fi Linking Card
         GdsCard(
-            borderColor = if ((isSignedIn && ui.lastKindlePushedHost == null) || ui.pendingKindleSetupLan != null) GdsColors.Accent else GdsColors.Border,
+            borderColor = if (ui.pendingKindleSetupLan != null) GdsColors.Accent else GdsColors.Border,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Step 2 · Link Your Kindle (QR)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                if (ui.lastKindlePushedHost != null) {
+                Text("Link Kindle (Wi-Fi + QR)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                if (ui.lastKindlePushedHost != null || ui.lan != null) {
                     StatusBadge(
                         text = "Kindle Linked",
                         textColor = GdsColors.GreenText,
                         bgColor = GdsColors.GreenBg,
-                        borderColor = Color(0xFF1E4D2B),
+                        borderColor = GdsColors.GreenBorder,
                     )
                 } else if (ui.pendingKindleSetupLan != null) {
                     StatusBadge(
                         text = "Kindle Queued",
                         textColor = GdsColors.Accent,
-                        bgColor = Color(0xFF1A2540),
+                        bgColor = GdsColors.AccentSoft,
                         borderColor = GdsColors.Accent,
                     )
                 }
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "On Kindle open Tools → Google Drive Stream → Phone Player & Sync (or Link Phone & Google Drive), then scan the QR code below.",
+                text = "On Kindle open Tools → Google Drive Stream → Phone Player & Sync (or Link Phone & Google Drive), then scan the QR code.",
                 fontSize = 12.sp,
                 color = GdsColors.TextMuted,
             )
@@ -228,15 +214,15 @@ fun SettingsScreen(
             Button(
                 onClick = onScanQr,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isSignedIn) Color(0xFF16A34A) else GdsColors.Accent,
+                    containerColor = if (isSignedIn) GdsColors.GreenStrong else GdsColors.Accent,
                 ),
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isSignedIn) "Scan Kindle QR to Give Drive Access" else "Scan Kindle QR to Link & Sign In",
+                    text = if (isSignedIn) "Scan Kindle QR to Link" else "Scan Kindle QR to Link & Sign In",
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                 )
@@ -272,9 +258,9 @@ fun SettingsScreen(
             }
         }
 
-        // Preferences & Sync Card
+        // Playback & Sync Preferences Card
         GdsCard {
-            Text("Sync & Playback Preferences", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("Playback & Sync Preferences", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.height(4.dp))
             Text(ui.syncStatusText, fontSize = 12.sp, color = GdsColors.TextMuted)
             Spacer(Modifier.height(10.dp))
@@ -295,7 +281,7 @@ fun SettingsScreen(
                     Text("Export .md", color = GdsColors.TextPrimary)
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Text("Skip Forward / Back Step", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -340,7 +326,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Advanced / Custom OAuth & Classic Setup", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("Advanced / Custom OAuth", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 OutlinedButton(
                     onClick = { showAdvancedOptions = !showAdvancedOptions },
                     shape = RoundedCornerShape(8.dp),
@@ -548,17 +534,6 @@ fun SettingsScreen(
                             Text("Connect Shared Folder", fontWeight = FontWeight.Bold)
                         }
                     }
-                }
-
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = GdsColors.Border)
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { vm.clearCredentials() },
-                    colors = ButtonDefaults.buttonColors(containerColor = GdsColors.DangerBg),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    Text("Clear Phone Credentials", color = GdsColors.DangerText, fontSize = 12.sp)
                 }
             }
         }
