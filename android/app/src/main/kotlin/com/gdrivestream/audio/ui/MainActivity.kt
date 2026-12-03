@@ -51,13 +51,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Headphones
@@ -313,9 +318,9 @@ class MainActivity : ComponentActivity() {
 
                                     Spacer(Modifier.height(12.dp))
                                     val driveStatus = when {
-                                        ui.creds?.authMode == "api_key" -> "Drive · Shared Folder"
-                                        ui.creds?.hasValidAuth() == true -> "Drive · ${ui.creds?.rootFolderName ?: "My Drive"}"
-                                        else -> "Drive · Not signed in"
+                                        ui.creds?.authMode == "api_key" -> "Google Drive · Shared Folder"
+                                        ui.creds?.hasValidAuth() == true -> "${ui.creds?.providerDisplayName()} · ${ui.creds?.rootFolderName ?: "Root"}"
+                                        else -> "Cloud · Not signed in"
                                     }
                                     val kindleStatus = when {
                                         ui.lan != null -> "Kindle · Wi-Fi Paired"
@@ -339,8 +344,8 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 HorizontalDivider(color = GdsColors.Border)
-                                Spacer(Modifier.height(8.dp))
 
+                                val drawerScroll = rememberScrollState()
                                 val drawerItemColors = NavigationDrawerItemDefaults.colors(
                                     selectedContainerColor = GdsColors.AccentSoft,
                                     unselectedContainerColor = Color.Transparent,
@@ -350,88 +355,153 @@ class MainActivity : ComponentActivity() {
                                     unselectedTextColor = GdsColors.TextPrimary,
                                 )
 
-                                NavigationDrawerItem(
-                                    label = { Text("Scan Kindle QR", fontWeight = FontWeight.SemiBold) },
-                                    icon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null) },
-                                    selected = false,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        openQrScanner()
-                                    },
-                                    colors = drawerItemColors,
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                )
-
-                                NavigationDrawerItem(
-                                    label = { Text("Sync Progress Now", fontWeight = FontWeight.SemiBold) },
-                                    icon = { Icon(Icons.Default.Sync, contentDescription = null) },
-                                    selected = false,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        if (isConnected) {
-                                            vm.syncAll(interactive = true)
-                                        } else {
-                                            vm.showBanner("Sign in or scan a Kindle QR first.", isError = true)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .verticalScroll(drawerScroll)
+                                        .padding(vertical = 8.dp),
+                                ) {
+                                    if (ui.savedAccounts.isNotEmpty()) {
+                                        Text(
+                                            text = "CLOUD SOURCES",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = GdsColors.TextMuted,
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                                        )
+                                        ui.savedAccounts.forEach { acc ->
+                                            val isSelected = ui.creds?.effectiveAccountId() == acc.effectiveAccountId()
+                                            NavigationDrawerItem(
+                                                label = {
+                                                    Column {
+                                                        Text(
+                                                            text = acc.accountDisplayTitle(),
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = acc.providerDisplayName(),
+                                                            fontSize = 11.sp,
+                                                            color = GdsColors.TextMuted,
+                                                        )
+                                                    }
+                                                },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (isSelected) Icons.Default.Check else Icons.Default.Cloud,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                selected = isSelected,
+                                                onClick = {
+                                                    scope.launch { drawerState.close() }
+                                                    if (!isSelected) {
+                                                        vm.switchCloudAccount(acc.effectiveAccountId())
+                                                    }
+                                                },
+                                                colors = drawerItemColors,
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                            )
                                         }
-                                    },
-                                    colors = drawerItemColors,
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                )
+                                        NavigationDrawerItem(
+                                            label = { Text("Add Cloud Account…", fontWeight = FontWeight.SemiBold) },
+                                            icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                                            selected = false,
+                                            onClick = {
+                                                scope.launch { drawerState.close() }
+                                                vm.openSettings()
+                                            },
+                                            colors = drawerItemColors,
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                        )
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                            color = GdsColors.Border,
+                                        )
+                                    }
 
-                                NavigationDrawerItem(
-                                    label = { Text("Play Local Audio File", fontWeight = FontWeight.SemiBold) },
-                                    icon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
-                                    selected = false,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        openLocalPicker()
-                                    },
-                                    colors = drawerItemColors,
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                )
+                                    NavigationDrawerItem(
+                                        label = { Text("Scan Kindle QR", fontWeight = FontWeight.SemiBold) },
+                                        icon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null) },
+                                        selected = false,
+                                        onClick = {
+                                            scope.launch { drawerState.close() }
+                                            openQrScanner()
+                                        },
+                                        colors = drawerItemColors,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
 
-                                NavigationDrawerItem(
-                                    label = { Text("Listening Stats & Streaks", fontWeight = FontWeight.SemiBold) },
-                                    icon = { Icon(Icons.Default.LocalFireDepartment, contentDescription = null) },
-                                    selected = false,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        showStatsDialog = true
-                                    },
-                                    colors = drawerItemColors,
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                )
+                                    NavigationDrawerItem(
+                                        label = { Text("Sync Progress Now", fontWeight = FontWeight.SemiBold) },
+                                        icon = { Icon(Icons.Default.Sync, contentDescription = null) },
+                                        selected = false,
+                                        onClick = {
+                                            scope.launch { drawerState.close() }
+                                            if (isConnected) {
+                                                vm.syncAll(interactive = true)
+                                            } else {
+                                                vm.showBanner("Sign in or scan a Kindle QR first.", isError = true)
+                                            }
+                                        },
+                                        colors = drawerItemColors,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
 
-                                NavigationDrawerItem(
-                                    label = { Text("Export Bookmarks (.md)", fontWeight = FontWeight.SemiBold) },
-                                    icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
-                                    selected = false,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        exportBookmarks()
-                                    },
-                                    colors = drawerItemColors,
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                )
+                                    NavigationDrawerItem(
+                                        label = { Text("Play Local Audio File", fontWeight = FontWeight.SemiBold) },
+                                        icon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
+                                        selected = false,
+                                        onClick = {
+                                            scope.launch { drawerState.close() }
+                                            openLocalPicker()
+                                        },
+                                        colors = drawerItemColors,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
 
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                    color = GdsColors.Border,
-                                )
+                                    NavigationDrawerItem(
+                                        label = { Text("Listening Stats & Streaks", fontWeight = FontWeight.SemiBold) },
+                                        icon = { Icon(Icons.Default.LocalFireDepartment, contentDescription = null) },
+                                        selected = false,
+                                        onClick = {
+                                            scope.launch { drawerState.close() }
+                                            showStatsDialog = true
+                                        },
+                                        colors = drawerItemColors,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
 
-                                NavigationDrawerItem(
-                                    label = { Text("Settings", fontWeight = FontWeight.SemiBold) },
-                                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                                    selected = ui.isSettingsOpen,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        vm.openSettings()
-                                    },
-                                    colors = drawerItemColors,
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                )
+                                    NavigationDrawerItem(
+                                        label = { Text("Export Bookmarks (.md)", fontWeight = FontWeight.SemiBold) },
+                                        icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
+                                        selected = false,
+                                        onClick = {
+                                            scope.launch { drawerState.close() }
+                                            exportBookmarks()
+                                        },
+                                        colors = drawerItemColors,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
 
-                                Spacer(Modifier.weight(1f))
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        color = GdsColors.Border,
+                                    )
+
+                                    NavigationDrawerItem(
+                                        label = { Text("Settings", fontWeight = FontWeight.SemiBold) },
+                                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                        selected = ui.isSettingsOpen,
+                                        onClick = {
+                                            scope.launch { drawerState.close() }
+                                            vm.openSettings()
+                                        },
+                                        colors = drawerItemColors,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
+                                }
 
                                 if (isConnected) {
                                     HorizontalDivider(color = GdsColors.Border)
@@ -502,11 +572,12 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
 
+                                        val provShort = ui.creds?.providerDisplayName()?.let { if (it == "Google Drive") "Drive" else it } ?: "Cloud"
                                         val headerTitle = when {
                                             ui.isSettingsOpen -> "Settings"
                                             !hasActiveWorkspace -> "GDriveStream Audio"
                                             ui.activeTab == MainTab.CONTINUE -> "Continue"
-                                            ui.activeTab == MainTab.LIBRARY -> "Drive Library"
+                                            ui.activeTab == MainTab.LIBRARY -> "$provShort Library"
                                             else -> "Now Playing"
                                         }
                                         Text(
@@ -652,6 +723,13 @@ class MainActivity : ComponentActivity() {
                                         onNativeGoogleSignIn = {
                                             launchNativeGoogleAccountPicker(ui.webClientIdInput.trim())
                                         },
+                                        onLaunchOAuthUrl = { url ->
+                                            runCatching {
+                                                CustomTabsIntent.Builder().build().launchUrl(this@MainActivity, Uri.parse(url))
+                                            }.onFailure {
+                                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
                                         onScanQr = { openQrScanner() },
                                         onPickLocalAudio = openLocalPicker,
                                     )
@@ -693,7 +771,7 @@ class MainActivity : ComponentActivity() {
                         title = { Text("Sign Out?") },
                         text = {
                             Text(
-                                text = "This signs out of Google Drive on this phone and clears the active Kindle link. Your listening history and bookmarks in Google Drive remain saved.",
+                                text = "This signs out of all connected cloud accounts on this phone and clears the active Kindle link. Your listening history and bookmarks remain saved.",
                                 color = GdsColors.TextMuted,
                                 fontSize = 13.sp,
                             )

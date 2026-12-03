@@ -18,6 +18,7 @@ import androidx.media3.session.SessionToken
 import com.gdrivestream.audio.ActiveSessionMeta
 import com.gdrivestream.audio.GdsApp
 import com.gdrivestream.audio.ServicePlaybackEvent
+import com.gdrivestream.audio.data.CloudProviders
 import com.gdrivestream.audio.data.DriveApiClient
 import com.gdrivestream.audio.data.ListeningStatsManager
 import com.gdrivestream.audio.data.ListeningStatsSummary
@@ -29,6 +30,7 @@ import com.gdrivestream.audio.model.ActiveKindleSession
 import com.gdrivestream.audio.model.AudioBookmark
 import com.gdrivestream.audio.model.AudiobookRecord
 import com.gdrivestream.audio.model.ChapterInfo
+import com.gdrivestream.audio.model.CloudProvider
 import com.gdrivestream.audio.model.DriveCreds
 import com.gdrivestream.audio.model.DriveItem
 import com.gdrivestream.audio.model.LanConfig
@@ -65,6 +67,7 @@ data class MainUiState(
     val subTab: PlayerSubTab = PlayerSubTab.TRACKS,
     val banner: BannerMessage? = null,
     val creds: DriveCreds? = null,
+    val savedAccounts: List<DriveCreds> = emptyList(),
     val lan: LanConfig? = null,
     val prefs: UserPrefs = UserPrefs(),
     val lastSyncAtMillis: Long = 0L,
@@ -95,15 +98,23 @@ data class MainUiState(
     val libStack: List<FolderStackEntry> = emptyList(),
     val libSearchQuery: String = "",
     val libItems: List<DriveItem> = emptyList(),
-    // Settings / OAuth / Phone-First Linking fields
-    val authModeTab: String = "native_google", // "native_google", "oauth" (browser), or "api_key"
+    // Settings / OAuth / Multi-Cloud fields
+    val selectedLoginProvider: CloudProvider = CloudProvider.GDRIVE,
+    val authModeTab: String = "native_google", // "native_google", "oauth" (browser), "api_key", or "webdav"
     val hasBuiltInPublisherClient: Boolean = false,
+    val hasBuiltInDropboxKey: Boolean = false,
+    val hasBuiltInOneDriveClient: Boolean = false,
     val webClientIdInput: String = "",
     val webClientSecretInput: String = "",
     val tokenProxyUrlInput: String = "",
     val apkSha1: String = "",
     val clientIdInput: String = "",
     val clientSecretInput: String = "",
+    val dropboxAppKeyInput: String = "",
+    val onedriveClientIdInput: String = "",
+    val webdavUrlInput: String = "",
+    val webdavUserInput: String = "",
+    val webdavPassInput: String = "",
     val apiKeyInput: String = "",
     val folderUrlInput: String = "root",
     val lanUrlInput: String = "",
@@ -125,6 +136,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     private var oauthServerSocket: ServerSocket? = null
     private var pendingOAuthVerifier: String = ""
     private var pendingOAuthRedirectUri: String = ""
+    private var pendingOAuthProvider: CloudProvider = CloudProvider.GDRIVE
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -180,28 +192,41 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         val oauthCfg = app.prefsStore.loadOAuthAppConfig()
         val sha1 = ApkSignatureHelper.getSigningSha1(app)
         val builtInPublisher = com.gdrivestream.audio.BuildConfig.GDS_DEFAULT_WEB_CLIENT_ID.isNotBlank()
-        val initialAuthTab = when (app.currentCreds?.authMode) {
-            "api_key" -> "api_key"
+        val builtInDbx = com.gdrivestream.audio.BuildConfig.GDS_DEFAULT_DROPBOX_APP_KEY.isNotBlank()
+        val builtInOd = com.gdrivestream.audio.BuildConfig.GDS_DEFAULT_ONEDRIVE_CLIENT_ID.isNotBlank()
+        val initialProvider = app.currentCreds?.cloudProvider() ?: CloudProvider.GDRIVE
+        val initialAuthTab = when {
+            initialProvider == CloudProvider.WEBDAV || app.currentCreds?.authMode == "webdav" -> "webdav"
+            app.currentCreds?.authMode == "api_key" -> "api_key"
             else -> if (oauthCfg.webClientId.isNotBlank() || oauthCfg.desktopClientId.isBlank()) "native_google" else "oauth"
         }
         val startTab = if (hasConn && !hasHistory) MainTab.LIBRARY else MainTab.CONTINUE
         _uiState.update {
             it.copy(
                 creds = app.currentCreds,
+                savedAccounts = app.savedAccounts,
                 lan = app.currentLan,
                 prefs = app.currentUserPrefs,
                 activeTab = startTab,
                 isSettingsOpen = false,
+                selectedLoginProvider = initialProvider,
                 authModeTab = initialAuthTab,
                 hasBuiltInPublisherClient = builtInPublisher,
+                hasBuiltInDropboxKey = builtInDbx,
+                hasBuiltInOneDriveClient = builtInOd,
                 webClientIdInput = oauthCfg.webClientId,
                 webClientSecretInput = oauthCfg.webClientSecret,
                 tokenProxyUrlInput = oauthCfg.tokenProxyUrl,
                 apkSha1 = sha1,
-                clientIdInput = app.currentCreds?.clientId?.ifBlank { oauthCfg.desktopClientId } ?: oauthCfg.desktopClientId,
-                clientSecretInput = app.currentCreds?.clientSecret?.ifBlank { oauthCfg.desktopClientSecret } ?: oauthCfg.desktopClientSecret,
+                clientIdInput = (if (initialProvider == CloudProvider.GDRIVE) app.currentCreds?.clientId else null)?.ifBlank { oauthCfg.desktopClientId } ?: oauthCfg.desktopClientId,
+                clientSecretInput = (if (initialProvider == CloudProvider.GDRIVE) app.currentCreds?.clientSecret else null)?.ifBlank { oauthCfg.desktopClientSecret } ?: oauthCfg.desktopClientSecret,
+                dropboxAppKeyInput = (if (initialProvider == CloudProvider.DROPBOX) app.currentCreds?.clientId else null)?.ifBlank { oauthCfg.dropboxAppKey } ?: oauthCfg.dropboxAppKey,
+                onedriveClientIdInput = (if (initialProvider == CloudProvider.ONEDRIVE) app.currentCreds?.clientId else null)?.ifBlank { oauthCfg.onedriveClientId } ?: oauthCfg.onedriveClientId,
+                webdavUrlInput = app.currentCreds?.webdavUrl.orEmpty(),
+                webdavUserInput = app.currentCreds?.webdavUsername.orEmpty(),
+                webdavPassInput = app.currentCreds?.webdavPassword.orEmpty(),
                 apiKeyInput = app.currentCreds?.apiKey.orEmpty(),
-                folderUrlInput = app.currentCreds?.rootFolderId ?: "root",
+                folderUrlInput = app.currentCreds?.rootFolderId ?: initialProvider.defaultRootId,
             )
         }
         rebuildStateLists()
@@ -397,16 +422,18 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         val (kl, recent, bms) = triple
         val lastMs = _uiState.value.lastSyncAtMillis
         val age = if (lastMs > 0L) "${((System.currentTimeMillis() - lastMs) / 1000L)}s ago" else "not yet this session"
+        val statsSummary = computeCurrentStatsSummary()
         val modeDesc = if (app.currentCreds != null || app.currentLan != null) {
+            val cloudLabel = app.currentCreds?.providerDisplayName() ?: "LAN"
             "Mode: " + (if (app.currentLan != null) "Kindle Wi-Fi + " else "") +
-                (app.currentCreds?.authMode ?: "LAN") + " · Last sync: $age"
+                cloudLabel + " · Last sync: $age"
         } else {
             "Not paired yet."
         }
-        val statsSummary = computeCurrentStatsSummary()
         _uiState.update {
             it.copy(
                 creds = app.currentCreds,
+                savedAccounts = app.savedAccounts,
                 lan = app.currentLan,
                 kindleLive = kl,
                 recentBooks = recent,
@@ -427,20 +454,31 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 handleKindleLanQr(parsed.baseUrl, parsed.pin)
             }
             is ParsedQrOrUrl.DirectCreds -> {
+                val cp = parsed.creds.cloudProvider()
                 app.setCreds(parsed.creds)
                 _uiState.update {
                     it.copy(
                         creds = parsed.creds,
-                        authModeTab = parsed.creds.authMode,
-                        clientIdInput = parsed.creds.clientId,
-                        clientSecretInput = parsed.creds.clientSecret,
+                        savedAccounts = app.savedAccounts,
+                        selectedLoginProvider = cp,
+                        authModeTab = if (cp == CloudProvider.WEBDAV) "webdav" else parsed.creds.authMode,
+                        clientIdInput = if (cp == CloudProvider.GDRIVE) parsed.creds.clientId else it.clientIdInput,
+                        clientSecretInput = if (cp == CloudProvider.GDRIVE) parsed.creds.clientSecret else it.clientSecretInput,
+                        dropboxAppKeyInput = if (cp == CloudProvider.DROPBOX) parsed.creds.clientId else it.dropboxAppKeyInput,
+                        onedriveClientIdInput = if (cp == CloudProvider.ONEDRIVE) parsed.creds.clientId else it.onedriveClientIdInput,
+                        webdavUrlInput = if (cp == CloudProvider.WEBDAV) parsed.creds.webdavUrl else it.webdavUrlInput,
+                        webdavUserInput = if (cp == CloudProvider.WEBDAV) parsed.creds.webdavUsername else it.webdavUserInput,
+                        webdavPassInput = if (cp == CloudProvider.WEBDAV) parsed.creds.webdavPassword else it.webdavPassInput,
                         apiKeyInput = parsed.creds.apiKey,
                         folderUrlInput = parsed.creds.rootFolderId,
+                        libStack = emptyList(),
+                        libSearchQuery = "",
                     )
                 }
+                rebuildStateLists()
                 enterWorkspaceAfterSignIn(parsed.creds)
                 viewModelScope.launch {
-                    pushPendingKindleIfAny(parsed.creds, "Drive access configured on phone!")
+                    pushPendingKindleIfAny(parsed.creds, "${parsed.creds.providerDisplayName()} access configured on phone!")
                     syncAll(interactive = true)
                 }
             }
@@ -448,6 +486,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 if (parsed.clientType == "web") {
                     _uiState.update {
                         it.copy(
+                            selectedLoginProvider = CloudProvider.GDRIVE,
                             authModeTab = "native_google",
                             webClientIdInput = parsed.clientId,
                             webClientSecretInput = parsed.clientSecret,
@@ -458,6 +497,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 } else {
                     _uiState.update {
                         it.copy(
+                            selectedLoginProvider = CloudProvider.GDRIVE,
                             authModeTab = "oauth",
                             clientIdInput = parsed.clientId,
                             clientSecretInput = parsed.clientSecret,
@@ -486,7 +526,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             app.kindleLan.pushCredentialsToSetup(pending, creds)
         }.onSuccess {
             _uiState.update { it.copy(lastKindlePushedHost = pending.baseUrl, lanUrlInput = "") }
-            showBanner("Kindle & phone linked! Your Google Drive is opening on your Kindle now.")
+            showBanner("Kindle & phone linked! Your ${creds.providerDisplayName()} is opening on your Kindle now.")
         }.onFailure { e ->
             showBanner("Signed in on phone, but couldn't reach Kindle (${e.message}). Scan Kindle QR again to finish linking.", isError = true)
         }
@@ -495,12 +535,13 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     private fun handleKindleLanQr(baseUrl: String, pin: String) {
         viewModelScope.launch {
             val lan = LanConfig(baseUrl, pin)
-            // First check if this QR belongs to Kindle's Drive Link / Setup Portal (8765-8775)
+            // First check if this QR belongs to Kindle's Cloud Link / Setup Portal (8765-8775)
             val setupInfo = app.kindleLan.probeSetupInfo(lan)
             if (setupInfo != null) {
                 val creds = app.currentCreds
                 if (creds == null || !creds.hasValidAuth()) {
-                    val hasWebClient = _uiState.value.webClientIdInput.isNotBlank()
+                    val hasWebClient = _uiState.value.webClientIdInput.isNotBlank() &&
+                        _uiState.value.selectedLoginProvider == CloudProvider.GDRIVE
                     _uiState.update { st ->
                         st.copy(
                             pendingKindleSetupLan = lan,
@@ -509,9 +550,9 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     }
                     showBanner(
                         if (hasWebClient) {
-                            "Kindle found! Choose your Google account to link your Kindle automatically."
+                            "Kindle found! Choose your cloud account to link your Kindle automatically."
                         } else {
-                            "Kindle found and queued! Sign in to Google Drive below and Kindle will link automatically."
+                            "Kindle found and queued! Sign in to a cloud service below and Kindle will link automatically."
                         },
                         isError = false,
                     )
@@ -522,7 +563,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     app.kindleLan.pushCredentialsToSetup(lan, creds)
                 }.onSuccess {
                     _uiState.update { it.copy(lastKindlePushedHost = baseUrl, lanUrlInput = "", isSettingsOpen = false) }
-                    showBanner("Kindle linked! Your Google Drive is opening on your Kindle now.")
+                    showBanner("Kindle linked! Your ${creds.providerDisplayName()} is opening on your Kindle now.")
                     syncAll(interactive = false)
                 }.onFailure { e ->
                     showBanner("Failed to send credentials to Kindle: ${e.message}", isError = true)
@@ -543,7 +584,15 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 }
                 app.persistSyncState()
                 rebuildStateLists()
-                _uiState.update { it.copy(activeTab = MainTab.CONTINUE, isSettingsOpen = false, lan = lan, creds = app.currentCreds) }
+                _uiState.update {
+                    it.copy(
+                        activeTab = MainTab.CONTINUE,
+                        isSettingsOpen = false,
+                        lan = lan,
+                        creds = app.currentCreds,
+                        savedAccounts = app.savedAccounts,
+                    )
+                }
                 showBanner("Paired with Kindle Wi-Fi Companion!")
             }.onFailure { e ->
                 showBanner("Could not connect to Kindle: ${e.message}", isError = true)
@@ -586,6 +635,8 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 tokenProxyUrl = st.tokenProxyUrlInput,
                 desktopClientId = st.clientIdInput,
                 desktopClientSecret = st.clientSecretInput,
+                dropboxAppKey = st.dropboxAppKeyInput,
+                onedriveClientId = st.onedriveClientIdInput,
             )
         )
     }
@@ -597,27 +648,186 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         tokenProxyUrl: String? = null,
         clientId: String? = null,
         clientSecret: String? = null,
+        dropboxAppKey: String? = null,
+        onedriveClientId: String? = null,
+        webdavUrl: String? = null,
+        webdavUser: String? = null,
+        webdavPass: String? = null,
+        selectedLoginProvider: CloudProvider? = null,
         apiKey: String? = null,
         folderUrl: String? = null,
         lanUrl: String? = null,
         callbackUrl: String? = null,
     ) {
         _uiState.update { st ->
+            val nextProv = selectedLoginProvider ?: st.selectedLoginProvider
+            val nextFolder = if (folderUrl != null) {
+                folderUrl
+            } else if (selectedLoginProvider != null && (
+                    st.folderUrlInput.isBlank() ||
+                        st.folderUrlInput == CloudProvider.GDRIVE.defaultRootId ||
+                        st.folderUrlInput == CloudProvider.DROPBOX.defaultRootId ||
+                        st.folderUrlInput == CloudProvider.ONEDRIVE.defaultRootId ||
+                        st.folderUrlInput == CloudProvider.WEBDAV.defaultRootId
+                    )
+            ) {
+                nextProv.defaultRootId
+            } else {
+                st.folderUrlInput
+            }
             st.copy(
+                selectedLoginProvider = nextProv,
                 authModeTab = authModeTab ?: st.authModeTab,
                 webClientIdInput = webClientId ?: st.webClientIdInput,
                 webClientSecretInput = webClientSecret ?: st.webClientSecretInput,
                 tokenProxyUrlInput = tokenProxyUrl ?: st.tokenProxyUrlInput,
                 clientIdInput = clientId ?: st.clientIdInput,
                 clientSecretInput = clientSecret ?: st.clientSecretInput,
+                dropboxAppKeyInput = dropboxAppKey ?: st.dropboxAppKeyInput,
+                onedriveClientIdInput = onedriveClientId ?: st.onedriveClientIdInput,
+                webdavUrlInput = webdavUrl ?: st.webdavUrlInput,
+                webdavUserInput = webdavUser ?: st.webdavUserInput,
+                webdavPassInput = webdavPass ?: st.webdavPassInput,
                 apiKeyInput = apiKey ?: st.apiKeyInput,
-                folderUrlInput = folderUrl ?: st.folderUrlInput,
+                folderUrlInput = nextFolder,
                 lanUrlInput = lanUrl ?: st.lanUrlInput,
                 callbackUrlInput = callbackUrl ?: st.callbackUrlInput,
             )
         }
-        if (webClientId != null || webClientSecret != null || tokenProxyUrl != null || clientId != null || clientSecret != null) {
+        if (webClientId != null || webClientSecret != null || tokenProxyUrl != null ||
+            clientId != null || clientSecret != null || dropboxAppKey != null || onedriveClientId != null
+        ) {
             persistCurrentOAuthAppConfig()
+        }
+    }
+
+    fun switchCloudAccount(accountId: String) {
+        val target = app.switchAccount(accountId) ?: return
+        val cp = target.cloudProvider()
+        _uiState.update { st ->
+            st.copy(
+                creds = target,
+                savedAccounts = app.savedAccounts,
+                selectedLoginProvider = cp,
+                authModeTab = if (cp == CloudProvider.WEBDAV) "webdav" else target.authMode,
+                folderUrlInput = target.rootFolderId,
+                webdavUrlInput = target.webdavUrl,
+                webdavUserInput = target.webdavUsername,
+                webdavPassInput = target.webdavPassword,
+                libStack = emptyList(),
+                libSearchQuery = "",
+                libItems = emptyList(),
+            )
+        }
+        rebuildStateLists()
+        if (_uiState.value.activeTab == MainTab.LIBRARY) {
+            openQuickFolder(if (!target.audioFolderId.isNullOrBlank()) "audio" else "root")
+        }
+        showBanner("Switched source to ${target.accountDisplayTitle()}")
+        syncAll(interactive = false)
+    }
+
+    fun removeCloudAccount(accountId: String) {
+        val next = app.removeAccount(accountId)
+        if (next == null) {
+            mediaController?.let { ctrl ->
+                runCatching {
+                    ctrl.stop()
+                    ctrl.clearMediaItems()
+                }
+            }
+            app.activeSessionMeta = null
+        }
+        val cp = next?.cloudProvider() ?: CloudProvider.GDRIVE
+        _uiState.update { st ->
+            st.copy(
+                creds = next,
+                savedAccounts = app.savedAccounts,
+                selectedLoginProvider = cp,
+                folderUrlInput = next?.rootFolderId ?: cp.defaultRootId,
+                activeKey = if (next == null) null else st.activeKey,
+                activeFolderId = if (next == null) null else st.activeFolderId,
+                activeTitle = if (next == null) "" else st.activeTitle,
+                playlist = if (next == null) emptyList() else st.playlist,
+                currentTrackIndex = if (next == null) 0 else st.currentTrackIndex,
+                isPlaying = if (next == null) false else st.isPlaying,
+                positionMs = if (next == null) 0L else st.positionMs,
+                durationMs = if (next == null) 0L else st.durationMs,
+                libStack = emptyList(),
+                libSearchQuery = "",
+                libItems = emptyList(),
+            )
+        }
+        rebuildStateLists()
+        if (next != null) {
+            if (_uiState.value.activeTab == MainTab.LIBRARY) {
+                openQuickFolder(if (!next.audioFolderId.isNullOrBlank()) "audio" else "root")
+            }
+            showBanner("Removed account. Switched to ${next.accountDisplayTitle()}")
+        } else {
+            showBanner("Signed out.")
+        }
+    }
+
+    fun connectWebDav(
+        url: String = _uiState.value.webdavUrlInput,
+        username: String = _uiState.value.webdavUserInput,
+        password: String = _uiState.value.webdavPassInput,
+        rootPath: String = _uiState.value.folderUrlInput,
+        profileName: String = "",
+    ) {
+        val cleanUrl = DriveCreds.normalizeWebDavUrl(url)
+        if (!cleanUrl.startsWith("http://", ignoreCase = true) && !cleanUrl.startsWith("https://", ignoreCase = true)) {
+            showBanner("Enter a full WebDAV URL starting with https:// or http://", isError = true)
+            return
+        }
+        val parsedRoot = PairingParser.parseRootFolderForProvider(CloudProvider.WEBDAV, rootPath) ?: "/"
+        val rootName = if (parsedRoot == "/") "WebDAV" else parsedRoot.substringAfterLast('/').ifBlank { "WebDAV" }
+        val creds = DriveCreds(
+            provider = CloudProvider.WEBDAV.id,
+            authMode = "webdav",
+            profileName = profileName.trim(),
+            webdavUrl = cleanUrl,
+            webdavUsername = username.trim(),
+            webdavPassword = password,
+            rootFolderId = parsedRoot,
+            rootFolderName = rootName,
+            syncProgressToDrive = true,
+        )
+        viewModelScope.launch {
+            showBanner("Testing WebDAV connection…")
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    CloudProviders.webdavListFolder(
+                        http = app.apiHttpClient,
+                        creds = creds,
+                        folderId = parsedRoot,
+                        searchQuery = "",
+                    )
+                }
+            }.onSuccess {
+                app.setCreds(creds)
+                _uiState.update {
+                    it.copy(
+                        creds = creds,
+                        savedAccounts = app.savedAccounts,
+                        selectedLoginProvider = CloudProvider.WEBDAV,
+                        authModeTab = "webdav",
+                        webdavUrlInput = cleanUrl,
+                        webdavUserInput = username.trim(),
+                        webdavPassInput = password,
+                        folderUrlInput = parsedRoot,
+                        libStack = emptyList(),
+                        libSearchQuery = "",
+                    )
+                }
+                rebuildStateLists()
+                enterWorkspaceAfterSignIn(creds)
+                pushPendingKindleIfAny(creds, "WebDAV connected!")
+                syncAll(interactive = false)
+            }.onFailure { e ->
+                showBanner("WebDAV connection failed: ${e.message}", isError = true)
+            }
         }
     }
 
@@ -637,12 +847,22 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                         tokenProxyUrl = proxyUrl,
                     )
                     val creds = baseCreds.copy(
+                        provider = CloudProvider.GDRIVE.id,
                         rootFolderId = folderId,
                         rootFolderName = if (folderId == "root") "My Drive" else "Linked Folder",
                     )
                     app.setCreds(creds)
                     persistCurrentOAuthAppConfig()
-                    _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
+                    _uiState.update {
+                        it.copy(
+                            creds = creds,
+                            savedAccounts = app.savedAccounts,
+                            selectedLoginProvider = CloudProvider.GDRIVE,
+                            folderUrlInput = folderId,
+                            libStack = emptyList(),
+                            libSearchQuery = "",
+                        )
+                    }
                     rebuildStateLists()
                     enterWorkspaceAfterSignIn(creds)
                     pushPendingKindleIfAny(
@@ -656,6 +876,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             } else if (!accessToken.isNullOrBlank()) {
                 val now = System.currentTimeMillis() / 1000L
                 val creds = DriveCreds(
+                    provider = CloudProvider.GDRIVE.id,
                     authMode = "oauth",
                     clientId = webCid,
                     clientSecret = webSec,
@@ -666,7 +887,16 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     syncProgressToDrive = true,
                 )
                 app.setCreds(creds)
-                _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
+                _uiState.update {
+                    it.copy(
+                        creds = creds,
+                        savedAccounts = app.savedAccounts,
+                        selectedLoginProvider = CloudProvider.GDRIVE,
+                        folderUrlInput = folderId,
+                        libStack = emptyList(),
+                        libSearchQuery = "",
+                    )
+                }
                 rebuildStateLists()
                 enterWorkspaceAfterSignIn(creds)
                 pushPendingKindleIfAny(
@@ -691,6 +921,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             return
         }
         val creds = DriveCreds(
+            provider = CloudProvider.GDRIVE.id,
             authMode = "api_key",
             apiKey = key,
             rootFolderId = folderId,
@@ -698,7 +929,16 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             syncProgressToDrive = false,
         )
         app.setCreds(creds)
-        _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
+        _uiState.update {
+            it.copy(
+                creds = creds,
+                savedAccounts = app.savedAccounts,
+                selectedLoginProvider = CloudProvider.GDRIVE,
+                folderUrlInput = folderId,
+                libStack = emptyList(),
+                libSearchQuery = "",
+            )
+        }
         rebuildStateLists()
         enterWorkspaceAfterSignIn(creds)
         viewModelScope.launch {
@@ -711,29 +951,55 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
 
     fun applyFolderScopeUpdate() {
         val creds = app.currentCreds ?: return
-        val folderId = PairingParser.parseDriveFolderId(_uiState.value.folderUrlInput)
+        val cp = creds.cloudProvider()
+        val folderId = PairingParser.parseRootFolderForProvider(cp, _uiState.value.folderUrlInput)
         if (folderId == null) {
-            showBanner("Invalid Google Drive folder URL or ID.", isError = true)
+            showBanner("Invalid ${cp.displayName} folder URL or path.", isError = true)
             return
         }
-        if (creds.authMode == "api_key" && folderId == "root") {
+        if (cp == CloudProvider.GDRIVE && creds.authMode == "api_key" && folderId == "root") {
             showBanner("Shared Folder mode requires a specific folder URL or ID.", isError = true)
             return
         }
+        val rootName = when {
+            folderId == cp.defaultRootId -> cp.defaultRootName
+            cp == CloudProvider.DROPBOX || cp == CloudProvider.WEBDAV -> folderId.substringAfterLast('/').ifBlank { cp.defaultRootName }
+            else -> "Linked Folder"
+        }
         val updated = creds.copy(
             rootFolderId = folderId,
-            rootFolderName = if (folderId == "root") "My Drive" else "Linked Folder",
+            rootFolderName = rootName,
         )
         app.setCreds(updated)
-        _uiState.update { it.copy(creds = updated, folderUrlInput = folderId, libStack = emptyList()) }
+        _uiState.update {
+            it.copy(
+                creds = updated,
+                savedAccounts = app.savedAccounts,
+                folderUrlInput = folderId,
+                libStack = emptyList(),
+            )
+        }
         showBanner("Root folder updated to: ${updated.rootFolderName}")
+        if (_uiState.value.activeTab == MainTab.LIBRARY) {
+            openQuickFolder("root")
+        }
     }
 
-    /** Starts a local 127.0.0.1 loopback server to capture Google OAuth redirect cleanly, and returns Consent URL. */
-    fun prepareOAuthConsentUrl(): String? {
-        val cid = _uiState.value.clientIdInput.trim()
+    /** Starts a local 127.0.0.1 loopback server to capture OAuth redirect cleanly, and returns Consent URL. */
+    fun prepareOAuthConsentUrl(provider: CloudProvider = CloudProvider.GDRIVE): String? {
+        val st = _uiState.value
+        val cid = when (provider) {
+            CloudProvider.DROPBOX -> st.dropboxAppKeyInput.trim()
+            CloudProvider.ONEDRIVE -> st.onedriveClientIdInput.trim()
+            else -> st.clientIdInput.trim()
+        }
         if (cid.isBlank()) {
-            showBanner("Import client_secret_*.json or enter your OAuth Client ID first.", isError = true)
+            val what = when (provider) {
+                CloudProvider.DROPBOX -> "Enter your Dropbox App Key first."
+                CloudProvider.ONEDRIVE -> "Enter your OneDrive Application (client) ID first."
+                else -> "Import client_secret_*.json or enter your OAuth Client ID first."
+            }
+            showBanner(what, isError = true)
             return null
         }
         runCatching { oauthServerSocket?.close() }
@@ -745,11 +1011,12 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         } else {
             "http://127.0.0.1:1/callback"
         }
+        pendingOAuthProvider = provider
         pendingOAuthVerifier = DriveApiClient.generatePkceVerifier()
         pendingOAuthRedirectUri = redirectUri
         val challenge = DriveApiClient.pkceChallengeS256(pendingOAuthVerifier)
-        showBanner("Approve Google access, then return here.")
-        return DriveApiClient.buildOAuthConsentUrl(cid, redirectUri, challenge)
+        showBanner("Approve ${provider.displayName} access, then return here.")
+        return CloudProviders.buildConsentUrl(provider, cid, redirectUri, challenge)
     }
 
     private fun listenForOAuthCallback(server: ServerSocket) {
@@ -791,9 +1058,21 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     }
 
     private fun completeOAuthWithCode(code: String) {
-        val cid = _uiState.value.clientIdInput.trim()
-        val csec = _uiState.value.clientSecretInput.trim()
-        val folderId = PairingParser.parseDriveFolderId(_uiState.value.folderUrlInput) ?: "root"
+        val provider = pendingOAuthProvider
+        val st = _uiState.value
+        val cid = when (provider) {
+            CloudProvider.DROPBOX -> st.dropboxAppKeyInput.trim()
+            CloudProvider.ONEDRIVE -> st.onedriveClientIdInput.trim()
+            else -> st.clientIdInput.trim()
+        }
+        val csec = if (provider == CloudProvider.GDRIVE) st.clientSecretInput.trim() else ""
+        val rawFolderInput = if (st.selectedLoginProvider == provider) st.folderUrlInput else provider.defaultRootId
+        val folderId = PairingParser.parseRootFolderForProvider(provider, rawFolderInput) ?: provider.defaultRootId
+        val folderName = when {
+            folderId == provider.defaultRootId -> provider.defaultRootName
+            provider == CloudProvider.DROPBOX -> folderId.substringAfterLast('/').ifBlank { provider.defaultRootName }
+            else -> "Linked Folder"
+        }
         val redirect = pendingOAuthRedirectUri.ifBlank { "http://127.0.0.1:1/callback" }
         viewModelScope.launch {
             runCatching {
@@ -803,27 +1082,35 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     code = code,
                     codeVerifier = pendingOAuthVerifier,
                     redirectUri = redirect,
+                    provider = provider,
                 )
                 val creds = baseCreds.copy(
+                    provider = provider.id,
                     rootFolderId = folderId,
-                    rootFolderName = if (folderId == "root") "My Drive" else "Linked Folder",
+                    rootFolderName = folderName,
                 )
                 app.setCreds(creds)
+                persistCurrentOAuthAppConfig()
                 _uiState.update {
                     it.copy(
                         creds = creds,
+                        savedAccounts = app.savedAccounts,
+                        selectedLoginProvider = provider,
                         folderUrlInput = folderId,
                         callbackUrlInput = "",
+                        libStack = emptyList(),
+                        libSearchQuery = "",
                     )
                 }
+                rebuildStateLists()
                 enterWorkspaceAfterSignIn(creds)
                 pushPendingKindleIfAny(
                     creds,
-                    "Signed in to Google Drive!",
+                    "Signed in to ${provider.displayName}!",
                 )
                 syncAll(interactive = false)
             }.onFailure { e ->
-                showBanner("Sign-in failed: ${e.message}", isError = true)
+                showBanner("${provider.displayName} sign-in failed: ${e.message}", isError = true)
             }
         }
     }
@@ -841,7 +1128,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         _uiState.update {
             it.copy(
                 creds = null,
+                savedAccounts = emptyList(),
                 lan = null,
+                selectedLoginProvider = CloudProvider.GDRIVE,
+                folderUrlInput = CloudProvider.GDRIVE.defaultRootId,
                 isSettingsOpen = false,
                 activeTab = MainTab.CONTINUE,
                 activeKey = null,
@@ -949,11 +1239,17 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
 
     fun openQuickFolder(which: String) {
         val creds = app.currentCreds
+        val cp = creds?.cloudProvider() ?: CloudProvider.GDRIVE
         _uiState.update { it.copy(libStack = emptyList(), libSearchQuery = "") }
         if (which == "audio" && !creds?.audioFolderId.isNullOrBlank()) {
             loadFolder(creds!!.audioFolderId!!, creds.audioFolderName ?: "Audiobooks", pushStack = true, searchQuery = "")
         } else {
-            loadFolder(creds?.rootFolderId ?: "root", creds?.rootFolderName ?: "My Drive", pushStack = true, searchQuery = "")
+            loadFolder(
+                creds?.rootFolderId ?: cp.defaultRootId,
+                creds?.rootFolderName ?: cp.defaultRootName,
+                pushStack = true,
+                searchQuery = "",
+            )
         }
     }
 
@@ -1085,7 +1381,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     emptyList()
                 }
                 if (tracks.isEmpty()) {
-                    showBanner("No tracks found in Drive folder.", isError = true)
+                    showBanner("No tracks found in ${app.currentCreds?.providerDisplayName() ?: "cloud"} folder.", isError = true)
                     return@runCatching
                 }
                 startAudiobook(
@@ -1229,7 +1525,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                             .setTitle(tr.name)
                             .setSubtitle(title)
                             .setAlbumTitle(title)
-                            .setArtist("GDriveStream Audio")
+                            .setArtist(app.currentCreds?.providerDisplayName()?.let { "GDriveStream · $it" } ?: "GDriveStream Audio")
                             .setTrackNumber(i + 1)
                             .setTotalTrackCount(tracks.size)
                             .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)

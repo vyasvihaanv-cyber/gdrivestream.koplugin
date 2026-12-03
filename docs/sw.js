@@ -55,7 +55,35 @@ self.addEventListener('message', (event) => {
   }
 });
 
+function normalizeProvider(p) {
+  const s = String(p || 'gdrive').trim().toLowerCase();
+  if (s === 'dropbox' || s === 'dbx') return 'dropbox';
+  if (s === 'onedrive' || s === 'msgraph' || s === 'microsoft') return 'onedrive';
+  if (s === 'webdav' || s === 'nextcloud' || s === 'dav') return 'webdav';
+  return 'gdrive';
+}
+
+function tokenEndpoint(provider) {
+  if (provider === 'dropbox') return 'https://api.dropboxapi.com/oauth2/token';
+  if (provider === 'onedrive') return 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+  return 'https://oauth2.googleapis.com/token';
+}
+
+function webdavFileUrl(baseUrl, relPath) {
+  const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const u = new URL(base);
+  const basePath = (u.pathname || '').replace(/\/+$/, '');
+  const rel = (!relPath || relPath === '/' || relPath === 'root') ? '' : (relPath.startsWith('/') ? relPath : '/' + relPath);
+  const full = (basePath + rel) || '/';
+  const encoded = full.split('/').map((seg, i) => (i === 0 ? '' : encodeURIComponent(seg))).join('/');
+  return u.origin + (encoded || '/');
+}
+
 async function getValidAccessToken(creds, forceRefresh) {
+  const provider = normalizeProvider(creds.provider);
+  if (provider === 'webdav' || creds.auth_mode === 'webdav' || creds.auth_mode === 'api_key') {
+    return null;
+  }
   const now = Math.floor(Date.now() / 1000);
   if (!forceRefresh && creds.access_token && (!creds.token_expires_at || now < creds.token_expires_at - 30)) {
     return creds.access_token;
@@ -64,7 +92,7 @@ async function getValidAccessToken(creds, forceRefresh) {
     return creds.access_token || null;
   }
   let resp;
-  if (creds.token_proxy_url) {
+  if (provider === 'gdrive' && creds.token_proxy_url) {
     resp = await fetch(creds.token_proxy_url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -76,10 +104,10 @@ async function getValidAccessToken(creds, forceRefresh) {
       refresh_token: creds.refresh_token,
       grant_type: 'refresh_token',
     });
-    if (creds.client_secret) params.set('client_secret', creds.client_secret);
-    resp = await fetch('https://oauth2.googleapis.com/token', {
+    if (creds.client_secret && provider !== 'onedrive') params.set('client_secret', creds.client_secret);
+    resp = await fetch(tokenEndpoint(provider), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       body: params.toString(),
     });
   }
@@ -88,6 +116,7 @@ async function getValidAccessToken(creds, forceRefresh) {
   }
   const tok = await resp.json();
   creds.access_token = tok.access_token;
+  if (tok.refresh_token) creds.refresh_token = tok.refresh_token;
   creds.token_expires_at = now + Math.max(60, (Number(tok.expires_in) || 3600) - 60);
   await saveCreds(creds);
   try {
@@ -104,9 +133,28 @@ async function handleDriveStream(request, fileId) {
   if (!creds) {
     return new Response('Phone player not paired yet.', { status: 401 });
   }
+  const provider = normalizeProvider(creds.provider);
   const rangeHdr = request.headers.get('Range');
 
-  if (creds.auth_mode === 'api_key') {
+  if (provider === 'webdav' || creds.auth_mode === 'webdav') {
+    const url = webdavFileUrl(creds.webdav_url, fileId);
+    const hdrs = new Headers();
+    if (creds.webdav_username) {
+      hdrs.set('Authorization', 'Basic ' + btoa(unescape(encodeURIComponent((creds.webdav_username || '') + ':' + (creds.webdav_password || '')))));
+    }
+    if (rangeHdr) hdrs.set('Range', rangeHdr);
+    const upstream = await fetch(url, { headers: hdrs, mode: 'cors' });
+    const respHeaders = new Headers();
+    for (const h of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag']) {
+      const val = upstream.headers.get(h);
+      if (val) respHeaders.set(h, val);
+    }
+    if (!respHeaders.has('Accept-Ranges')) respHeaders.set('Accept-Ranges', 'bytes');
+    respHeaders.set('Cache-Control', 'no-store');
+    return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: respHeaders });
+  }
+
+  if (provider === 'gdrive' && creds.auth_mode === 'api_key') {
     const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId)
       + '?alt=media&supportsAllDrives=true&key=' + encodeURIComponent(creds.api_key || '');
     const hdrs = new Headers();
@@ -117,6 +165,37 @@ async function handleDriveStream(request, fileId) {
   const doFetch = async (forceRefresh) => {
     const token = await getValidAccessToken(creds, forceRefresh);
     if (!token) throw new Error('Missing OAuth access token');
+    if (provider === 'dropbox') {
+      const linkResp = await fetch('https://api.dropboxapi.com/2/files/get_temporary_link', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: fileId }),
+      });
+      if (linkResp.status === 401) return linkResp;
+      const linkJson = await linkResp.json();
+      if (!linkResp.ok || !linkJson.link) {
+        return new Response('Dropbox link error', { status: linkResp.status || 502 });
+      }
+      const hdrs = new Headers();
+      if (rangeHdr) hdrs.set('Range', rangeHdr);
+      return fetch(linkJson.link, { headers: hdrs, mode: 'cors' });
+    }
+    if (provider === 'onedrive') {
+      const metaResp = await fetch('https://graph.microsoft.com/v1.0/me/drive/items/' + encodeURIComponent(fileId) + '?$select=@microsoft.graph.downloadUrl,file', {
+        headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      });
+      if (metaResp.status === 401) return metaResp;
+      const metaJson = await metaResp.json();
+      const dlUrl = metaJson && metaJson['@microsoft.graph.downloadUrl'];
+      if (dlUrl) {
+        const hdrs = new Headers();
+        if (rangeHdr) hdrs.set('Range', rangeHdr);
+        return fetch(dlUrl, { headers: hdrs, mode: 'cors' });
+      }
+      const hdrs = new Headers({ Authorization: 'Bearer ' + token });
+      if (rangeHdr) hdrs.set('Range', rangeHdr);
+      return fetch('https://graph.microsoft.com/v1.0/me/drive/items/' + encodeURIComponent(fileId) + '/content', { headers: hdrs, mode: 'cors' });
+    }
     const hdrs = new Headers({ Authorization: 'Bearer ' + token });
     if (rangeHdr) hdrs.set('Range', rangeHdr);
     const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media&supportsAllDrives=true';

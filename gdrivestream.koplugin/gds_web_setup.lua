@@ -173,11 +173,14 @@ function WebSetup:_getApi()
 end
 
 function WebSetup:_renderHtml(status_msg, is_error)
-    local mode = self.config:get("auth_mode")
-    local root_id = self.config:get("root_folder_id")
-    local cid = self.config:get("client_id")
-    local api_key = self.config:get("api_key")
-    local max_ram = self.config:get("max_ram_mb")
+    local provider = self.config.getProvider and self.config:getProvider() or Config.PROVIDERS.GDRIVE
+    local mode = self.config:get("auth_mode") or "oauth"
+    local root_id = self.config:get("root_folder_id") or ""
+    local cid = self.config:get("client_id") or ""
+    local api_key = self.config:get("api_key") or ""
+    local wd_url = self.config:get("webdav_url") or ""
+    local wd_user = self.config:get("webdav_username") or ""
+    local max_ram = self.config:get("max_ram_mb") or 24
     local pin_esc = htmlEscape(self.pin)
 
     local banner = ""
@@ -191,7 +194,7 @@ function WebSetup:_renderHtml(status_msg, is_error)
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>KOReader Google Drive Stream Setup</title>
+<title>Google Drive Stream for KOReader · Cloud Setup</title>
 <style>
 body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f8f8f6;color:#1a1a1a;line-height:1.45}
 h1{font-size:1.35rem;margin:0 0 6px}
@@ -213,53 +216,79 @@ code{background:#eee;padding:1px 4px;border-radius:4px}
 </style>
 </head>
 <body>
-<h1>Google Drive Stream for KOReader</h1>
-<div class="sub">Zero-storage RAM streaming setup. Books &amp; audiobooks never download to Kindle flash storage.</div>
+<h1>Cloud Stream for KOReader</h1>
+<div class="sub">Zero-storage RAM streaming setup for Google Drive, Dropbox, OneDrive, &amp; WebDAV. Books &amp; audiobooks stream straight to RAM.</div>
 ]] .. banner .. [[
 <div id="js_banner" class="banner hidden"></div>
 <form method="POST" action="/save?pin=]] .. pin_esc .. [[" class="card" id="setup_form">
-  <label for="auth_mode">Connection Mode</label>
-  <select id="auth_mode" name="auth_mode" onchange="toggleMode()">
-    <option value="oauth"]] .. (mode == "oauth" and " selected" or "") .. [[>Private Google Drive (OAuth 2.0)</option>
-    <option value="api_key"]] .. (mode == "api_key" and " selected" or "") .. [[>Link-Shared Folder (API Key — no OAuth)</option>
+  <label for="provider">Cloud Storage Provider</label>
+  <select id="provider" name="provider" onchange="onProviderChange()">
+    <option value="gdrive"]] .. (provider == "gdrive" and " selected" or "") .. [[>Google Drive</option>
+    <option value="dropbox"]] .. (provider == "dropbox" and " selected" or "") .. [[>Dropbox</option>
+    <option value="onedrive"]] .. (provider == "onedrive" and " selected" or "") .. [[>Microsoft OneDrive</option>
+    <option value="webdav"]] .. (provider == "webdav" and " selected" or "") .. [[>WebDAV / Nextcloud / NAS</option>
   </select>
 
-  <label for="folder_url">Google Drive Folder URL or ID (optional for OAuth)</label>
-  <input id="folder_url" name="folder_url" value="]] .. htmlEscape(root_id) .. [[" placeholder="root (entire Drive) or https://drive.google.com/drive/folders/...">
-  <div class="hint">Leave as <code>root</code> for your entire My Drive, or paste any Google Drive folder link.</div>
+  <div id="gdrive_mode_wrap">
+    <label for="auth_mode">Connection Mode</label>
+    <select id="auth_mode" name="auth_mode" onchange="toggleMode()">
+      <option value="oauth"]] .. (mode == "oauth" and " selected" or "") .. [[>Private Account (OAuth 2.0)</option>
+      <option value="api_key"]] .. (mode == "api_key" and " selected" or "") .. [[>Link-Shared Folder (API Key — no OAuth)</option>
+    </select>
+  </div>
+
+  <label for="folder_url" id="folder_lbl">Root Folder URL / ID / Path</label>
+  <input id="folder_url" name="folder_url" value="]] .. htmlEscape(root_id) .. [[" placeholder="root (or /Books for Dropbox/WebDAV)">
+  <div class="hint" id="folder_hint">Leave as <code>root</code> (Google Drive / OneDrive) or <code>/</code> (Dropbox / WebDAV), or paste a folder link/path.</div>
 
   <div id="oauth_fields">
-    <label for="json_file">Load JSON File (<code>client_secret_*.json</code> OR <code>gdrivestream_auth.json</code>)</label>
-    <input id="json_file" type="file" accept=".json,application/json" onchange="handleFilePick(this)">
-    <div class="hint">Pick Google's downloaded <code>client_secret_*.json</code> to sign in right below (no Python needed), or pick <code>gdrivestream_auth.json</code>.</div>
+    <div id="json_import_box">
+      <label for="json_file">Load JSON File (<code>client_secret_*.json</code> OR <code>gdrivestream_auth.json</code>)</label>
+      <input id="json_file" type="file" accept=".json,application/json" onchange="handleFilePick(this)">
+      <div class="hint">Pick JSON to prefill OAuth credentials or sign in right below.</div>
 
-    <label for="raw_json">Or Paste JSON Contents</label>
-    <textarea id="raw_json" name="raw_json" oninput="handleJsonPaste()" placeholder='Paste client_secret_*.json or gdrivestream_auth.json here'></textarea>
-
-    <label for="client_id">OAuth Client ID</label>
-    <input id="client_id" name="client_id" value="]] .. htmlEscape(cid) .. [[" placeholder="xxxx.apps.googleusercontent.com">
-
-    <label for="client_secret">OAuth Client Secret</label>
-    <input id="client_secret" name="client_secret" type="password" placeholder="GOCSPX-... (or leave blank to keep existing)">
-
-    <div class="oauth-box" id="browser_oauth_box">
-      <strong>Sign in with Google directly (no Python needed)</strong>
-      <div class="hint">If you loaded <code>client_secret_*.json</code> and don't have a Refresh Token yet:</div>
-      <button type="button" class="secondary" onclick="startGoogleOAuth()">1. Open Google Sign-In</button>
-      <div class="hint" id="oauth_step2_hint">After approving access, Google redirects to <code>http://127.0.0.1:1/callback?code=...</code> (an error page — that's expected!). Copy the <b>entire URL</b> from that tab's address bar and paste it below:</div>
-      <label for="callback_url">2. Redirected URL (or <code>code=...</code>)</label>
-      <input id="callback_url" placeholder="http://127.0.0.1:1/callback?state=...&code=4/0A...">
-      <button type="button" onclick="finishGoogleOAuth()">Complete Sign-In &amp; Save to Kindle</button>
+      <label for="raw_json">Or Paste JSON Contents</label>
+      <textarea id="raw_json" name="raw_json" oninput="handleJsonPaste()" placeholder='Paste client_secret_*.json or gdrivestream_auth.json here'></textarea>
     </div>
 
-    <label for="refresh_token">OAuth Refresh Token (if already generated via <code>gdrive_auth.py</code>)</label>
-    <input id="refresh_token" name="refresh_token" type="password" placeholder="1//0g...">
+    <label for="client_id" id="cid_lbl">OAuth Client ID / App Key</label>
+    <input id="client_id" name="client_id" value="]] .. htmlEscape(cid) .. [[" placeholder="Client ID or Dropbox App Key">
+
+    <div id="secret_row">
+      <label for="client_secret">OAuth Client Secret (optional for PKCE)</label>
+      <input id="client_secret" name="client_secret" type="password" placeholder="Optional for Dropbox/OneDrive PKCE">
+    </div>
+
+    <div class="oauth-box" id="browser_oauth_box">
+      <strong id="oauth_box_title">Sign in directly in browser (PKCE — no Python needed)</strong>
+      <div class="hint" id="oauth_box_hint">Click Step 1 to authorize access, then paste the redirected callback URL below:</div>
+      <button type="button" class="secondary" id="btn_oauth_start" onclick="startProviderOAuth()">1. Open Cloud Sign-In</button>
+      <div class="hint" id="oauth_step2_hint">After approving access, your browser redirects to <code>http://127.0.0.1:1/callback?code=...</code> (an error page — that's expected!). Copy the <b>entire URL</b> from that tab's address bar and paste it below:</div>
+      <label for="callback_url">2. Redirected URL (or <code>code=...</code>)</label>
+      <input id="callback_url" placeholder="http://127.0.0.1:1/callback?code=...">
+      <button type="button" onclick="finishProviderOAuth()">Complete Sign-In &amp; Save to Kindle</button>
+    </div>
+
+    <label for="refresh_token">OAuth Refresh Token (if already generated)</label>
+    <input id="refresh_token" name="refresh_token" type="password" placeholder="Refresh token">
   </div>
 
   <div id="apikey_fields">
     <label for="api_key">Google Drive API Key</label>
     <input id="api_key" name="api_key" value="]] .. htmlEscape(api_key) .. [[" placeholder="AIzaSy...">
     <div class="hint">Requires a link-shared folder ("Anyone with the link: Viewer") pasted above.</div>
+  </div>
+
+  <div id="webdav_fields">
+    <label for="webdav_url">WebDAV Server URL</label>
+    <input id="webdav_url" name="webdav_url" type="url" value="]] .. htmlEscape(wd_url) .. [[" placeholder="https://cloud.example.com/remote.php/dav/files/username">
+    <div class="hint">Works with Nextcloud, ownCloud, Synology NAS, Koofr, rclone WebDAV, or local Calibre/HTTP DAV servers.</div>
+
+    <label for="webdav_username">Username (optional for public LAN servers)</label>
+    <input id="webdav_username" name="webdav_username" value="]] .. htmlEscape(wd_user) .. [[" placeholder="username">
+
+    <label for="webdav_password">Password / App Password</label>
+    <input id="webdav_password" name="webdav_password" type="password" placeholder="Leave blank to keep existing password">
   </div>
 
   <label for="max_ram_mb">Max RAM Stream Buffer (MB)</label>
@@ -277,23 +306,73 @@ function showBanner(msg, isErr) {
   b.textContent = msg;
   b.className = 'banner ' + (isErr ? 'err' : 'ok');
 }
+function onProviderChange() {
+  var p = document.getElementById('provider').value;
+  var am = document.getElementById('auth_mode');
+  if (p === 'webdav') {
+    document.getElementById('gdrive_mode_wrap').className = 'hidden';
+    am.value = 'oauth';
+  } else if (p === 'gdrive') {
+    document.getElementById('gdrive_mode_wrap').className = '';
+  } else {
+    document.getElementById('gdrive_mode_wrap').className = 'hidden';
+    am.value = 'oauth';
+  }
+  var fl = document.getElementById('folder_url');
+  if (p === 'dropbox' && fl.value === 'root') fl.value = '';
+  else if (p === 'webdav' && fl.value === 'root') fl.value = '/';
+  else if ((p === 'gdrive' || p === 'onedrive') && (fl.value === '' || fl.value === '/')) fl.value = 'root';
+
+  var cidLbl = document.getElementById('cid_lbl');
+  var btnStart = document.getElementById('btn_oauth_start');
+  var boxTitle = document.getElementById('oauth_box_title');
+  if (p === 'dropbox') {
+    cidLbl.textContent = 'Dropbox App Key';
+    btnStart.textContent = '1. Open Dropbox Sign-In';
+    boxTitle.textContent = 'Sign in with Dropbox (PKCE — no App Secret needed)';
+    document.getElementById('json_import_box').className = 'hidden';
+    document.getElementById('secret_row').className = '';
+  } else if (p === 'onedrive') {
+    cidLbl.textContent = 'Microsoft Entra Application (Client) ID';
+    btnStart.textContent = '1. Open OneDrive / Microsoft Sign-In';
+    boxTitle.textContent = 'Sign in with Microsoft OneDrive (PKCE — no secret needed)';
+    document.getElementById('json_import_box').className = 'hidden';
+    document.getElementById('secret_row').className = 'hidden';
+  } else if (p === 'webdav') {
+    document.getElementById('json_import_box').className = 'hidden';
+  } else {
+    cidLbl.textContent = 'Google OAuth Client ID';
+    btnStart.textContent = '1. Open Google Sign-In';
+    boxTitle.textContent = 'Sign in with Google directly (no Python needed)';
+    document.getElementById('json_import_box').className = '';
+    document.getElementById('secret_row').className = '';
+  }
+  toggleMode();
+}
 function toggleMode() {
+  var p = document.getElementById('provider').value;
   var m = document.getElementById('auth_mode').value;
-  document.getElementById('oauth_fields').className = (m === 'oauth') ? '' : 'hidden';
-  document.getElementById('apikey_fields').className = (m === 'api_key') ? '' : 'hidden';
+  document.getElementById('oauth_fields').className = (p !== 'webdav' && (p !== 'gdrive' || m === 'oauth')) ? '' : 'hidden';
+  document.getElementById('apikey_fields').className = (p === 'gdrive' && m === 'api_key') ? '' : 'hidden';
+  document.getElementById('webdav_fields').className = (p === 'webdav') ? '' : 'hidden';
 }
 function applyJsonText(txt) {
   try {
     var d = JSON.parse(txt);
     var sec = d.installed || d.web || d;
+    if (d.provider) document.getElementById('provider').value = d.provider;
     if (sec.client_id) document.getElementById('client_id').value = sec.client_id;
     if (sec.client_secret) document.getElementById('client_secret').value = sec.client_secret;
+    if (d.webdav_url) document.getElementById('webdav_url').value = d.webdav_url;
+    if (d.webdav_username) document.getElementById('webdav_username').value = d.webdav_username;
+    if (d.webdav_password) document.getElementById('webdav_password').value = d.webdav_password;
+    onProviderChange();
     if (d.refresh_token) {
       document.getElementById('refresh_token').value = d.refresh_token;
-      if (d.root_folder_id) document.getElementById('folder_url').value = d.root_folder_id;
-      showBanner('Loaded gdrivestream_auth.json with refresh_token — click "Save to Kindle" below!', false);
+      if (d.root_folder_id !== undefined) document.getElementById('folder_url').value = d.root_folder_id;
+      showBanner('Loaded credentials JSON — click "Save to Kindle" below!', false);
     } else if (sec.client_id) {
-      showBanner('Loaded OAuth Client ID/Secret! Now click "1. Open Google Sign-In" below to authorize Google Drive.', false);
+      showBanner('Loaded OAuth Client ID! Now click Step 1 below to authorize.', false);
     }
   } catch (e) {
     showBanner('Invalid JSON: ' + e.message, true);
@@ -356,25 +435,48 @@ function b64url(bytes) {
   for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-function startGoogleOAuth() {
+function startProviderOAuth() {
+  var p = document.getElementById('provider').value;
   var cid = (document.getElementById('client_id').value || '').trim();
-  if (!cid) { showBanner('Load client_secret_*.json or enter your OAuth Client ID first.', true); return; }
+  if (!cid) { showBanner('Enter your OAuth Client ID / App Key first.', true); return; }
   var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
   _verifier = '';
   for (var i = 0; i < 64; i++) _verifier += chars.charAt(Math.floor(Math.random() * chars.length));
   var challenge = b64url(sha256Bytes(_verifier));
-  var url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
-    client_id: cid,
-    redirect_uri: _redirectUri,
-    response_type: 'code',
-    scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata',
-    access_type: 'offline',
-    prompt: 'consent',
-    code_challenge: challenge,
-    code_challenge_method: 'S256'
-  }).toString();
+  var url = '';
+  if (p === 'dropbox') {
+    url = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({
+      client_id: cid,
+      redirect_uri: _redirectUri,
+      response_type: 'code',
+      token_access_type: 'offline',
+      code_challenge: challenge,
+      code_challenge_method: 'S256'
+    }).toString();
+  } else if (p === 'onedrive') {
+    url = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?' + new URLSearchParams({
+      client_id: cid,
+      redirect_uri: _redirectUri,
+      response_type: 'code',
+      scope: 'Files.Read Files.ReadWrite.AppFolder offline_access',
+      response_mode: 'query',
+      code_challenge: challenge,
+      code_challenge_method: 'S256'
+    }).toString();
+  } else {
+    url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: cid,
+      redirect_uri: _redirectUri,
+      response_type: 'code',
+      scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata',
+      access_type: 'offline',
+      prompt: 'consent',
+      code_challenge: challenge,
+      code_challenge_method: 'S256'
+    }).toString();
+  }
   window.open(url, '_blank');
-  showBanner('Google sign-in opened in a new tab. After approving, copy the redirected URL (http://127.0.0.1:1/callback?code=...) into Step 2.', false);
+  showBanner('Sign-in opened in a new tab. After approving, copy the redirected URL (http://127.0.0.1:1/callback?code=...) into Step 2.', false);
 }
 function extractCode(raw) {
   raw = (raw || '').trim();
@@ -382,7 +484,8 @@ function extractCode(raw) {
   if (m) return decodeURIComponent(m[1]);
   return raw;
 }
-function finishGoogleOAuth() {
+function finishProviderOAuth() {
+  var p = document.getElementById('provider').value;
   var cid = (document.getElementById('client_id').value || '').trim();
   var csec = (document.getElementById('client_secret').value || '').trim();
   var code = extractCode(document.getElementById('callback_url').value);
@@ -392,6 +495,7 @@ function finishGoogleOAuth() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      provider: p,
       client_id: cid,
       client_secret: csec,
       code: code,
@@ -403,7 +507,7 @@ function finishGoogleOAuth() {
     })
   }).then(function(r) { return r.json(); }).then(function(res) {
     if (res && res.ok) {
-      showBanner('Connected! Your Google Drive is opening on the Kindle now.', false);
+      showBanner('Connected! Your cloud library is opening on the Kindle now.', false);
     } else {
       showBanner('Sign-in failed: ' + ((res && res.error) || 'Unknown error'), true);
     }
@@ -411,7 +515,7 @@ function finishGoogleOAuth() {
     showBanner('Request to Kindle failed: ' + err, true);
   });
 }
-toggleMode();
+onProviderChange();
 </script>
 </body>
 </html>]]
@@ -455,6 +559,7 @@ function WebSetup:_handleRequest(method, path, headers, body)
             ok = true,
             role = "setup",
             configured = self.config:isConfigured(),
+            provider = self.config.getProvider and self.config:getProvider() or Config.PROVIDERS.GDRIVE,
             auth_mode = self.config:get("auth_mode"),
             root_folder_id = self.config:get("root_folder_id"),
         })
@@ -494,7 +599,9 @@ function WebSetup:_handleRequest(method, path, headers, body)
         if not ok or type(payload) ~= "table" then
             return "400 Bad Request", "application/json", '{"error":"Invalid JSON body"}'
         end
+        local provider = Config.normalizeProvider(payload.provider or (self.config.getProvider and self.config:getProvider()))
         local tokens, terr = self:_getApi():exchangeAuthCode({
+            provider = provider,
             client_id = payload.client_id,
             client_secret = payload.client_secret,
             code = payload.code,
@@ -504,6 +611,7 @@ function WebSetup:_handleRequest(method, path, headers, body)
         if not tokens then
             return "400 Bad Request", "application/json", json.encode({ error = terr })
         end
+        tokens.provider = provider
         tokens.auth_mode = Config.AUTH_MODES.OAUTH
         tokens.folder_url = payload.folder_url
         tokens.max_ram_mb = payload.max_ram_mb
@@ -522,7 +630,10 @@ function WebSetup:_handleRequest(method, path, headers, body)
                 self.on_saved()
             end
         end)
-        return "200 OK", "application/json", '{"ok":true,"message":"Google Drive connected!"}'
+        return "200 OK", "application/json", json.encode({
+            ok = true,
+            message = Config.getProviderDisplayName(provider) .. " connected!",
+        })
     end
 
     if method == "POST" and route == "/save" then
@@ -539,13 +650,22 @@ function WebSetup:_handleRequest(method, path, headers, body)
             end
         end
 
+        if Config.trim(form.provider or "") ~= "" then
+            payload.provider = form.provider
+        end
         if Config.trim(form.auth_mode or "") ~= "" then
             payload.auth_mode = form.auth_mode
         end
-        if Config.trim(form.folder_url or "") ~= "" then
+        if payload.provider == Config.PROVIDERS.WEBDAV or Config.trim(form.webdav_url or "") ~= "" then
+            payload.provider = Config.PROVIDERS.WEBDAV
+            payload.auth_mode = Config.AUTH_MODES.WEBDAV
+        end
+        if form.folder_url ~= nil and Config.trim(form.folder_url) ~= "" then
             payload.folder_url = form.folder_url
+        elseif form.provider == Config.PROVIDERS.DROPBOX and form.folder_url == "" then
+            payload.folder_url = ""
         elseif not payload.root_folder_id and not payload.folder_id and not payload.folder_url then
-            payload.folder_url = "root"
+            payload.folder_url = Config.defaultRootForProvider(payload.provider)
         end
         if Config.trim(form.client_id or "") ~= "" then
             payload.client_id = form.client_id
@@ -558,6 +678,15 @@ function WebSetup:_handleRequest(method, path, headers, body)
         end
         if Config.trim(form.api_key or "") ~= "" then
             payload.api_key = form.api_key
+        end
+        if Config.trim(form.webdav_url or "") ~= "" then
+            payload.webdav_url = form.webdav_url
+        end
+        if form.webdav_username ~= nil then
+            payload.webdav_username = form.webdav_username
+        end
+        if Config.trim(form.webdav_password or "") ~= "" then
+            payload.webdav_password = form.webdav_password
         end
         if tonumber(form.max_ram_mb) then
             payload.max_ram_mb = tonumber(form.max_ram_mb)

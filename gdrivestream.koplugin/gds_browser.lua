@@ -155,8 +155,11 @@ function Browser:_folderCacheKey(folder_id)
     local pid = self.active_profile_id or (self.config and self.config.getActiveProfileId and self.config:getActiveProfileId()) or "default"
     local eff_cfg = (self.active_profile_id and self.active_profile_id ~= "" and self.config and self.config.viewForProfile)
         and self.config:viewForProfile(self.active_profile_id) or self.config
+    local prov = (eff_cfg and eff_cfg.getProvider and eff_cfg:getProvider())
+        or (eff_cfg and Config.normalizeProvider(eff_cfg:get("provider")))
+        or Config.PROVIDERS.GDRIVE
     local mode = eff_cfg and eff_cfg:get("auth_mode") or "oauth"
-    return tostring(pid) .. "|" .. tostring(folder_id or "root") .. "|" .. tostring(sort_by) .. "|" .. show_all .. "|" .. tostring(mode)
+    return tostring(pid) .. "|" .. tostring(prov) .. "|" .. tostring(folder_id or "root") .. "|" .. tostring(sort_by) .. "|" .. show_all .. "|" .. tostring(mode)
 end
 
 function Browser:close()
@@ -494,7 +497,7 @@ function Browser:_runOnline(fn)
     GdsNetwork.runWhenOnline(fn)
 end
 
---- Entry point when the user opens Google Drive Stream.
+--- Entry point when the user opens Cloud Stream.
 function Browser:open()
     if not self.config:isConfigured() then
         self:showSetupMenu()
@@ -502,8 +505,14 @@ function Browser:open()
     end
 
     self.active_profile_id = nil
-    local root_id = self.config:get("root_folder_id") or "root"
-    local root_name = self.config:get("root_folder_name") or (root_id == "root" and "My Drive" or "Linked Folder")
+    local provider = self.config.getProvider and self.config:getProvider() or Config.PROVIDERS.GDRIVE
+    local def_id, def_name = Config.defaultRootForProvider(provider)
+    local raw_id = self.config:get("root_folder_id")
+    local root_id = (raw_id ~= nil) and raw_id or def_id
+    local root_name = self.config:get("root_folder_name")
+    if not root_name or root_name == "" then
+        root_name = def_name
+    end
     if #self.stack == 0 then
         self.library_mode = nil
         self.stack = { { id = root_id, name = root_name } }
@@ -539,8 +548,16 @@ end
 function Browser:loadCurrentFolder(append_next_page, force_refresh)
     local top = self.stack[#self.stack]
     if not top then
-        local root_id = self.config:get("root_folder_id") or "root"
-        local root_name = self.config:get("root_folder_name") or "My Drive"
+        local eff_api = self:getEffectiveApi()
+        local eff_cfg = (eff_api and eff_api.config) or self.config
+        local prov = eff_cfg.getProvider and eff_cfg:getProvider() or Config.PROVIDERS.GDRIVE
+        local def_id, def_name = Config.defaultRootForProvider(prov)
+        local raw_id = eff_cfg:get("root_folder_id")
+        local root_id = (raw_id ~= nil) and raw_id or def_id
+        local root_name = eff_cfg:get("root_folder_name")
+        if not root_name or root_name == "" then
+            root_name = def_name
+        end
         self.stack = { { id = root_id, name = root_name } }
         top = self.stack[1]
     end
@@ -560,23 +577,26 @@ function Browser:loadCurrentFolder(append_next_page, force_refresh)
     self:_runOnline(function()
         local loading = nil
         local use_popup = (self.menu == nil) or force_refresh
+        local eff_api = self:getEffectiveApi()
+        local eff_cfg = (eff_api and eff_api.config) or self.config
+        local pname = Config.getProviderDisplayName(eff_cfg.getProvider and eff_cfg:getProvider() or Config.PROVIDERS.GDRIVE)
         if use_popup then
             loading = InfoMessage:new{
-                text = _("Loading Google Drive folder…"),
+                text = string.format(_("Loading %s folder…"), pname),
             }
             UIManager:show(loading)
         end
 
         local function fetch()
             local token = append_next_page and self.next_page_token or nil
-            local res, err = self:getEffectiveApi():listFolder(top.id, token)
+            local res, err = eff_api:listFolder(top.id, token)
             if loading then
                 UIManager:close(loading)
             end
 
             if not res then
                 UIManager:show(InfoMessage:new{
-                    text = _("Failed to load Google Drive:\n") .. tostring(err),
+                    text = string.format(_("Failed to load %s:\n"), pname) .. tostring(err),
                 })
                 if not self.menu then
                     self:showSetupMenu()
@@ -1366,14 +1386,23 @@ function Browser:showSetupMenu()
     local ram_status = RamBuffer.getStatusLine(self.config)
     local dlg
     dlg = ButtonDialog:new{
-        title = _("Google Drive Stream — Setup & Settings\n") .. status .. "\n" .. ram_status,
+        title = _("Cloud Stream — Setup & Settings\n") .. status .. "\n" .. ram_status,
         buttons = {
             {
                 {
-                    text = _("Link Phone & Google Drive (Show QR)"),
+                    text = _("Link Phone & Cloud (QR / Browser Setup)"),
                     callback = function()
                         UIManager:close(dlg)
                         self:launchWebSetup({ auto_show_qr = true })
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("WebDAV / Nextcloud Server Setup…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:promptWebDavSetup()
                     end,
                 },
             },
@@ -1386,7 +1415,7 @@ function Browser:showSetupMenu()
                         if ok then
                             self.stack = {}
                             UIManager:show(InfoMessage:new{
-                                text = _("Imported Google Drive credentials from:\n") .. tostring(path_or_err),
+                                text = _("Imported cloud credentials from:\n") .. tostring(path_or_err),
                                 timeout = 3,
                             })
                             self:open()
@@ -1400,7 +1429,7 @@ function Browser:showSetupMenu()
             },
             {
                 {
-                    text = _("Link Specific Folder URL / ID"),
+                    text = _("Link Specific Folder URL / Path"),
                     callback = function()
                         UIManager:close(dlg)
                         self:promptFolderLink()
@@ -1409,7 +1438,7 @@ function Browser:showSetupMenu()
             },
             {
                 {
-                    text = _("Shared Folder Mode (API Key)"),
+                    text = _("Shared Folder (API Key)"),
                     callback = function()
                         UIManager:close(dlg)
                         self:promptApiKeySetup()
@@ -1433,7 +1462,7 @@ function Browser:showSetupMenu()
                     end,
                 },
                 {
-                    text = _("Drive Profiles…"),
+                    text = _("Cloud Profiles / Sources…"),
                     callback = function()
                         UIManager:close(dlg)
                         self:showProfilesMenu()
@@ -1464,7 +1493,7 @@ function Browser:showSetupMenu()
                     callback = function()
                         UIManager:close(dlg)
                         UIManager:show(ConfirmBox:new{
-                            text = _("Clear saved Google Drive credentials and purge RAM stream buffer?"),
+                            text = _("Clear saved cloud credentials and purge RAM stream buffer?"),
                             ok_text = _("Reset"),
                             ok_callback = function()
                                 self.config:clearAuth()
@@ -1472,7 +1501,7 @@ function Browser:showSetupMenu()
                                 self.stack = {}
                                 self:close()
                                 UIManager:show(InfoMessage:new{
-                                    text = _("Google Drive disconnected and RAM buffer cleared."),
+                                    text = _("Cloud account disconnected and RAM buffer cleared."),
                                     timeout = 2,
                                 })
                             end,
@@ -1485,6 +1514,68 @@ function Browser:showSetupMenu()
     UIManager:show(dlg)
 end
 
+function Browser:promptWebDavSetup()
+    local dlg
+    dlg = MultiInputDialog:new{
+        title = _("WebDAV / Nextcloud / NAS Setup"),
+        fields = {
+            {
+                text = self.config:get("webdav_url") or "",
+                hint = _("Server URL (e.g. https://cloud.example.com/remote.php/dav/files/user)"),
+            },
+            {
+                text = self.config:get("webdav_username") or "",
+                hint = _("Username (optional for public LAN servers)"),
+            },
+            {
+                text = self.config:get("webdav_password") or "",
+                hint = _("Password / App Password"),
+            },
+            {
+                text = (self.config.getProvider and self.config:getProvider() == Config.PROVIDERS.WEBDAV)
+                    and (self.config:get("root_folder_id") or "/") or "/",
+                hint = _("Subfolder path (default '/')"),
+            },
+        },
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(dlg)
+                    end,
+                },
+                {
+                    text = _("Save & Connect"),
+                    callback = function()
+                        local fields = dlg:getFields()
+                        UIManager:close(dlg)
+                        local ok, err = self.config:applyCredentialsTable({
+                            provider = Config.PROVIDERS.WEBDAV,
+                            auth_mode = Config.AUTH_MODES.WEBDAV,
+                            webdav_url = fields[1],
+                            webdav_username = fields[2],
+                            webdav_password = fields[3],
+                            folder_url = fields[4],
+                        })
+                        if not ok then
+                            UIManager:show(InfoMessage:new{ text = tostring(err) })
+                            return
+                        end
+                        self:invalidateFolderCache()
+                        self.stack = {}
+                        LibraryHook.refreshFileManager()
+                        self:open()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+    dlg:onShowKeyboard()
+end
+
 function Browser:launchWebSetup(opts)
     opts = opts or {}
     local auto_qr = opts.auto_show_qr ~= false
@@ -1495,9 +1586,10 @@ function Browser:launchWebSetup(opts)
         local WebSetup = require("gds_web_setup")
         self.web_setup = WebSetup:new(self.config, function()
             self.web_setup = nil
+            self:invalidateFolderCache()
             self.stack = {}
             UIManager:show(InfoMessage:new{
-                text = _("Google Drive connected!\n") .. self.config:getStatusSummary(),
+                text = _("Cloud source connected!\n") .. self.config:getStatusSummary(),
                 timeout = 2,
             })
             self:open()
@@ -1531,11 +1623,14 @@ function Browser:launchPhoneCompanion()
 end
 
 function Browser:promptFolderLink()
+    local provider = self.config.getProvider and self.config:getProvider() or Config.PROVIDERS.GDRIVE
+    local pname = Config.getProviderDisplayName(provider)
+    local def_id, def_name = Config.defaultRootForProvider(provider)
     local dlg
     dlg = InputDialog:new{
-        title = _("Link Google Drive Folder"),
-        description = _("Paste a Google Drive folder URL, raw Folder ID, or leave as 'root' for your entire My Drive."),
-        input = self.config:get("root_folder_id") or "root",
+        title = string.format(_("Link %s Folder"), pname),
+        description = _("Paste a folder URL, Folder ID, or subfolder path (e.g. 'root', '/Books', '/')."),
+        input = self.config:get("root_folder_id") or def_id,
         buttons = {
             {
                 {
@@ -1551,14 +1646,15 @@ function Browser:promptFolderLink()
                     callback = function()
                         local raw = dlg:getInputText()
                         UIManager:close(dlg)
-                        local parsed, err = Config.parseFolderId(raw)
+                        local parsed, err = Config.parseRootFolderForProvider(provider, raw)
                         if not parsed then
                             UIManager:show(InfoMessage:new{ text = tostring(err) })
                             return
                         end
                         self.config:set("root_folder_id", parsed, true)
-                        self.config:set("root_folder_name", parsed == "root" and "My Drive" or "Linked Folder", true)
+                        self.config:set("root_folder_name", parsed == def_id and def_name or "Linked Folder", true)
                         self.config:flush()
+                        self:invalidateFolderCache()
                         self.stack = { { id = parsed, name = self.config:get("root_folder_name") } }
                         if self.config:isConfigured() then
                             self:loadCurrentFolder(false)
@@ -1606,6 +1702,7 @@ function Browser:promptApiKeySetup()
                         local fields = dlg:getFields()
                         UIManager:close(dlg)
                         local ok, err = self.config:applyCredentialsTable({
+                            provider = Config.PROVIDERS.GDRIVE,
                             auth_mode = Config.AUTH_MODES.API_KEY,
                             api_key = fields[1],
                             folder_url = fields[2],
@@ -1614,6 +1711,7 @@ function Browser:promptApiKeySetup()
                             UIManager:show(InfoMessage:new{ text = tostring(err) })
                             return
                         end
+                        self:invalidateFolderCache()
                         self.stack = {}
                         self:open()
                     end,
@@ -1626,25 +1724,28 @@ function Browser:promptApiKeySetup()
 end
 
 function Browser:promptManualOAuth()
+    local provider = self.config.getProvider and self.config:getProvider() or Config.PROVIDERS.GDRIVE
+    local pname = Config.getProviderDisplayName(provider)
+    local def_id = Config.defaultRootForProvider(provider)
     local dlg
     dlg = MultiInputDialog:new{
-        title = _("Private Google Drive (OAuth 2.0)"),
+        title = string.format(_("Private %s (OAuth 2.0)"), pname),
         fields = {
             {
                 text = self.config:get("client_id") or "",
-                hint = _("OAuth Client ID"),
+                hint = _("OAuth Client ID / App Key"),
             },
             {
                 text = self.config:get("client_secret") or "",
-                hint = _("OAuth Client Secret"),
+                hint = _("OAuth Client Secret (optional)"),
             },
             {
                 text = self.config:get("refresh_token") or "",
                 hint = _("OAuth Refresh Token"),
             },
             {
-                text = self.config:get("root_folder_id") or "root",
-                hint = _("Folder URL / ID (or 'root')"),
+                text = self.config:get("root_folder_id") or def_id,
+                hint = _("Folder URL / ID / Path"),
             },
         },
         buttons = {
@@ -1662,6 +1763,7 @@ function Browser:promptManualOAuth()
                         local fields = dlg:getFields()
                         UIManager:close(dlg)
                         local ok, err = self.config:applyCredentialsTable({
+                            provider = provider,
                             auth_mode = Config.AUTH_MODES.OAUTH,
                             client_id = fields[1],
                             client_secret = fields[2],
@@ -1672,6 +1774,7 @@ function Browser:promptManualOAuth()
                             UIManager:show(InfoMessage:new{ text = tostring(err) })
                             return
                         end
+                        self:invalidateFolderCache()
                         self.stack = {}
                         self:open()
                     end,
@@ -1843,16 +1946,22 @@ function Browser:openFolderPicker(kind, on_picked)
     local kind_label = (norm_kind == "audiobooks") and _("Audiobooks") or _("Books")
     local browser = self
 
-    local mode = self.config:get("auth_mode")
-    local root_id = "root"
-    local root_name = "My Drive"
-    if mode == Config.AUTH_MODES.API_KEY then
-        root_id = Config.trim(self.config:get("root_folder_id"))
-        if root_id == "" then
-            root_id = "root"
+    local eff_api = self:getEffectiveApi()
+    local eff_cfg = (eff_api and eff_api.config) or self.config
+    local provider = (eff_cfg.getProvider and eff_cfg:getProvider()) or Config.PROVIDERS.GDRIVE
+    local def_id, def_name = Config.defaultRootForProvider(provider)
+    local mode = eff_cfg:get("auth_mode")
+    local root_id = def_id
+    local root_name = def_name
+    if mode == Config.AUTH_MODES.API_KEY or provider == Config.PROVIDERS.WEBDAV then
+        local raw_rid = Config.trim(eff_cfg:get("root_folder_id"))
+        if raw_rid ~= "" then
+            root_id = raw_rid
         end
-        root_name = Config.trim(self.config:get("root_folder_name"))
-        if root_name == "" then
+        local raw_rname = Config.trim(eff_cfg:get("root_folder_name"))
+        if raw_rname ~= "" then
+            root_name = raw_rname
+        elseif mode == Config.AUTH_MODES.API_KEY then
             root_name = "Shared Folder"
         end
     end
@@ -2073,10 +2182,13 @@ function Browser:promptLibraryFolderLink(kind)
     local norm_kind = (kind == "audiobooks" or kind == "audio") and "audiobooks" or "books"
     local kind_label = (norm_kind == "audiobooks") and _("Audiobooks") or _("Books")
     local existing = self.config:getLibraryFolder(norm_kind)
+    local provider = self.config.getProvider and self.config:getProvider() or Config.PROVIDERS.GDRIVE
+    local pname = Config.getProviderDisplayName(provider)
+    local def_id, def_name = Config.defaultRootForProvider(provider)
     local dlg
     dlg = InputDialog:new{
-        title = string.format(_("Set Library %s Folder URL / ID"), kind_label),
-        description = _("Paste a Google Drive folder URL, raw Folder ID, or 'root' for entire My Drive."),
+        title = string.format(_("Set Library %s Folder (%s)"), kind_label, pname),
+        description = _("Paste a folder URL, Folder ID, or subfolder path ('root', '/Books', '/')."),
         input = existing and existing.id or "",
         buttons = {
             {
@@ -2094,14 +2206,14 @@ function Browser:promptLibraryFolderLink(kind)
                     callback = function()
                         local raw = dlg:getInputText()
                         UIManager:close(dlg)
-                        local parsed, err = Config.parseFolderId(raw)
+                        local parsed, err = Config.parseRootFolderForProvider(provider, raw)
                         if not parsed then
                             UIManager:show(InfoMessage:new{ text = tostring(err) })
                             return
                         end
-                        local folder_name = (parsed == "root") and "My Drive"
-                            or (norm_kind == "audiobooks" and "Google Drive Audiobooks" or "Google Drive Books")
-                        if parsed ~= "root" and self.api and self.config:isConfigured()
+                        local folder_name = (parsed == def_id) and def_name
+                            or (norm_kind == "audiobooks" and (pname .. " Audiobooks") or (pname .. " Books"))
+                        if parsed ~= def_id and self.api and self.config:isConfigured()
                             and GdsNetwork.isOnline() then
                             local meta = self.api:getFileMetadata(parsed)
                             if meta and meta.name and meta.name ~= "" then
@@ -2877,12 +2989,17 @@ function Browser:showProfilesMenu()
     local cur_p = self.config:getProfile(cur_id)
     local buttons = {}
     for _, p in ipairs(list) do
+        local prof = self.config:getProfile(p.id) or {}
+        local prov = p.provider or prof.provider or Config.PROVIDERS.GDRIVE
+        local prov_name = Config.getProviderDisplayName(prov)
         local badge = p.is_active and "+ " or ""
-        local mode_str = (p.auth_mode == Config.AUTH_MODES.API_KEY) and "API Key" or "OAuth"
-        local cfg_str = p.is_configured and mode_str or _("Not connected")
+        local mode_str = (prov == Config.PROVIDERS.WEBDAV or p.auth_mode == Config.AUTH_MODES.WEBDAV) and "WebDAV"
+            or ((p.auth_mode == Config.AUTH_MODES.API_KEY) and "API Key" or "OAuth")
+        local cfg_str = p.is_configured and (prov_name .. " · " .. mode_str) or (prov_name .. " · " .. _("Not connected"))
+        local _, def_root_name = Config.defaultRootForProvider(prov)
         table.insert(buttons, {
             {
-                text = string.format("%s%s (%s · %s)", badge, p.name, cfg_str, p.root_folder_name or "My Drive"),
+                text = string.format("%s%s (%s · %s)", badge, p.name, cfg_str, p.root_folder_name or def_root_name),
                 callback = function()
                     UIManager:close(self._profiles_dlg)
                     self.config:switchProfile(p.id)
@@ -2891,7 +3008,7 @@ function Browser:showProfilesMenu()
                     self.stack = {}
                     LibraryHook.refreshFileManager()
                     UIManager:show(InfoMessage:new{
-                        text = string.format(_("Switched active profile to:\n%s"), p.name),
+                        text = string.format(_("Switched active profile to:\n%s (%s)"), p.name, prov_name),
                         timeout = 2,
                     })
                     if self.menu then
@@ -2901,40 +3018,92 @@ function Browser:showProfilesMenu()
             },
         })
     end
+    local function openCreateProfileDialog(chosen_provider)
+        local prov_name = Config.getProviderDisplayName(chosen_provider)
+        local idlg
+        idlg = InputDialog:new{
+            title = string.format(_("New %s Profile"), prov_name),
+            description = string.format(_("Name this %s source (e.g. Personal %s, Audiobooks, Family Library):"), prov_name, prov_name),
+            input = "",
+            buttons = {
+                {
+                    {
+                        text = _("Cancel"),
+                        id = "close",
+                        callback = function() UIManager:close(idlg) end,
+                    },
+                    {
+                        text = _("Create"),
+                        is_enter_default = true,
+                        callback = function()
+                            local name = idlg:getInputText()
+                            UIManager:close(idlg)
+                            self.config:createProfile(name, chosen_provider)
+                            self:invalidateFolderCache()
+                            self.stack = {}
+                            if chosen_provider == Config.PROVIDERS.WEBDAV then
+                                self:promptWebDavSetup()
+                            else
+                                self:showSetupMenu()
+                            end
+                        end,
+                    },
+                },
+            },
+        }
+        UIManager:show(idlg)
+        idlg:onShowKeyboard()
+    end
     table.insert(buttons, {
         {
-            text = _("+ Add New Drive Profile / Account…"),
+            text = _("+ Add New Cloud Profile / Account…"),
             callback = function()
                 UIManager:close(self._profiles_dlg)
-                local idlg
-                idlg = InputDialog:new{
-                    title = _("New Google Drive Profile"),
-                    description = _("Name this account or shared folder source (e.g. Personal Books, Shared Family Drive):"),
-                    input = "",
+                local prov_dlg
+                prov_dlg = ButtonDialog:new{
+                    title = _("Choose Cloud Storage Provider"),
                     buttons = {
                         {
                             {
-                                text = _("Cancel"),
-                                id = "close",
-                                callback = function() UIManager:close(idlg) end,
+                                text = _("Google Drive"),
+                                callback = function()
+                                    UIManager:close(prov_dlg)
+                                    openCreateProfileDialog(Config.PROVIDERS.GDRIVE)
+                                end,
                             },
                             {
-                                text = _("Create"),
-                                is_enter_default = true,
+                                text = _("Dropbox"),
                                 callback = function()
-                                    local name = idlg:getInputText()
-                                    UIManager:close(idlg)
-                                    self.config:createProfile(name)
-                                    self:invalidateFolderCache()
-                                    self.stack = {}
-                                    self:showSetupMenu()
+                                    UIManager:close(prov_dlg)
+                                    openCreateProfileDialog(Config.PROVIDERS.DROPBOX)
                                 end,
+                            },
+                        },
+                        {
+                            {
+                                text = _("OneDrive"),
+                                callback = function()
+                                    UIManager:close(prov_dlg)
+                                    openCreateProfileDialog(Config.PROVIDERS.ONEDRIVE)
+                                end,
+                            },
+                            {
+                                text = _("WebDAV / Nextcloud"),
+                                callback = function()
+                                    UIManager:close(prov_dlg)
+                                    openCreateProfileDialog(Config.PROVIDERS.WEBDAV)
+                                end,
+                            },
+                        },
+                        {
+                            {
+                                text = _("Cancel"),
+                                callback = function() UIManager:close(prov_dlg) end,
                             },
                         },
                     },
                 }
-                UIManager:show(idlg)
-                idlg:onShowKeyboard()
+                UIManager:show(prov_dlg)
             end,
         },
     })
@@ -2983,7 +3152,9 @@ function Browser:showProfilesMenu()
         })
     end
     self._profiles_dlg = ButtonDialog:new{
-        title = string.format(_("Google Drive Profiles / Sources\nActive: %s"), cur_p and cur_p.name or cur_id),
+        title = string.format(_("Cloud Profiles / Sources\nActive: %s (%s)"),
+            cur_p and cur_p.name or cur_id,
+            Config.getProviderDisplayName(cur_p and cur_p.provider)),
         buttons = buttons,
     }
     UIManager:show(self._profiles_dlg)

@@ -12,13 +12,29 @@ end
 
 local Config = {}
 
+Config.PROVIDERS = {
+    GDRIVE = "gdrive",
+    DROPBOX = "dropbox",
+    ONEDRIVE = "onedrive",
+    WEBDAV = "webdav",
+}
+
+Config.PROVIDER_NAMES = {
+    gdrive = "Google Drive",
+    dropbox = "Dropbox",
+    onedrive = "OneDrive",
+    webdav = "WebDAV",
+}
+
 Config.AUTH_MODES = {
     OAUTH = "oauth",
     API_KEY = "api_key",
+    WEBDAV = "webdav",
 }
 
 Config.DEFAULTS = {
-    auth_mode = "oauth",            -- "oauth" (private Drive) or "api_key" (shared folder)
+    provider = "gdrive",            -- "gdrive", "dropbox", "onedrive", or "webdav"
+    auth_mode = "oauth",            -- "oauth" (Drive/Dropbox/OneDrive), "api_key" (Drive shared folder), or "webdav"
     client_id = "",
     client_secret = "",
     token_proxy_url = "",           -- Optional stateless OAuth broker URL (keeps client_secret off devices)
@@ -26,13 +42,16 @@ Config.DEFAULTS = {
     access_token = "",
     token_expires_at = 0,
     api_key = "",
-    root_folder_id = "root",        -- "root" for full My Drive, or specific folder ID
+    webdav_url = "",                -- Base URL for Nextcloud / ownCloud / Synology / rclone WebDAV
+    webdav_username = "",
+    webdav_password = "",
+    root_folder_id = "root",        -- "root" (or "" for Dropbox, "/" for WebDAV), or specific folder ID/path
     root_folder_name = "My Drive",
     strict_ram_only = true,         -- NEVER write books to flash/user storage
     max_ram_mb = 24,                -- Safety cap for RAM stream buffer (MB)
     ram_headroom_mb = 4,            -- Keep at least this much free in /tmp tmpfs (MB)
     save_progress = true,           -- Preserve tiny reading progress/bookmarks by Drive File ID
-    sync_progress_to_drive = false, -- Optional sync of progress to Drive appDataFolder
+    sync_progress_to_drive = false, -- Optional sync of progress back to cloud appData/sync folder
     reopen_browser_on_close = true, -- Return to Drive browser after closing streamed book
     purge_on_suspend = false,       -- Optionally wipe RAM buffer on sleep
     show_all_files = false,         -- False = show folders + KOReader-supported books + Google Docs
@@ -54,12 +73,12 @@ Config.DEFAULTS = {
     finished_audio = {},            -- Finished audiobook/track IDs keyed by Drive ID -> timestamp (numbers only)
 
     -- Library tab folders (virtual Books & Audiobooks folders inside KOReader File Browser home)
-    library_show_folders = true,    -- Show Drive Books & Audiobooks folders in KOReader Library tab
-    library_books_folder_id = "",   -- Google Drive Folder ID for Library Books folder
+    library_show_folders = true,    -- Show Cloud Books & Audiobooks folders in KOReader Library tab
+    library_books_folder_id = "",   -- Cloud Folder ID/path for Library Books folder
     library_books_folder_name = "", -- Display name for Library Books folder
     library_books_profile_id = "",  -- Optional profile ID for Library Books ("" = active profile)
     library_books_hidden = false,   -- Explicit hide flag when user removes default Books folder
-    library_audio_folder_id = "",   -- Google Drive Folder ID for Library Audiobooks folder
+    library_audio_folder_id = "",   -- Cloud Folder ID/path for Library Audiobooks folder
     library_audio_folder_name = "", -- Display name for Library Audiobooks folder
     library_audio_profile_id = "",  -- Optional profile ID for Library Audiobooks ("" = active profile)
     library_audio_hidden = false,   -- Explicit hide flag when user removes default Audiobooks folder
@@ -77,8 +96,8 @@ Config.DEFAULTS = {
     audio_bt_avrcp = true,          -- Listen to Bluetooth headset play/pause/skip buttons while playing
     audio_auto_sleep_seconds = 60,  -- Automatically dim & open audio sleep screen after N seconds idle on Now Playing (0 = off)
 
-    -- Multi-account / multi-source Drive profiles
-    profiles = {},                  -- Map of profile_id -> { id, name, auth_mode, ... }
+    -- Multi-account / multi-source Cloud profiles
+    profiles = {},                  -- Map of profile_id -> { id, name, provider, auth_mode, ... }
     active_profile_id = "default",  -- Active profile ID
 }
 
@@ -151,6 +170,84 @@ function Config.trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+function Config.normalizeProvider(val)
+    local p = Config.trim(tostring(val or "")):lower()
+    if p == "dropbox" or p == "dbx" then
+        return Config.PROVIDERS.DROPBOX
+    elseif p == "onedrive" or p == "msgraph" or p == "microsoft" then
+        return Config.PROVIDERS.ONEDRIVE
+    elseif p == "webdav" or p == "nextcloud" or p == "dav" then
+        return Config.PROVIDERS.WEBDAV
+    end
+    return Config.PROVIDERS.GDRIVE
+end
+
+function Config.getProviderDisplayName(provider)
+    local p = Config.normalizeProvider(provider)
+    return Config.PROVIDER_NAMES[p] or "Google Drive"
+end
+
+function Config.defaultRootForProvider(provider)
+    local p = Config.normalizeProvider(provider)
+    if p == Config.PROVIDERS.DROPBOX then
+        return "", "Dropbox"
+    elseif p == Config.PROVIDERS.ONEDRIVE then
+        return "root", "OneDrive"
+    elseif p == Config.PROVIDERS.WEBDAV then
+        return "/", "WebDAV"
+    end
+    return "root", "My Drive"
+end
+
+function Config.parseRootFolderForProvider(provider, input)
+    local p = Config.normalizeProvider(provider)
+    local s = Config.trim(input)
+    if p == Config.PROVIDERS.DROPBOX then
+        if s == "" or s == "/" or s:lower() == "root" or s:lower() == "dropbox" then
+            return ""
+        end
+        local home_sub = s:match("dropbox%.com/home(/[^?]+)")
+        if home_sub then
+            return (home_sub:gsub("/+$", ""))
+        end
+        if s:sub(1, 3) == "id:" then
+            return s
+        end
+        if s:sub(1, 1) ~= "/" then
+            s = "/" .. s
+        end
+        return (s:gsub("/+$", ""))
+    elseif p == Config.PROVIDERS.ONEDRIVE then
+        if s == "" or s:lower() == "root" or s:lower() == "onedrive" or s:lower() == "my files" then
+            return "root"
+        end
+        local id_param = s:match("[?&]id=([^&]+)") or s:match("[?&]resid=([^&]+)")
+        if id_param and id_param ~= "" then
+            return id_param
+        end
+        if s:match("^https?://") then
+            return nil, "Paste a OneDrive item ID or 'root' for your full OneDrive."
+        end
+        return s
+    elseif p == Config.PROVIDERS.WEBDAV then
+        if s == "" or s == "/" or s:lower() == "root" or s:lower() == "webdav" then
+            return "/"
+        end
+        if s:match("^https?://") then
+            local path_only = s:match("^https?://[^/]+(.*)$") or "/"
+            return path_only ~= "" and path_only or "/"
+        end
+        if s:sub(1, 1) ~= "/" then
+            s = "/" .. s
+        end
+        if #s > 1 then
+            s = s:gsub("/+$", "")
+        end
+        return s
+    end
+    return Config.parseFolderId(input)
+end
+
 --- Extract a Google Drive Folder ID from a URL or raw ID string.
 -- Accepts:
 --   "root" or "" -> "root"
@@ -185,9 +282,16 @@ function Config.parseFolderId(input)
     return nil, "Invalid Google Drive folder URL or Folder ID"
 end
 
+function Config:getProvider()
+    return Config.normalizeProvider(self:get("provider"))
+end
+
 function Config:isConfigured()
+    local provider = self:getProvider()
     local mode = self:get("auth_mode")
-    if mode == Config.AUTH_MODES.API_KEY then
+    if provider == Config.PROVIDERS.WEBDAV or mode == Config.AUTH_MODES.WEBDAV then
+        return Config.trim(self:get("webdav_url")) ~= ""
+    elseif provider == Config.PROVIDERS.GDRIVE and mode == Config.AUTH_MODES.API_KEY then
         local key = Config.trim(self:get("api_key"))
         local folder = Config.trim(self:get("root_folder_id"))
         return key ~= "" and folder ~= "" and folder ~= "root"
@@ -201,15 +305,23 @@ function Config:isConfigured()
 end
 
 function Config:getStatusSummary()
+    local provider = self:getProvider()
+    local pname = Config.getProviderDisplayName(provider)
     local mode = self:get("auth_mode")
     local folder_id = self:get("root_folder_id")
     local folder_name = self:get("root_folder_name")
     if not self:isConfigured() then
-        return "Not connected"
+        return pname .. ": Not connected"
     end
-    local target = (folder_id == "root") and "Entire My Drive" or (folder_name ~= "" and folder_name or folder_id)
-    if mode == Config.AUTH_MODES.API_KEY then
+    local _, def_name = Config.defaultRootForProvider(provider)
+    local is_root = (folder_id == "root" or folder_id == "" or folder_id == "/")
+    local target = is_root and def_name or (folder_name ~= "" and folder_name or folder_id)
+    if provider == Config.PROVIDERS.WEBDAV or mode == Config.AUTH_MODES.WEBDAV then
+        return "WebDAV (" .. target .. ")"
+    elseif provider == Config.PROVIDERS.GDRIVE and mode == Config.AUTH_MODES.API_KEY then
         return "Shared Folder (" .. target .. ")"
+    elseif provider ~= Config.PROVIDERS.GDRIVE then
+        return pname .. " (" .. target .. ")"
     end
     return "Google Drive OAuth (" .. target .. ")"
 end
@@ -231,17 +343,34 @@ function Config:applyCredentialsTable(tbl)
         end
     end
 
+    local provider = Config.normalizeProvider(
+        tbl.provider ~= nil and tbl.provider
+        or (Config.trim(tbl.webdav_url or "") ~= "" and Config.PROVIDERS.WEBDAV)
+        or self:get("provider")
+    )
+
     local mode = Config.trim(tbl.auth_mode or "")
     if mode == "" then
-        if Config.trim(tbl.api_key or "") ~= "" and Config.trim(tbl.refresh_token or "") == "" then
+        if provider == Config.PROVIDERS.WEBDAV or Config.trim(tbl.webdav_url or "") ~= "" then
+            mode = Config.AUTH_MODES.WEBDAV
+        elseif Config.trim(tbl.api_key or "") ~= "" and Config.trim(tbl.refresh_token or "") == "" then
             mode = Config.AUTH_MODES.API_KEY
         else
             mode = Config.AUTH_MODES.OAUTH
         end
     end
 
-    if mode ~= Config.AUTH_MODES.OAUTH and mode ~= Config.AUTH_MODES.API_KEY then
+    if mode ~= Config.AUTH_MODES.OAUTH and mode ~= Config.AUTH_MODES.API_KEY and mode ~= Config.AUTH_MODES.WEBDAV then
         return false, "Unsupported auth_mode: " .. tostring(mode)
+    end
+
+    if mode == Config.AUTH_MODES.WEBDAV or provider == Config.PROVIDERS.WEBDAV then
+        provider = Config.PROVIDERS.WEBDAV
+        mode = Config.AUTH_MODES.WEBDAV
+        local eff_url = Config.trim(tbl.webdav_url ~= nil and tbl.webdav_url or self:get("webdav_url"))
+        if eff_url == "" then
+            return false, "WebDAV server URL is required (e.g. https://cloud.example.com/remote.php/dav/files/user)."
+        end
     end
 
     local effective_rt = Config.trim(tbl.refresh_token ~= nil and tbl.refresh_token or self:get("refresh_token"))
@@ -254,9 +383,13 @@ function Config:applyCredentialsTable(tbl)
             self:set("client_secret", Config.trim(tbl.client_secret), true)
         end
         self:flush()
+        if provider ~= Config.PROVIDERS.GDRIVE then
+            return false, string.format("Missing %s refresh_token or access_token. Sign in via Phone App or Wi-Fi Setup Portal.", Config.getProviderDisplayName(provider))
+        end
         return false, "This JSON only has your OAuth Client ID/Secret (client_secret_*.json) — it does NOT contain a Google sign-in token yet.\n\nTo finish signing in:\n1. Open the Wi-Fi Setup page on your phone or PC, load this JSON there, and click 'Sign in with Google', OR\n2. Run tools/gdrive_auth.py on your computer to create gdrivestream_auth.json."
     end
 
+    self:set("provider", provider, true)
     self:set("auth_mode", mode, true)
 
     if tbl.client_id ~= nil then
@@ -270,7 +403,6 @@ function Config:applyCredentialsTable(tbl)
     end
     if tbl.refresh_token ~= nil then
         self:set("refresh_token", Config.trim(tbl.refresh_token), true)
-        -- Reset cached access token when refresh token changes unless explicitly provided
         if tbl.access_token == nil then
             self:set("access_token", "", true)
             self:set("token_expires_at", 0, true)
@@ -283,20 +415,41 @@ function Config:applyCredentialsTable(tbl)
     if tbl.api_key ~= nil then
         self:set("api_key", Config.trim(tbl.api_key), true)
     end
+    if tbl.webdav_url ~= nil then
+        local wurl = Config.trim(tbl.webdav_url):gsub("/+$", "")
+        if wurl ~= "" and not wurl:match("^https?://") then
+            wurl = "https://" .. wurl
+        end
+        self:set("webdav_url", wurl, true)
+    end
+    if tbl.webdav_username ~= nil then
+        self:set("webdav_username", Config.trim(tbl.webdav_username), true)
+    end
+    if tbl.webdav_password ~= nil then
+        self:set("webdav_password", tostring(tbl.webdav_password), true)
+    end
 
     local raw_folder = tbl.root_folder_id or tbl.folder_id or tbl.folder_url
     if raw_folder ~= nil then
-        local parsed, err = Config.parseFolderId(raw_folder)
+        local parsed, err = Config.parseRootFolderForProvider(provider, raw_folder)
         if not parsed then
             return false, err
         end
         self:set("root_folder_id", parsed, true)
+        local def_id, def_name = Config.defaultRootForProvider(provider)
         if tbl.root_folder_name and Config.trim(tbl.root_folder_name) ~= "" then
             self:set("root_folder_name", Config.trim(tbl.root_folder_name), true)
-        elseif parsed == "root" then
-            self:set("root_folder_name", "My Drive", true)
+        elseif parsed == def_id then
+            self:set("root_folder_name", def_name, true)
         else
-            self:set("root_folder_name", "Linked Folder", true)
+            local seg = parsed:match("([^/]+)$")
+            self:set("root_folder_name", (seg and seg ~= "") and seg or "Linked Folder", true)
+        end
+    elseif tbl.provider ~= nil and Config.trim(self:get("root_folder_id") or "") == "root" and provider ~= Config.PROVIDERS.GDRIVE then
+        local def_id, def_name = Config.defaultRootForProvider(provider)
+        self:set("root_folder_id", def_id, true)
+        if not (tbl.root_folder_name and Config.trim(tbl.root_folder_name) ~= "") then
+            self:set("root_folder_name", def_name, true)
         end
     end
 
@@ -650,6 +803,7 @@ end
 --------------------------------------------------------------------------------
 
 local PROFILE_FIELDS = {
+    "provider",
     "auth_mode",
     "client_id",
     "client_secret",
@@ -658,6 +812,9 @@ local PROFILE_FIELDS = {
     "access_token",
     "token_expires_at",
     "api_key",
+    "webdav_url",
+    "webdav_username",
+    "webdav_password",
     "root_folder_id",
     "root_folder_name",
 }
@@ -679,7 +836,11 @@ local function isProfileConfigured(p)
     if type(p) ~= "table" then
         return false
     end
-    if p.auth_mode == Config.AUTH_MODES.API_KEY then
+    local provider = Config.normalizeProvider(p.provider)
+    if provider == Config.PROVIDERS.WEBDAV or p.auth_mode == Config.AUTH_MODES.WEBDAV then
+        return Config.trim(p.webdav_url) ~= ""
+    end
+    if provider == Config.PROVIDERS.GDRIVE and p.auth_mode == Config.AUTH_MODES.API_KEY then
         local key = Config.trim(p.api_key)
         local folder = Config.trim(p.root_folder_id)
         return key ~= "" and folder ~= "" and folder ~= "root"
@@ -773,12 +934,16 @@ function Config:listProfiles()
     if type(profiles) == "table" then
         for pid, p in pairs(profiles) do
             if type(p) == "table" then
+                local prov = Config.normalizeProvider(p.provider)
+                local _, def_name = Config.defaultRootForProvider(prov)
                 table.insert(out, {
                     id = pid,
                     name = (p.name and p.name ~= "") and p.name or pid,
+                    provider = prov,
+                    provider_name = Config.getProviderDisplayName(prov),
                     auth_mode = p.auth_mode or Config.AUTH_MODES.OAUTH,
                     root_folder_id = p.root_folder_id or "root",
-                    root_folder_name = p.root_folder_name or "My Drive",
+                    root_folder_name = p.root_folder_name or def_name,
                     is_active = (pid == aid),
                     is_configured = isProfileConfigured(p),
                 })
@@ -842,7 +1007,7 @@ function Config:switchProfile(profile_id)
     return true
 end
 
-function Config:createProfile(name)
+function Config:createProfile(name, provider)
     self:syncActiveToProfile()
     local profiles = self:get("profiles")
     if type(profiles) ~= "table" then
@@ -853,14 +1018,17 @@ function Config:createProfile(name)
         idx = idx + 1
     end
     local pid = "profile_" .. tostring(idx)
+    local prov = Config.normalizeProvider(provider)
+    local def_id, def_name = Config.defaultRootForProvider(prov)
     local clean_name = Config.trim(name or "")
     if clean_name == "" then
-        clean_name = "Drive " .. tostring(idx)
+        clean_name = Config.getProviderDisplayName(prov) .. " " .. tostring(idx)
     end
     local empty_p = {
         id = pid,
         name = clean_name,
-        auth_mode = Config.AUTH_MODES.OAUTH,
+        provider = prov,
+        auth_mode = (prov == Config.PROVIDERS.WEBDAV) and Config.AUTH_MODES.WEBDAV or Config.AUTH_MODES.OAUTH,
         client_id = "",
         client_secret = "",
         token_proxy_url = "",
@@ -868,8 +1036,11 @@ function Config:createProfile(name)
         access_token = "",
         token_expires_at = 0,
         api_key = "",
-        root_folder_id = "root",
-        root_folder_name = "My Drive",
+        webdav_url = "",
+        webdav_username = "",
+        webdav_password = "",
+        root_folder_id = def_id,
+        root_folder_name = def_name,
     }
     profiles[pid] = empty_p
     self:set("profiles", profiles, true)
@@ -975,6 +1146,9 @@ function Config:viewForProfile(profile_id)
         local cur = type(profs) == "table" and profs[pid] or p
         return isProfileConfigured(cur)
     end
+    function view:getProvider()
+        return Config.normalizeProvider(self:get("provider"))
+    end
     function view:getActiveProfileId()
         return pid
     end
@@ -1060,6 +1234,8 @@ function Config:clearLibraryFolder(kind, hide)
 end
 
 function Config:clearAuth()
+    self:set("provider", Config.PROVIDERS.GDRIVE, true)
+    self:set("auth_mode", Config.AUTH_MODES.OAUTH, true)
     self:set("client_id", "", true)
     self:set("client_secret", "", true)
     self:set("token_proxy_url", "", true)
@@ -1067,6 +1243,9 @@ function Config:clearAuth()
     self:set("access_token", "", true)
     self:set("token_expires_at", 0, true)
     self:set("api_key", "", true)
+    self:set("webdav_url", "", true)
+    self:set("webdav_username", "", true)
+    self:set("webdav_password", "", true)
     self:set("root_folder_id", "root", true)
     self:set("root_folder_name", "My Drive", true)
     self:set("library_books_folder_id", "", true)

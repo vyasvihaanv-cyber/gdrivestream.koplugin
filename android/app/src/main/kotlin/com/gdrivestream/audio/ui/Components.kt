@@ -239,10 +239,11 @@ fun DeviceBadge(device: String) {
 
 @Composable
 fun ConnectionPill(lan: LanConfig?, creds: DriveCreds?) {
+    val provShort = creds?.providerDisplayName()?.let { if (it == "Google Drive") "Drive" else it } ?: "Cloud"
     val (label, dotColor, textColor, bgColor, borderColor) = when {
-        lan != null && creds != null -> listOf("Kindle + Drive", GdsColors.Green, GdsColors.GreenText, GdsColors.GreenBg, GdsColors.GreenBorder)
+        lan != null && creds != null -> listOf("Kindle + $provShort", GdsColors.Green, GdsColors.GreenText, GdsColors.GreenBg, GdsColors.GreenBorder)
         lan != null -> listOf("Kindle Wi-Fi", GdsColors.Green, GdsColors.GreenText, GdsColors.GreenBg, GdsColors.GreenBorder)
-        creds != null -> listOf("Drive Ready", GdsColors.Green, GdsColors.GreenText, GdsColors.GreenBg, GdsColors.GreenBorder)
+        creds != null -> listOf("$provShort Ready", GdsColors.Green, GdsColors.GreenText, GdsColors.GreenBg, GdsColors.GreenBorder)
         else -> listOf("Not Linked", GdsColors.WarnText, GdsColors.WarnText, GdsColors.WarnBg, GdsColors.WarnBorder)
     }
     Row(

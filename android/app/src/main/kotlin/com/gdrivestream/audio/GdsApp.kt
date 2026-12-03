@@ -1,12 +1,14 @@
 package com.gdrivestream.audio
 
 import android.app.Application
+import com.gdrivestream.audio.data.CloudProviders
 import com.gdrivestream.audio.data.DriveApiClient
 import com.gdrivestream.audio.data.KindleLanClient
 import com.gdrivestream.audio.data.ListeningStatsManager
 import com.gdrivestream.audio.data.ListeningStatsState
 import com.gdrivestream.audio.data.PrefsStore
 import com.gdrivestream.audio.data.SyncEngine
+import com.gdrivestream.audio.model.CloudProvider
 import com.gdrivestream.audio.model.DriveCreds
 import com.gdrivestream.audio.model.DriveItem
 import com.gdrivestream.audio.model.LanConfig
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 data class ActiveSessionMeta(
@@ -54,6 +57,10 @@ class GdsApp : Application() {
         private set
 
     @Volatile
+    var savedAccounts: List<DriveCreds> = emptyList()
+        private set
+
+    @Volatile
     var currentLan: LanConfig? = null
         private set
 
@@ -80,6 +87,7 @@ class GdsApp : Application() {
         instance = this
         prefsStore = PrefsStore(this)
         currentCreds = prefsStore.loadCreds()
+        savedAccounts = prefsStore.loadSavedAccounts()
         currentLan = prefsStore.loadLan()
         currentUserPrefs = prefsStore.loadUserPrefs()
         listeningStats = prefsStore.loadListeningStats()
@@ -98,13 +106,37 @@ class GdsApp : Application() {
         streamingHttpClient = OkHttpClient.Builder()
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
-            .addInterceptor(DriveAuthInterceptor(driveApi) { currentCreds })
+            .addInterceptor(CloudAuthInterceptor(apiHttpClient, driveApi) { currentCreds })
             .build()
     }
 
     fun setCreds(creds: DriveCreds?) {
-        currentCreds = creds
-        prefsStore.saveCreds(creds)
+        if (creds == null) {
+            currentCreds = null
+            savedAccounts = emptyList()
+            prefsStore.saveCreds(null)
+            prefsStore.saveAccountsList(emptyList())
+            CloudProviders.clearCachedLinks()
+            return
+        }
+        val list = prefsStore.upsertAccount(creds, activate = true)
+        savedAccounts = list
+        currentCreds = list.firstOrNull { it.effectiveAccountId() == creds.effectiveAccountId() } ?: creds
+    }
+
+    fun switchAccount(accountId: String): DriveCreds? {
+        val target = prefsStore.switchActiveAccount(accountId) ?: return null
+        CloudProviders.clearCachedLinks()
+        currentCreds = target
+        return target
+    }
+
+    fun removeAccount(accountId: String): DriveCreds? {
+        val (list, nextActive) = prefsStore.removeAccount(accountId)
+        savedAccounts = list
+        currentCreds = nextActive
+        CloudProviders.clearCachedLinks()
+        return nextActive
     }
 
     fun setLan(lan: LanConfig?) {
@@ -134,15 +166,60 @@ class GdsApp : Application() {
         }
     }
 
-    private class DriveAuthInterceptor(
+    private class CloudAuthInterceptor(
+        private val apiHttp: OkHttpClient,
         private val driveApi: DriveApiClient,
         private val getCreds: () -> DriveCreds?,
     ) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val orig = chain.request()
-            val creds = getCreds()
-            val isGoogleApi = orig.url.host.endsWith("googleapis.com")
-            if (!isGoogleApi || creds == null || creds.authMode != "oauth") {
+            val creds = getCreds() ?: return chain.proceed(orig)
+            val host = orig.url.host.lowercase()
+
+            // Dropbox virtual stream resolver -> temp CDN URL (auto-refreshes if expired)
+            if (host == CloudProviders.DROPBOX_VIRTUAL_HOST && creds.cloudProvider() == CloudProvider.DROPBOX) {
+                val pathParam = orig.url.queryParameter("path").orEmpty()
+                if (pathParam.isBlank()) return chain.proceed(orig)
+                val tempUrl = CloudProviders.dropboxGetTempLinkBlocking(
+                    http = apiHttp,
+                    filePathOrId = pathParam,
+                    forceRefresh = false,
+                    getToken = { f -> driveApi.getValidAccessTokenBlocking(f) },
+                )
+                val firstReq = orig.newBuilder().url(tempUrl).build()
+                val resp = chain.proceed(firstReq)
+                if (resp.code != 401 && resp.code != 403 && resp.code != 410) {
+                    return resp
+                }
+                resp.close()
+                val freshUrl = CloudProviders.dropboxGetTempLinkBlocking(
+                    http = apiHttp,
+                    filePathOrId = pathParam,
+                    forceRefresh = true,
+                    getToken = { f -> driveApi.getValidAccessTokenBlocking(f) },
+                )
+                return chain.proceed(orig.newBuilder().url(freshUrl).build())
+            }
+
+            // WebDAV Basic Auth (restricted strictly to matching WebDAV server host)
+            if (creds.cloudProvider() == CloudProvider.WEBDAV) {
+                val wdHost = runCatching { URI(creds.webdavUrl).host?.lowercase() }.getOrNull()
+                if (!wdHost.isNullOrBlank() && host == wdHost) {
+                    val basic = CloudProviders.webdavAuthHeader(creds)
+                    if (!basic.isNullOrBlank()) {
+                        return chain.proceed(orig.newBuilder().header("Authorization", basic).build())
+                    }
+                }
+                return chain.proceed(orig)
+            }
+
+            // Google Drive / OneDrive Graph OAuth Bearer Auth
+            val needsBearer = when (creds.cloudProvider()) {
+                CloudProvider.GDRIVE -> host.endsWith("googleapis.com") && creds.authMode == "oauth"
+                CloudProvider.ONEDRIVE -> (host == "graph.microsoft.com" || host.endsWith(".graph.microsoft.com")) && creds.authMode == "oauth"
+                else -> false
+            }
+            if (!needsBearer) {
                 return chain.proceed(orig)
             }
             val token = driveApi.getValidAccessTokenBlocking(false)

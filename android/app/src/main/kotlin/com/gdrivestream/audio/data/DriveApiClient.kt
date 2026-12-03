@@ -1,5 +1,6 @@
 package com.gdrivestream.audio.data
 
+import com.gdrivestream.audio.model.CloudProvider
 import com.gdrivestream.audio.model.DriveCreds
 import com.gdrivestream.audio.model.DriveItem
 import kotlinx.coroutines.Dispatchers
@@ -25,23 +26,36 @@ class DriveApiClient(
     private val tokenLock = Any()
 
     fun buildStreamUrl(fileId: String, creds: DriveCreds?): String {
-        val base = "https://www.googleapis.com/drive/v3/files/${urlEncode(fileId)}?alt=media&supportsAllDrives=true"
-        return if (creds?.authMode == "api_key") "$base&key=${urlEncode(creds.apiKey)}" else base
+        val cp = creds?.cloudProvider() ?: CloudProvider.GDRIVE
+        return when (cp) {
+            CloudProvider.DROPBOX -> "https://${CloudProviders.DROPBOX_VIRTUAL_HOST}/stream?path=${urlEncode(fileId)}"
+            CloudProvider.ONEDRIVE -> "${CloudProviders.ONEDRIVE_API_BASE}/me/drive/items/${urlEncode(fileId)}/content"
+            CloudProvider.WEBDAV -> {
+                val base = creds?.webdavUrl.orEmpty()
+                if (base.isBlank()) fileId
+                else CloudProviders.webdavResolveTarget(base, fileId, isDir = false).url
+            }
+            CloudProvider.GDRIVE -> {
+                val base = "https://www.googleapis.com/drive/v3/files/${urlEncode(fileId)}?alt=media&supportsAllDrives=true"
+                if (creds?.authMode == "api_key") "$base&key=${urlEncode(creds.apiKey)}" else base
+            }
+        }
     }
 
     fun getValidAccessTokenBlocking(forceRefresh: Boolean = false): String {
         synchronized(tokenLock) {
-            val c = getCreds() ?: throw IOException("Not signed in to Google Drive.")
-            if (c.authMode == "api_key") return ""
+            val c = getCreds() ?: throw IOException("No cloud storage account is connected.")
+            val cp = c.cloudProvider()
+            if (cp == CloudProvider.WEBDAV || c.authMode == "webdav" || c.authMode == "api_key") return ""
             val now = System.currentTimeMillis() / 1000L
             if (!forceRefresh && c.accessToken.isNotBlank() && (c.tokenExpiresAt == 0L || now < c.tokenExpiresAt - 30L)) {
                 return c.accessToken
             }
             if ((c.clientId.isBlank() && c.tokenProxyUrl.isBlank()) || c.refreshToken.isBlank()) {
-                throw IOException("Missing Google OAuth refresh token.")
+                throw IOException("Missing ${cp.displayName} OAuth refresh token.")
             }
             val proxyUrl = DriveCreds.normalizeProxyUrl(c.tokenProxyUrl)
-            val req = if (proxyUrl.isNotBlank()) {
+            val req = if (cp == CloudProvider.GDRIVE && proxyUrl.isNotBlank()) {
                 val payload = JSONObject().apply {
                     put("action", "refresh")
                     put("refresh_token", c.refreshToken)
@@ -57,11 +71,12 @@ class DriveApiClient(
                     .add("refresh_token", c.refreshToken)
                     .add("grant_type", "refresh_token")
                     .apply {
-                        if (c.clientSecret.isNotBlank()) add("client_secret", c.clientSecret)
+                        if (c.clientSecret.isNotBlank() && cp != CloudProvider.ONEDRIVE) add("client_secret", c.clientSecret)
                     }
                     .build()
                 Request.Builder()
-                    .url("https://oauth2.googleapis.com/token")
+                    .url(CloudProviders.tokenEndpoint(cp))
+                    .header("Accept", "application/json")
                     .post(form)
                     .build()
             }
@@ -76,8 +91,10 @@ class DriveApiClient(
                 val newToken = json.getString("access_token")
                 val expiresIn = json.optLong("expires_in", 3600L)
                 val returnedCid = json.optString("client_id", "").trim().ifBlank { c.clientId }
+                val newRt = json.optString("refresh_token", "").trim().ifBlank { c.refreshToken }
                 val updated = c.copy(
                     clientId = returnedCid,
+                    refreshToken = newRt,
                     accessToken = newToken,
                     tokenExpiresAt = now + maxOf(60L, expiresIn - 60L),
                 )
@@ -89,7 +106,30 @@ class DriveApiClient(
 
     suspend fun listFolder(folderId: String, searchQuery: String = ""): List<DriveItem> =
         withContext(Dispatchers.IO) {
-            val creds = getCreds() ?: throw IOException("Google Drive is not connected.")
+            val creds = getCreds() ?: throw IOException("No cloud storage account is connected.")
+            when (creds.cloudProvider()) {
+                CloudProvider.DROPBOX -> return@withContext CloudProviders.dropboxListFolder(
+                    http = http,
+                    folderId = folderId.ifBlank { creds.rootFolderId },
+                    searchQuery = searchQuery,
+                    getToken = { force -> getValidAccessTokenBlocking(force) },
+                )
+                CloudProvider.ONEDRIVE -> return@withContext CloudProviders.oneDriveListFolder(
+                    http = http,
+                    folderId = folderId.ifBlank { creds.rootFolderId },
+                    searchQuery = searchQuery,
+                    creds = creds,
+                    getToken = { force -> getValidAccessTokenBlocking(force) },
+                )
+                CloudProvider.WEBDAV -> return@withContext CloudProviders.webdavListFolder(
+                    http = http,
+                    creds = creds,
+                    folderId = folderId.ifBlank { creds.rootFolderId },
+                    searchQuery = searchQuery,
+                )
+                CloudProvider.GDRIVE -> Unit
+            }
+
             val q = if (searchQuery.isNotBlank()) {
                 val safe = searchQuery.replace("'", "\\'")
                 "name contains '$safe' and trashed = false"
@@ -134,7 +174,18 @@ class DriveApiClient(
 
     suspend fun readAppDataJson(filename: String): JSONObject? = withContext(Dispatchers.IO) {
         val creds = getCreds() ?: return@withContext null
-        if (creds.authMode != "oauth") return@withContext null
+        when (creds.cloudProvider()) {
+            CloudProvider.WEBDAV -> return@withContext CloudProviders.webdavReadSyncJson(http, creds, filename)
+            CloudProvider.DROPBOX -> {
+                if (creds.authMode != "oauth") return@withContext null
+                return@withContext CloudProviders.dropboxReadSyncJson(http, filename) { f -> getValidAccessTokenBlocking(f) }
+            }
+            CloudProvider.ONEDRIVE -> {
+                if (creds.authMode != "oauth") return@withContext null
+                return@withContext CloudProviders.oneDriveReadSyncJson(http, filename) { f -> getValidAccessTokenBlocking(f) }
+            }
+            CloudProvider.GDRIVE -> if (creds.authMode != "oauth") return@withContext null
+        }
         val q = "name = '${filename.replace("'", "\\'")}' and 'appDataFolder' in parents and trashed = false"
         val listUrl = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1&fields=files(id,name)&q=${urlEncode(q)}"
         val list = executeDriveJson(listUrl)
@@ -145,7 +196,18 @@ class DriveApiClient(
 
     suspend fun writeAppDataJson(filename: String, payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
         val creds = getCreds() ?: return@withContext false
-        if (creds.authMode != "oauth") return@withContext false
+        when (creds.cloudProvider()) {
+            CloudProvider.WEBDAV -> return@withContext CloudProviders.webdavWriteSyncJson(http, creds, filename, payload)
+            CloudProvider.DROPBOX -> {
+                if (creds.authMode != "oauth") return@withContext false
+                return@withContext CloudProviders.dropboxWriteSyncJson(http, filename, payload) { f -> getValidAccessTokenBlocking(f) }
+            }
+            CloudProvider.ONEDRIVE -> {
+                if (creds.authMode != "oauth") return@withContext false
+                return@withContext CloudProviders.oneDriveWriteSyncJson(http, filename, payload) { f -> getValidAccessTokenBlocking(f) }
+            }
+            CloudProvider.GDRIVE -> if (creds.authMode != "oauth") return@withContext false
+        }
         val bodyStr = payload.toString()
         val q = "name = '${filename.replace("'", "\\'")}' and 'appDataFolder' in parents and trashed = false"
         val listUrl = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1&fields=files(id)&q=${urlEncode(q)}"
@@ -188,7 +250,19 @@ class DriveApiClient(
         code: String,
         codeVerifier: String,
         redirectUri: String,
+        provider: CloudProvider = CloudProvider.GDRIVE,
     ): DriveCreds = withContext(Dispatchers.IO) {
+        if (provider != CloudProvider.GDRIVE) {
+            return@withContext CloudProviders.exchangeOAuthCode(
+                http = http,
+                provider = provider,
+                clientId = clientId,
+                clientSecret = clientSecret,
+                code = code,
+                codeVerifier = codeVerifier,
+                redirectUri = redirectUri,
+            )
+        }
         val form = FormBody.Builder()
             .add("client_id", clientId)
             .add("code", code)
@@ -214,6 +288,7 @@ class DriveApiClient(
             }
             val now = System.currentTimeMillis() / 1000L
             DriveCreds(
+                provider = CloudProvider.GDRIVE.id,
                 authMode = "oauth",
                 clientId = clientId,
                 clientSecret = clientSecret,

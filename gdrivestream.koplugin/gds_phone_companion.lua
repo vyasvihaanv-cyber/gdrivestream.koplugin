@@ -155,8 +155,16 @@ end
 function PhoneCompanion:buildPairingData()
     local cfg, _api, lib_audio = self:_getAudioConfigAndApi()
     cfg = cfg or self.config
+    local provider = cfg.getProvider and cfg:getProvider() or Config.normalizeProvider(cfg:get("provider"))
+    local def_id, def_name = Config.defaultRootForProvider(provider)
+    local raw_root = cfg:get("root_folder_id")
+    local root_id = (raw_root ~= nil and Config.trim(tostring(raw_root)) ~= "") and raw_root or def_id
+    if provider == Config.PROVIDERS.DROPBOX and raw_root == "" then
+        root_id = ""
+    end
     return {
         v = 1,
+        provider = provider,
         auth_mode = cfg:get("auth_mode") or Config.AUTH_MODES.OAUTH,
         client_id = Config.trim(cfg:get("client_id") or ""),
         client_secret = Config.trim(cfg:get("client_secret") or ""),
@@ -165,8 +173,11 @@ function PhoneCompanion:buildPairingData()
         access_token = Config.trim(cfg:get("access_token") or ""),
         token_expires_at = tonumber(cfg:get("token_expires_at")) or 0,
         api_key = Config.trim(cfg:get("api_key") or ""),
-        root_folder_id = Config.trim(cfg:get("root_folder_id") or "") ~= "" and cfg:get("root_folder_id") or "root",
-        root_folder_name = Config.trim(cfg:get("root_folder_name") or "") ~= "" and cfg:get("root_folder_name") or "My Drive",
+        webdav_url = Config.trim(cfg:get("webdav_url") or ""),
+        webdav_username = Config.trim(cfg:get("webdav_username") or ""),
+        webdav_password = tostring(cfg:get("webdav_password") or ""),
+        root_folder_id = root_id,
+        root_folder_name = Config.trim(cfg:get("root_folder_name") or "") ~= "" and cfg:get("root_folder_name") or def_name,
         audio_folder_id = lib_audio and lib_audio.id or nil,
         audio_folder_name = lib_audio and lib_audio.name or nil,
         sync_progress_to_drive = self.config:get("sync_progress_to_drive") ~= false,
@@ -193,6 +204,8 @@ function PhoneCompanion:buildStatePayload()
         }
     local cfg, _api, lib_audio = self:_getAudioConfigAndApi()
     cfg = cfg or self.config
+    local provider = cfg.getProvider and cfg:getProvider() or Config.normalizeProvider(cfg:get("provider"))
+    local def_id, def_name = Config.defaultRootForProvider(provider)
 
     local active = nil
     local eng = self.audio
@@ -228,9 +241,10 @@ function PhoneCompanion:buildStatePayload()
     return {
         ok = true,
         updated_at = os.time(),
+        provider = provider,
         auth_mode = cfg:get("auth_mode") or Config.AUTH_MODES.OAUTH,
-        root_folder_id = cfg:get("root_folder_id") or "root",
-        root_folder_name = cfg:get("root_folder_name") or "My Drive",
+        root_folder_id = cfg:get("root_folder_id") or def_id,
+        root_folder_name = cfg:get("root_folder_name") or def_name,
         library_audio = lib_audio,
         sync_progress_to_drive = self.config:get("sync_progress_to_drive") == true,
         active = active,
@@ -710,7 +724,7 @@ function PhoneCompanion:start()
     end
     table.insert(buttons, {
         {
-            text = _("Sync Now with Google Drive"),
+            text = _("Sync Now with Cloud"),
             callback = function()
                 if pc.browser and pc.browser.syncOfflineProgressNow then
                     pc.browser:syncOfflineProgressNow()

@@ -143,8 +143,11 @@ class SyncEngine(
         if (lan != null) {
             val lanRes = kindleLan.postSync(lan, payload)
             mergeRemoteJson(state, lanRes.stateJson)
-            via.add(if (lanRes.cloudSynced) "Kindle + Drive" else "Kindle Wi-Fi")
-        } else if (creds != null && creds.authMode == "oauth" && creds.syncProgressToDrive) {
+            val viaCloud = creds?.providerDisplayName() ?: "Cloud"
+            via.add(if (lanRes.cloudSynced) "Kindle + $viaCloud" else "Kindle Wi-Fi")
+        } else if (creds != null && creds.syncProgressToDrive &&
+            (creds.authMode == "oauth" || creds.cloudProvider() == com.gdrivestream.audio.model.CloudProvider.WEBDAV)
+        ) {
             val remoteIdx = driveApi.readAppDataJson(AUDIO_INDEX_FILE)
             if (remoteIdx != null) {
                 mergeRemoteJson(state, remoteIdx)
@@ -156,7 +159,7 @@ class SyncEngine(
                     driveApi.writeAppDataJson("gdrivestream_audio_${NaturalSort.safeFileId(activeKey)}.json", single)
                 }
             }
-            via.add("Google Drive")
+            via.add(creds.providerDisplayName())
         }
 
         return SyncResult(
@@ -176,7 +179,9 @@ class SyncEngine(
             if (lan != null) {
                 val st = kindleLan.fetchState(lan, pullCloud = true)
                 mergeRemoteJson(state, st)
-            } else if (creds != null && creds.authMode == "oauth" && creds.syncProgressToDrive) {
+            } else if (creds != null && creds.syncProgressToDrive &&
+                (creds.authMode == "oauth" || creds.cloudProvider() == com.gdrivestream.audio.model.CloudProvider.WEBDAV)
+            ) {
                 val rem = driveApi.readAppDataJson("gdrivestream_audio_${NaturalSort.safeFileId(key)}.json")
                 if (rem != null) {
                     val wrapper = JSONObject().put("items", JSONObject().put(key, rem))

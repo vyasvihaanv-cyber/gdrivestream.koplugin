@@ -20,9 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -44,8 +46,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gdrivestream.audio.model.CloudProvider
 
 @Composable
 fun SettingsScreen(
@@ -61,6 +65,7 @@ fun SettingsScreen(
     val scroll = rememberScrollState()
     val clipboard = LocalClipboardManager.current
     val isSignedIn = ui.creds?.hasValidAuth() == true
+    var webdavProfileInput by remember { mutableStateOf("") }
     var showAdvancedOptions by remember(ui.webClientIdInput, ui.hasBuiltInPublisherClient) {
         mutableStateOf(!ui.hasBuiltInPublisherClient && ui.webClientIdInput.isBlank())
     }
@@ -73,7 +78,7 @@ fun SettingsScreen(
             .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Account & Google Drive Scope
+        // Cloud Storage Accounts & Active Source Switcher
         GdsCard(
             borderColor = if (isSignedIn) GdsColors.GreenBorder else GdsColors.Accent,
         ) {
@@ -82,9 +87,9 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Google Drive Account", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Cloud Storage Accounts", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 StatusBadge(
-                    text = if (isSignedIn) "Connected" else "Not Connected",
+                    text = if (isSignedIn) "${ui.creds?.providerDisplayName()} Connected" else "Not Connected",
                     textColor = if (isSignedIn) GdsColors.GreenText else GdsColors.WarnText,
                     bgColor = if (isSignedIn) GdsColors.GreenBg else GdsColors.WarnBg,
                     borderColor = if (isSignedIn) GdsColors.GreenBorder else GdsColors.WarnBorder,
@@ -92,19 +97,82 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(6.dp))
 
-            if (isSignedIn) {
-                val c = ui.creds!!
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = GdsColors.GreenText, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = if (c.authMode == "api_key") "Connected via Shared Folder API Key"
-                        else "Signed in with Google (${c.rootFolderName})",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = GdsColors.GreenText,
-                    )
+            if (ui.savedAccounts.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ui.savedAccounts.forEach { acc ->
+                        val active = ui.creds?.effectiveAccountId() == acc.effectiveAccountId()
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) Color(0xFF152033) else GdsColors.CardAlt,
+                            border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
+                            onClick = { if (!active) vm.switchCloudAccount(acc.effectiveAccountId()) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (active) GdsColors.GreenText else GdsColors.TextMuted.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = acc.accountDisplayTitle(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = GdsColors.TextPrimary,
+                                    )
+                                    Text(
+                                        text = "${acc.providerDisplayName()} · Root: ${acc.rootFolderName}",
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = GdsColors.TextMuted,
+                                    )
+                                }
+                                if (active) {
+                                    StatusBadge(
+                                        text = "Active",
+                                        textColor = GdsColors.GreenText,
+                                        bgColor = GdsColors.GreenBg,
+                                        borderColor = GdsColors.GreenBorder,
+                                    )
+                                } else {
+                                    Text("Switch", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GdsColors.Accent)
+                                }
+                                IconButton(
+                                    onClick = { vm.removeCloudAccount(acc.effectiveAccountId()) },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Remove account",
+                                        tint = GdsColors.TextMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
+            }
+
+            if (isSignedIn) {
+                val c = ui.creds!!
+                val cp = c.cloudProvider()
+                val rootHint = when (cp) {
+                    CloudProvider.DROPBOX -> "Dropbox path (e.g. /Audiobooks or empty)"
+                    CloudProvider.ONEDRIVE -> "OneDrive folder ID ('root' default)"
+                    CloudProvider.WEBDAV -> "WebDAV folder path ('/' default)"
+                    CloudProvider.GDRIVE -> "Drive Root Folder ('root' or URL)"
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -113,7 +181,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = ui.folderUrlInput,
                         onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
-                        label = { Text("Drive Root Folder (root or URL)") },
+                        label = { Text(rootHint, fontSize = 11.sp) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
@@ -125,56 +193,252 @@ fun SettingsScreen(
                         Text("Save", fontSize = 12.sp, color = GdsColors.TextPrimary)
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "To sign out or switch Google accounts, open the ☰ menu in the top-left corner.",
-                    fontSize = 11.sp,
-                    color = GdsColors.TextMuted,
-                )
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = GdsColors.Border)
+                Spacer(Modifier.height(10.dp))
+                Text("Add / Connect Another Cloud Source", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
             } else {
                 Text(
-                    text = "Log in with Google OR scan your Kindle QR below — either order links both devices.",
+                    text = "Choose Google Drive, Dropbox, OneDrive, or WebDAV/Nextcloud — or scan your Kindle QR below.",
                     fontSize = 12.sp,
                     color = GdsColors.TextMuted,
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+            }
 
-                Button(
-                    onClick = {
-                        if (ui.webClientIdInput.isBlank()) {
-                            showAdvancedOptions = true
-                            vm.showBanner("Enter a Web Client ID once under Advanced Setup (or bake GDS_WEB_CLIENT_ID in the build).", isError = true)
-                        } else {
-                            onNativeGoogleSignIn()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF8FAFC),
-                        contentColor = Color(0xFF0F172A),
-                    ),
-                ) {
-                    GoogleGIcon(modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
+            // Provider Switcher Tabs
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    CloudProvider.GDRIVE to "Drive",
+                    CloudProvider.DROPBOX to "Dropbox",
+                    CloudProvider.ONEDRIVE to "OneDrive",
+                    CloudProvider.WEBDAV to "WebDAV",
+                ).forEach { (prov, label) ->
+                    val selected = ui.selectedLoginProvider == prov
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (selected) GdsColors.Accent else GdsColors.CardAlt,
+                        border = BorderStroke(1.dp, if (selected) GdsColors.Accent else GdsColors.Border),
+                        onClick = { vm.updateOAuthInputs(selectedLoginProvider = prov) },
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.White else GdsColors.TextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            modifier = Modifier.padding(vertical = 9.dp).fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            when (ui.selectedLoginProvider) {
+                CloudProvider.GDRIVE -> {
+                    Button(
+                        onClick = {
+                            if (ui.webClientIdInput.isBlank()) {
+                                showAdvancedOptions = true
+                                vm.showBanner("Enter a Web Client ID once under Advanced Setup (or use Browser OAuth).", isError = true)
+                            } else {
+                                onNativeGoogleSignIn()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFF8FAFC),
+                            contentColor = Color(0xFF0F172A),
+                        ),
+                    ) {
+                        GoogleGIcon(modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Log in with Google",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                        )
+                    }
+                }
+
+                CloudProvider.DROPBOX -> {
                     Text(
-                        text = "Log in with Google",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        text = "Connect Dropbox using OAuth PKCE (no client secret needed). In Dropbox App Console, allow redirect URI: http://127.0.0.1",
+                        fontSize = 11.sp,
+                        color = GdsColors.TextMuted,
                     )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = ui.dropboxAppKeyInput,
+                        onValueChange = { vm.updateOAuthInputs(dropboxAppKey = it) },
+                        label = { Text("Dropbox App Key") },
+                        placeholder = { Text("e.g. abc123xyz456") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.folderUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                        label = { Text("Dropbox Root Path (optional, e.g. /Audiobooks)") },
+                        placeholder = { Text("/Audiobooks or leave blank") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { vm.prepareOAuthConsentUrl(CloudProvider.DROPBOX)?.let(onLaunchOAuthUrl) },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Sign in with Dropbox", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = ui.callbackUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(callbackUrl = it) },
+                        label = { Text("Manual callback URL fallback") },
+                        placeholder = { Text("http://127.0.0.1:.../callback?code=...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { vm.finishManualOAuth() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                    ) {
+                        Text("Complete Dropbox Sign-In", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onPickLocalAudio,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                ) {
-                    Icon(Icons.Default.AudioFile, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Or Play File from Phone / Drive App", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                CloudProvider.ONEDRIVE -> {
+                    Text(
+                        text = "Connect OneDrive with Microsoft Entra PKCE (Mobile & desktop redirect URI: http://127.0.0.1).",
+                        fontSize = 11.sp,
+                        color = GdsColors.TextMuted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = ui.onedriveClientIdInput,
+                        onValueChange = { vm.updateOAuthInputs(onedriveClientId = it) },
+                        label = { Text("Microsoft Application (Client) ID") },
+                        placeholder = { Text("00000000-0000-0000-0000-000000000000") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.folderUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                        label = { Text("OneDrive Root Folder ID (default 'root')") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { vm.prepareOAuthConsentUrl(CloudProvider.ONEDRIVE)?.let(onLaunchOAuthUrl) },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Sign in with OneDrive", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = ui.callbackUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(callbackUrl = it) },
+                        label = { Text("Manual callback URL fallback") },
+                        placeholder = { Text("http://127.0.0.1:.../callback?code=...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { vm.finishManualOAuth() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                    ) {
+                        Text("Complete OneDrive Sign-In", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    }
                 }
+
+                CloudProvider.WEBDAV -> {
+                    Text(
+                        text = "Connect Nextcloud, ownCloud, Synology NAS, Koofr, or any WebDAV server with HTTP Range streaming.",
+                        fontSize = 11.sp,
+                        color = GdsColors.TextMuted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = webdavProfileInput,
+                        onValueChange = { webdavProfileInput = it },
+                        label = { Text("Display Name (optional, e.g. Nextcloud)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.webdavUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(webdavUrl = it) },
+                        label = { Text("WebDAV Server URL") },
+                        placeholder = { Text("https://cloud.example.com/remote.php/dav/files/user") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.webdavUserInput,
+                        onValueChange = { vm.updateOAuthInputs(webdavUser = it) },
+                        label = { Text("Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.webdavPassInput,
+                        onValueChange = { vm.updateOAuthInputs(webdavPass = it) },
+                        label = { Text("Password / App Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.folderUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                        label = { Text("Root Path (default '/')") },
+                        placeholder = { Text("/ or /Audiobooks") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { vm.connectWebDav(profileName = webdavProfileInput) },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Test & Connect WebDAV", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onPickLocalAudio,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, GdsColors.Border),
+            ) {
+                Icon(Icons.Default.AudioFile, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Or Play File from Phone Storage", fontSize = 12.sp, color = GdsColors.TextPrimary)
             }
         }
 
@@ -206,7 +470,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "On Kindle open Tools → Google Drive Stream → Phone Player & Sync (or Link Phone & Google Drive), then scan the QR code.",
+                text = "On Kindle open Tools → Google Drive Stream → Phone Player & Sync (or Link Phone & Cloud), then scan the QR code.",
                 fontSize = 12.sp,
                 color = GdsColors.TextMuted,
             )
@@ -222,14 +486,14 @@ fun SettingsScreen(
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isSignedIn) "Scan Kindle QR to Link" else "Scan Kindle QR to Link & Sign In",
+                    text = if (isSignedIn) "Scan Kindle QR to Link (${ui.creds?.providerDisplayName()})" else "Scan Kindle QR to Link & Sign In",
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                 )
             }
             ui.lastKindlePushedHost?.let { host ->
                 Spacer(Modifier.height(6.dp))
-                Text("Sent Drive credentials to Kindle at $host.", fontSize = 12.sp, color = GdsColors.GreenText)
+                Text("Sent ${ui.creds?.providerDisplayName() ?: "cloud"} credentials to Kindle at $host.", fontSize = 12.sp, color = GdsColors.GreenText)
             }
             ui.pendingKindleSetupLan?.let { pending ->
                 Spacer(Modifier.height(6.dp))

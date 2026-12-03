@@ -3,8 +3,34 @@ package com.gdrivestream.audio.model
 import org.json.JSONArray
 import org.json.JSONObject
 
+enum class CloudProvider(
+    val id: String,
+    val displayName: String,
+    val defaultRootId: String,
+    val defaultRootName: String,
+) {
+    GDRIVE("gdrive", "Google Drive", "root", "My Drive"),
+    DROPBOX("dropbox", "Dropbox", "", "Dropbox"),
+    ONEDRIVE("onedrive", "OneDrive", "root", "OneDrive"),
+    WEBDAV("webdav", "WebDAV", "/", "WebDAV");
+
+    companion object {
+        fun fromId(raw: String?): CloudProvider {
+            return when (raw.orEmpty().trim().lowercase()) {
+                "dropbox", "dbx" -> DROPBOX
+                "onedrive", "msgraph", "microsoft" -> ONEDRIVE
+                "webdav", "nextcloud", "dav" -> WEBDAV
+                else -> GDRIVE
+            }
+        }
+    }
+}
+
 data class DriveCreds(
-    val authMode: String = "oauth", // "oauth" or "api_key"
+    val provider: String = CloudProvider.GDRIVE.id, // "gdrive", "dropbox", "onedrive", "webdav"
+    val authMode: String = "oauth", // "oauth", "api_key", or "webdav"
+    val accountId: String = "",
+    val profileName: String = "",
     val clientId: String = "",
     val clientSecret: String = "",
     val tokenProxyUrl: String = "",
@@ -12,20 +38,47 @@ data class DriveCreds(
     val accessToken: String = "",
     val tokenExpiresAt: Long = 0L,
     val apiKey: String = "",
+    val webdavUrl: String = "",
+    val webdavUsername: String = "",
+    val webdavPassword: String = "",
     val rootFolderId: String = "root",
     val rootFolderName: String = "My Drive",
     val audioFolderId: String? = null,
     val audioFolderName: String? = null,
     val syncProgressToDrive: Boolean = true,
 ) {
-    fun hasValidAuth(): Boolean = when (authMode) {
-        "api_key" -> apiKey.isNotBlank()
+    fun cloudProvider(): CloudProvider = CloudProvider.fromId(provider)
+
+    fun effectiveAccountId(): String = accountId.ifBlank {
+        when (cloudProvider()) {
+            CloudProvider.WEBDAV -> "webdav:${webdavUrl.trim().lowercase()}"
+            CloudProvider.GDRIVE -> "gdrive:$authMode:$rootFolderId:${clientId.take(12)}:${apiKey.take(8)}"
+            else -> "${cloudProvider().id}:${rootFolderId}:${clientId.take(12)}:${refreshToken.take(8)}"
+        }
+    }
+
+    fun providerDisplayName(): String = cloudProvider().displayName
+
+    fun accountDisplayTitle(): String = profileName.ifBlank {
+        when (cloudProvider()) {
+            CloudProvider.WEBDAV -> webdavUrl.removePrefix("https://").removePrefix("http://").substringBefore('/').ifBlank { "WebDAV" }
+            else -> "${cloudProvider().displayName} · ${rootFolderName.ifBlank { cloudProvider().defaultRootName }}"
+        }
+    }
+
+    fun hasValidAuth(): Boolean = when {
+        cloudProvider() == CloudProvider.WEBDAV || authMode == "webdav" -> webdavUrl.isNotBlank()
+        cloudProvider() == CloudProvider.GDRIVE && authMode == "api_key" -> apiKey.isNotBlank()
         else -> refreshToken.isNotBlank() && (clientId.isNotBlank() || tokenProxyUrl.isNotBlank())
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
+        val cp = cloudProvider()
         put("v", 1)
-        put("auth_mode", authMode)
+        put("provider", cp.id)
+        put("auth_mode", if (cp == CloudProvider.WEBDAV) "webdav" else authMode)
+        if (accountId.isNotBlank()) put("account_id", accountId)
+        if (profileName.isNotBlank()) put("profile_name", profileName)
         put("client_id", clientId)
         put("client_secret", clientSecret)
         if (tokenProxyUrl.isNotBlank()) put("token_proxy_url", tokenProxyUrl)
@@ -33,6 +86,9 @@ data class DriveCreds(
         put("access_token", accessToken)
         put("token_expires_at", tokenExpiresAt)
         put("api_key", apiKey)
+        if (webdavUrl.isNotBlank()) put("webdav_url", webdavUrl)
+        if (webdavUsername.isNotBlank()) put("webdav_username", webdavUsername)
+        if (webdavPassword.isNotBlank()) put("webdav_password", webdavPassword)
         put("root_folder_id", rootFolderId)
         put("root_folder_name", rootFolderName)
         if (!audioFolderId.isNullOrBlank()) put("audio_folder_id", audioFolderId)
@@ -43,8 +99,28 @@ data class DriveCreds(
     companion object {
         fun fromJson(obj: JSONObject): DriveCreds {
             val sec = obj.optJSONObject("installed") ?: obj.optJSONObject("web") ?: obj
+            val wdUrl = normalizeWebDavUrl(obj.optString("webdav_url", ""))
+            val inferredProv = when {
+                obj.optString("provider", "").isNotBlank() -> CloudProvider.fromId(obj.optString("provider"))
+                wdUrl.isNotBlank() || obj.optString("auth_mode", "") == "webdav" -> CloudProvider.WEBDAV
+                else -> CloudProvider.GDRIVE
+            }
+            val rawMode = obj.optString("auth_mode", "").ifBlank {
+                if (inferredProv == CloudProvider.WEBDAV) "webdav" else "oauth"
+            }
+            val hasExplicitRoot = obj.has("root_folder_id")
+            val rawRootId = obj.optString("root_folder_id", "")
+            val rootId = when {
+                hasExplicitRoot && inferredProv == CloudProvider.DROPBOX -> rawRootId.trim()
+                rawRootId.isNotBlank() -> rawRootId.trim()
+                else -> inferredProv.defaultRootId
+            }
+            val rootName = obj.optString("root_folder_name", "").trim().ifBlank { inferredProv.defaultRootName }
             return DriveCreds(
-                authMode = obj.optString("auth_mode", "oauth").ifBlank { "oauth" },
+                provider = inferredProv.id,
+                authMode = if (inferredProv == CloudProvider.WEBDAV) "webdav" else rawMode,
+                accountId = obj.optString("account_id", "").trim(),
+                profileName = obj.optString("profile_name", "").trim(),
                 clientId = sec.optString("client_id", obj.optString("client_id", "")).trim(),
                 clientSecret = sec.optString("client_secret", obj.optString("client_secret", "")).trim(),
                 tokenProxyUrl = normalizeProxyUrl(obj.optString("token_proxy_url", "")),
@@ -52,8 +128,11 @@ data class DriveCreds(
                 accessToken = obj.optString("access_token", "").trim(),
                 tokenExpiresAt = obj.optLong("token_expires_at", 0L),
                 apiKey = obj.optString("api_key", "").trim(),
-                rootFolderId = obj.optString("root_folder_id", "root").ifBlank { "root" },
-                rootFolderName = obj.optString("root_folder_name", "My Drive").ifBlank { "My Drive" },
+                webdavUrl = wdUrl,
+                webdavUsername = obj.optString("webdav_username", "").trim(),
+                webdavPassword = obj.optString("webdav_password", ""),
+                rootFolderId = rootId,
+                rootFolderName = rootName,
                 audioFolderId = obj.optString("audio_folder_id", "").ifBlank { null },
                 audioFolderName = obj.optString("audio_folder_name", "").ifBlank { null },
                 syncProgressToDrive = if (obj.has("sync_progress_to_drive")) obj.optBoolean("sync_progress_to_drive", true) else true,
@@ -61,6 +140,13 @@ data class DriveCreds(
         }
 
         fun normalizeProxyUrl(raw: String?): String {
+            val s = raw.orEmpty().trim().trimEnd('/')
+            if (s.isBlank()) return ""
+            return if (s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)) s
+            else "https://$s"
+        }
+
+        fun normalizeWebDavUrl(raw: String?): String {
             val s = raw.orEmpty().trim().trimEnd('/')
             if (s.isBlank()) return ""
             return if (s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)) s
@@ -116,16 +202,20 @@ data class DriveItem(
     companion object {
         val AUDIO_EXTS = setOf("mp3", "m4b", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav")
 
+        fun extractExt(name: String, isFolder: Boolean): String {
+            if (isFolder) return ""
+            val dotIdx = name.lastIndexOf('.')
+            if (dotIdx <= 0 || dotIdx >= name.length - 1) return ""
+            val e = name.substring(dotIdx + 1).lowercase()
+            return if (e.length <= 8) e else ""
+        }
+
         fun fromRawDriveJson(raw: JSONObject): DriveItem {
             val mime = raw.optString("mimeType", "")
             val isFolder = mime == "application/vnd.google-apps.folder"
             val name = raw.optString("name", "Untitled").ifBlank { "Untitled" }
-            val dotIdx = name.lastIndexOf('.')
-            val ext = if (!isFolder && dotIdx > 0 && dotIdx < name.length - 1) {
-                val e = name.substring(dotIdx + 1).lowercase()
-                if (e.length <= 8) e else ""
-            } else ""
-            val isAudio = !isFolder && AUDIO_EXTS.contains(ext)
+            val ext = extractExt(name, isFolder)
+            val isAudio = !isFolder && (AUDIO_EXTS.contains(ext) || mime.startsWith("audio/"))
             return DriveItem(
                 id = raw.optString("id", ""),
                 name = name,
@@ -137,13 +227,49 @@ data class DriveItem(
             )
         }
 
+        fun fromDropboxJson(raw: JSONObject): DriveItem {
+            val tag = raw.optString(".tag", "").lowercase()
+            val isFolder = tag == "folder"
+            val name = raw.optString("name", "Untitled").ifBlank { "Untitled" }
+            val id = raw.optString("id", "").ifBlank { raw.optString("path_lower", raw.optString("path_display", "")) }
+            val ext = extractExt(name, isFolder)
+            val isAudio = !isFolder && AUDIO_EXTS.contains(ext)
+            return DriveItem(
+                id = id,
+                name = name,
+                ext = ext,
+                size = raw.optLong("size", 0L),
+                mimeType = if (isFolder) "application/vnd.folder" else "",
+                isFolder = isFolder,
+                isAudio = isAudio,
+            )
+        }
+
+        fun fromOneDriveJson(raw: JSONObject): DriveItem {
+            val remote = raw.optJSONObject("remoteItem")
+            val isFolder = raw.has("folder") || (remote?.has("folder") == true)
+            val name = raw.optString("name", remote?.optString("name", "Untitled") ?: "Untitled").ifBlank { "Untitled" }
+            val id = raw.optString("id", remote?.optString("id", "") ?: "")
+            val fileObj = raw.optJSONObject("file") ?: remote?.optJSONObject("file")
+            val mime = if (isFolder) "application/vnd.folder" else fileObj?.optString("mimeType", "").orEmpty()
+            val ext = extractExt(name, isFolder)
+            val isAudio = !isFolder && (AUDIO_EXTS.contains(ext) || mime.startsWith("audio/"))
+            val size = raw.optLong("size", remote?.optLong("size", 0L) ?: 0L)
+            return DriveItem(
+                id = id,
+                name = name,
+                ext = ext,
+                size = size,
+                mimeType = mime,
+                isFolder = isFolder,
+                isAudio = isAudio,
+            )
+        }
+
         fun fromCompanionJson(raw: JSONObject): DriveItem {
             val name = raw.optString("name", "Audio")
             val isFolder = raw.optBoolean("is_folder", false)
-            val ext = raw.optString("ext", "").lowercase().ifBlank {
-                val dot = name.lastIndexOf('.')
-                if (!isFolder && dot > 0 && dot < name.length - 1) name.substring(dot + 1).lowercase() else ""
-            }
+            val ext = raw.optString("ext", "").lowercase().ifBlank { extractExt(name, isFolder) }
             val isAudio = raw.optBoolean("is_audio", !isFolder && AUDIO_EXTS.contains(ext))
             return DriveItem(
                 id = raw.optString("id", ""),

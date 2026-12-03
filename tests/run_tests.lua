@@ -4285,6 +4285,269 @@ print("[TEST 30] Kindle Browser filters, Continue Reading, Finish & Battery...")
     assert_true(vm.line3_str:find("Bluetooth: AirPods Pro", 1, true) ~= nil, "NowPlaying labels Bluetooth cleanly")
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 31: Multi-Cloud Providers (Dropbox, OneDrive, WebDAV, Profiles & WebSetup)
+--------------------------------------------------------------------------------
+;(function()
+    print("\n[TEST 31] Multi-Cloud Providers (Dropbox, OneDrive, WebDAV)...")
+    local Config = require("gds_config")
+    local DriveAPI = require("gds_api")
+    local Providers = require("gds_providers")
+    local WebSetup = require("gds_web_setup")
+
+    -- 1. Root folder parsing & defaults across providers
+    local dbx_def_id, dbx_def_name = Config.defaultRootForProvider("dropbox")
+    local od_def_id = Config.defaultRootForProvider("onedrive")
+    local wd_def_id = Config.defaultRootForProvider("webdav")
+    assert_eq(dbx_def_id, "", "Dropbox default root id is empty string")
+    assert_eq(dbx_def_name, "Dropbox", "Dropbox default root name")
+    assert_eq(od_def_id, "root", "OneDrive default root id")
+    assert_eq(wd_def_id, "/", "WebDAV default root id")
+
+    assert_eq(Config.parseRootFolderForProvider("dropbox", "/"), "", "Dropbox '/' normalizes to empty string")
+    assert_eq(Config.parseRootFolderForProvider("dropbox", "https://www.dropbox.com/home/Books/SciFi?preview=1"), "/Books/SciFi", "Dropbox home URL parsing")
+    assert_eq(Config.parseRootFolderForProvider("dropbox", "Audiobooks/"), "/Audiobooks", "Dropbox relative folder normalization")
+    assert_eq(Config.parseRootFolderForProvider("onedrive", "https://onedrive.live.com/?id=ODFOLDER!42&cid=123"), "ODFOLDER!42", "OneDrive share URL id parsing")
+    assert_eq(Config.parseRootFolderForProvider("webdav", "Audio/"), "/Audio", "WebDAV relative root normalization")
+
+    -- 2. Encode helpers & redirect trust rules
+    local encoded_arg = Providers.encodeDropboxArgHeader({ path = "/Books/Café.epub", mute = true })
+    assert_eq(encoded_arg:find("Café", 1, true), nil, "non-ASCII escaped in Dropbox-API-Arg header")
+    assert_true(encoded_arg:find("\\u00e9", 1, true) ~= nil, "UTF-8 é encoded as \\u00e9")
+    assert_eq(Providers.base64Encode("alice:secret"), "YWxpY2U6c2VjcmV0", "base64Encode encodes Basic Auth")
+    assert_true(Providers.isTrustedRedirectHost("onedrive", "graph.microsoft.com", "graph.microsoft.com"), "OneDrive trusts Graph host")
+    assert_false(Providers.isTrustedRedirectHost("onedrive", "graph.microsoft.com", "myfiles.sharepoint.com"), "OneDrive strips Bearer on CDN redirect")
+    assert_false(Providers.isTrustedRedirectHost("dropbox", "api.dropboxapi.com", "uc123.dl.dropboxusercontent.com"), "Dropbox strips Bearer on CDN temp link")
+
+    -- 3. Multi-provider profile management
+    local mcfg = Config:new{ settings_path = test_root .. "/settings/multicloud.lua" }
+    local dbx_pid = mcfg:createProfile("My Dropbox", "dropbox")
+    local od_pid = mcfg:createProfile("Work OneDrive", "onedrive")
+    local wd_pid = mcfg:createProfile("Home Nextcloud", "webdav")
+
+    mcfg:switchProfile(dbx_pid)
+    mcfg:set("auth_mode", "oauth")
+    mcfg:set("client_id", "dbx-key")
+    mcfg:set("refresh_token", "dbx-rt")
+    mcfg:set("access_token", "dbx-tok")
+    mcfg:set("token_expires_at", 2000000)
+
+    mcfg:switchProfile(od_pid)
+    mcfg:set("auth_mode", "oauth")
+    mcfg:set("client_id", "od-cid")
+    mcfg:set("refresh_token", "od-rt")
+    mcfg:set("access_token", "od-tok")
+    mcfg:set("token_expires_at", 2000000)
+
+    mcfg:switchProfile(wd_pid)
+    mcfg:set("auth_mode", "webdav")
+    mcfg:set("webdav_url", "https://cloud.example.com/remote.php/dav/files/alice")
+    mcfg:set("webdav_username", "alice")
+    mcfg:set("webdav_password", "pass123")
+    mcfg:set("root_folder_id", "/Library")
+
+    assert_true(mcfg:isConfigured(), "WebDAV profile counts as configured without OAuth")
+    assert_eq(mcfg:viewForProfile(dbx_pid):getProvider(), "dropbox", "viewForProfile preserves Dropbox provider")
+    assert_eq(mcfg:viewForProfile(od_pid):getProvider(), "onedrive", "viewForProfile preserves OneDrive provider")
+    assert_eq(mcfg:viewForProfile(wd_pid):getProvider(), "webdav", "viewForProfile preserves WebDAV provider")
+
+    -- 4. Dropbox DriveAPI flow (listing, search, sync, temp-link streaming)
+    mcfg:switchProfile(dbx_pid)
+    local seen_sync_upload = nil
+    local dbx_api = DriveAPI:new(mcfg, {
+        now_fn = function() return 1000000 end,
+        http_request = function(req)
+            if req.url == "https://api.dropboxapi.com/2/files/list_folder" then
+                assert_eq(req.headers["Authorization"], "Bearer dbx-tok", "Dropbox list sends Bearer token")
+                req.sink(MockJSON.encode({
+                    entries = {
+                        { [".tag"] = "folder", name = ".gdrivestream_sync", path_lower = "/.gdrivestream_sync" },
+                        { [".tag"] = "folder", name = "Sci-Fi", path_lower = "/sci-fi" },
+                        { [".tag"] = "file", name = "Dune.epub", path_lower = "/dune.epub", size = 2048 },
+                        { [".tag"] = "file", name = "Track 01.m4b", path_lower = "/track 01.m4b", size = 4096 },
+                    },
+                    has_more = false,
+                }))
+                req.sink(nil)
+                return 1, 200, {}
+            elseif req.url == "https://api.dropboxapi.com/2/files/search_v2" then
+                req.sink(MockJSON.encode({
+                    matches = {
+                        { metadata = { metadata = { [".tag"] = "file", name = "Dune.epub", path_lower = "/dune.epub", size = 2048 } } },
+                    },
+                }))
+                req.sink(nil)
+                return 1, 200, {}
+            elseif req.url == "https://content.dropboxapi.com/2/files/upload" then
+                assert_true(req.headers["Dropbox-API-Arg"]:find("gdrivestream_state.json", 1, true) ~= nil, "Dropbox upload targets sync file")
+                seen_sync_upload = req._body_raw or true
+                req.sink('{"name":"gdrivestream_state.json"}')
+                req.sink(nil)
+                return 1, 200, {}
+            elseif req.url == "https://content.dropboxapi.com/2/files/download" then
+                req.sink(MockJSON.encode({ updated_at = 555, items = { book1 = { title = "Dune" } } }))
+                req.sink(nil)
+                return 1, 200, {}
+            elseif req.url == "https://api.dropboxapi.com/2/files/get_temporary_link" then
+                req.sink(MockJSON.encode({ link = "https://uc1.dl.dropboxusercontent.com/temp-dune" }))
+                req.sink(nil)
+                return 1, 200, {}
+            elseif req.url == "https://uc1.dl.dropboxusercontent.com/temp-dune" then
+                assert_eq(req.headers["Authorization"], nil, "Dropbox CDN stream must not forward Authorization")
+                assert_eq(req.headers["Range"], "bytes=0-11", "Dropbox range request passes Range")
+                req.sink("DROPPEDBYTES")
+                req.sink(nil)
+                return 1, 206, { ["Content-Length"] = "12" }
+            end
+            return nil, "unexpected dropbox url: " .. tostring(req.url)
+        end,
+    })
+
+    local dbx_list = assert(dbx_api:listFolder(""))
+    assert_eq(#dbx_list.items, 3, "Dropbox filters out .gdrivestream_sync dir and keeps folders/books/audio")
+    local dbx_search = assert(dbx_api:searchFiles("Dune", ""))
+    assert_eq(#dbx_search.items, 1, "Dropbox search returns matched item")
+    assert_eq(dbx_search.items[1].id, "/dune.epub", "Dropbox search item id is path_lower")
+    assert_true(dbx_api:writeAppDataJson("gdrivestream_state.json", { ok = true }), "Dropbox sync JSON upload succeeds")
+    local dbx_sync = assert(dbx_api:readAppDataJson("gdrivestream_state.json"))
+    assert_eq(dbx_sync.updated_at, 555, "Dropbox sync JSON download parses")
+    local dbx_res = assert(dbx_api:fetchRange({ id = "/track 01.m4b", name = "Track 01.m4b" }, 0, 12))
+    assert_eq(dbx_res.data, "DROPPEDBYTES", "Dropbox temp-link Range streaming works")
+
+    -- 5. OneDrive DriveAPI flow (listing, approot sync, redirect-safe streaming)
+    mcfg:switchProfile(od_pid)
+    local od_api = DriveAPI:new(mcfg, {
+        now_fn = function() return 1000000 end,
+        http_request = function(req)
+            if req.url:find("https://graph.microsoft.com/v1.0/me/drive/root/children", 1, true) then
+                assert_eq(req.headers["Authorization"], "Bearer od-tok", "OneDrive sends Bearer token")
+                req.sink(MockJSON.encode({
+                    value = {
+                        { id = "od_dir_1", name = "Books", folder = { childCount = 3 } },
+                        { id = "od_aud_1", name = "Chapter 1.mp3", size = 9000, file = { mimeType = "audio/mpeg" } },
+                    },
+                }))
+                req.sink(nil)
+                return 1, 200, {}
+            elseif req.url:find("https://graph.microsoft.com/v1.0/me/drive/special/approot:/gdrivestream/gdrivestream_state.json:/content", 1, true) then
+                if req.method == "PUT" then
+                    req.sink('{"id":"appfile1"}')
+                    req.sink(nil)
+                    return 1, 200, {}
+                else
+                    req.sink("")
+                    req.sink(nil)
+                    return 1, 302, { Location = "https://public.dm.files.1drv.com/preauth-state" }
+                end
+            elseif req.url == "https://public.dm.files.1drv.com/preauth-state" then
+                assert_eq(req.headers["Authorization"], nil, "OneDrive 302 CDN download strips Bearer")
+                req.sink(MockJSON.encode({ updated_at = 777 }))
+                req.sink(nil)
+                return 1, 200, {}
+            end
+            return nil, "unexpected onedrive url: " .. tostring(req.url)
+        end,
+    })
+
+    local od_list = assert(od_api:listFolder("root"))
+    assert_eq(#od_list.items, 2, "OneDrive lists folder and audio item")
+    assert_true(od_list.items[1].is_folder, "OneDrive folder sorted first")
+    assert_true(od_list.items[2].is_audio, "OneDrive MP3 detected as audio")
+    assert_true(od_api:writeAppDataJson("gdrivestream_state.json", { hello = 1 }), "OneDrive approot PUT succeeds")
+    local od_sync = assert(od_api:readAppDataJson("gdrivestream_state.json"))
+    assert_eq(od_sync.updated_at, 777, "OneDrive approot GET follows 302 without leaking auth")
+
+    -- 6. WebDAV XML parser, PROPFIND listing, BFS search, MKCOL/PUT/GET sync & Range stream
+    mcfg:switchProfile(wd_pid)
+    local sample_xml = [[<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/remote.php/dav/files/alice/Library/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/remote.php/dav/files/alice/Library/Audiobooks/</D:href>
+    <D:propstat><D:prop><D:displayname>Audiobooks</D:displayname><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/remote.php/dav/files/alice/Library/Track%2001.mp3</D:href>
+    <D:propstat><D:prop><D:getcontentlength>8192</D:getcontentlength><D:getcontenttype>audio/mpeg</D:getcontenttype></D:prop></D:propstat>
+  </D:response>
+</D:multistatus>]]
+    local parsed_wd = Providers.parseWebDavPropfind(sample_xml, "/remote.php/dav/files/alice", "/remote.php/dav/files/alice/Library", DriveAPI, true)
+    assert_eq(#parsed_wd, 2, "WebDAV parser excludes self entry")
+    assert_eq(parsed_wd[1].id, "/Library/Audiobooks", "WebDAV parser extracts relative folder id")
+    assert_eq(parsed_wd[2].name, "Track 01.mp3", "WebDAV parser decodes %20 in file name")
+    assert_true(parsed_wd[2].is_audio, "WebDAV parser detects audio MIME/ext")
+
+    local wd_mkcol = false
+    local wd_api = DriveAPI:new(mcfg, {
+        now_fn = function() return 1000000 end,
+        http_request = function(req)
+            assert_eq(req.headers["Authorization"], "Basic YWxpY2U6cGFzczEyMw==", "WebDAV attaches Basic auth header")
+            if req.method == "PROPFIND" then
+                if req.url == "https://cloud.example.com/remote.php/dav/files/alice/Library/" then
+                    req.sink(sample_xml)
+                    req.sink(nil)
+                    return 1, 207, {}
+                elseif req.url == "https://cloud.example.com/remote.php/dav/files/alice/Library/Audiobooks/" then
+                    req.sink([[<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/remote.php/dav/files/alice/Library/Audiobooks/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></D:resourcetype></D:prop></D:propstat></d:response><d:response><d:href>/remote.php/dav/files/alice/Library/Audiobooks/Part2.m4b</d:href><d:propstat><d:prop><d:getcontentlength>1234</D:getcontentlength></D:prop></D:propstat></d:response></d:multistatus>]])
+                    req.sink(nil)
+                    return 1, 207, {}
+                end
+            elseif req.method == "MKCOL" then
+                wd_mkcol = true
+                req.sink("")
+                req.sink(nil)
+                return 1, 201, {}
+            elseif req.method == "PUT" then
+                req.sink("")
+                req.sink(nil)
+                return 1, 201, {}
+            elseif req.method == "GET" and req.url:find(".gdrivestream_sync/gdrivestream_state.json", 1, true) then
+                req.sink(MockJSON.encode({ updated_at = 888 }))
+                req.sink(nil)
+                return 1, 200, {}
+            elseif req.method == "GET" and req.url == "https://cloud.example.com/remote.php/dav/files/alice/Library/Track%2001.mp3" then
+                assert_eq(req.headers["Range"], "bytes=0-3", "WebDAV passes Range header")
+                req.sink("ID3!")
+                req.sink(nil)
+                return 1, 206, {}
+            end
+            return nil, "unexpected webdav req: " .. tostring(req.method) .. " " .. tostring(req.url)
+        end,
+    })
+
+    local wd_list = assert(wd_api:listFolder("/Library"))
+    assert_eq(#wd_list.items, 2, "WebDAV listFolder returns children")
+    local wd_search = assert(wd_api:searchFiles("Part2", "/Library"))
+    assert_eq(#wd_search.items, 1, "WebDAV BFS search finds nested audiobook")
+    assert_true(wd_api:writeAppDataJson("gdrivestream_state.json", { ok = true }), "WebDAV MKCOL + PUT sync succeeds")
+    assert_true(wd_mkcol, "WebDAV sync creates .gdrivestream_sync directory")
+    local wd_sync = assert(wd_api:readAppDataJson("gdrivestream_state.json"))
+    assert_eq(wd_sync.updated_at, 888, "WebDAV GET sync parses cleanly")
+    local wd_res = assert(wd_api:fetchRange({ id = "/Library/Track 01.mp3", name = "Track 01.mp3" }, 0, 4))
+    assert_eq(wd_res.data, "ID3!", "WebDAV Range audio fetch succeeds")
+
+    -- 7. WebSetup renders all 4 providers & accepts WebDAV JSON config push
+    local ws_multi = WebSetup:new(mcfg, function() end)
+    local _, _, mhtml = ws_multi:_handleRequest("GET", "/?pin=" .. ws_multi.pin, {}, "")
+    assert_true(mhtml:find("Dropbox", 1, true) ~= nil and mhtml:find("OneDrive", 1, true) ~= nil and mhtml:find("WebDAV", 1, true) ~= nil,
+        "WebSetup page includes Google Drive, Dropbox, OneDrive, and WebDAV options")
+    local wd_push = MockJSON.encode({
+        provider = "webdav",
+        auth_mode = "webdav",
+        webdav_url = "https://nas.local:5006",
+        webdav_username = "reader",
+        webdav_password = "pw",
+        root_folder_id = "/Audiobooks",
+    })
+    local wpst = ws_multi:_handleRequest("POST", "/api/config?pin=" .. ws_multi.pin, {}, wd_push)
+    assert_eq(wpst, "200 OK", "WebSetup accepts WebDAV push")
+    assert_eq(mcfg:getProvider(), "webdav", "WebSetup saves webdav provider")
+    assert_eq(mcfg:get("webdav_url"), "https://nas.local:5006", "WebSetup saves webdav_url")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

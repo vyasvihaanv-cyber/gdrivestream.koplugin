@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,12 +41,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gdrivestream.audio.model.CloudProvider
 
 @Composable
 fun WelcomeConnectScreen(
     ui: MainUiState,
     vm: PlayerControllerViewModel,
     onNativeGoogleSignIn: () -> Unit,
+    onLaunchOAuthUrl: (String) -> Unit,
     onScanQr: () -> Unit,
     onPickLocalAudio: () -> Unit,
 ) {
@@ -91,7 +94,7 @@ fun WelcomeConnectScreen(
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "Stream audiobooks straight from Google Drive and stay synced seamlessly with your Kindle.",
+                text = "Stream audiobooks from Google Drive, Dropbox, OneDrive, or WebDAV and stay synced seamlessly with your Kindle.",
                 fontSize = 14.sp,
                 color = GdsColors.TextMuted,
                 textAlign = TextAlign.Center,
@@ -119,7 +122,7 @@ fun WelcomeConnectScreen(
                             color = GdsColors.TextPrimary,
                         )
                         Text(
-                            text = "Found at ${pending.baseUrl}. Sign in with Google below and your Kindle will connect automatically.",
+                            text = "Found at ${pending.baseUrl}. Connect any cloud service below and your Kindle will link automatically.",
                             fontSize = 12.sp,
                             color = GdsColors.BlueBadgeText,
                         )
@@ -132,6 +135,7 @@ fun WelcomeConnectScreen(
             Button(
                 onClick = {
                     if (ui.webClientIdInput.isBlank()) {
+                        vm.updateOAuthInputs(selectedLoginProvider = CloudProvider.GDRIVE)
                         vm.openSettings()
                         vm.showBanner("Enter a Web Client ID once under Advanced Setup.", isError = true)
                     } else {
@@ -152,6 +156,79 @@ fun WelcomeConnectScreen(
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                 )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = GdsColors.CardAlt,
+                    border = BorderStroke(1.dp, GdsColors.BorderBright),
+                    onClick = {
+                        vm.updateOAuthInputs(selectedLoginProvider = CloudProvider.DROPBOX)
+                        if (ui.dropboxAppKeyInput.isNotBlank()) {
+                            vm.prepareOAuthConsentUrl(CloudProvider.DROPBOX)?.let(onLaunchOAuthUrl)
+                        } else {
+                            vm.openSettings()
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "Dropbox",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = GdsColors.TextPrimary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 11.dp).fillMaxWidth(),
+                    )
+                }
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = GdsColors.CardAlt,
+                    border = BorderStroke(1.dp, GdsColors.BorderBright),
+                    onClick = {
+                        vm.updateOAuthInputs(selectedLoginProvider = CloudProvider.ONEDRIVE)
+                        if (ui.onedriveClientIdInput.isNotBlank()) {
+                            vm.prepareOAuthConsentUrl(CloudProvider.ONEDRIVE)?.let(onLaunchOAuthUrl)
+                        } else {
+                            vm.openSettings()
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "OneDrive",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = GdsColors.TextPrimary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 11.dp).fillMaxWidth(),
+                    )
+                }
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = GdsColors.CardAlt,
+                    border = BorderStroke(1.dp, GdsColors.BorderBright),
+                    onClick = {
+                        vm.updateOAuthInputs(selectedLoginProvider = CloudProvider.WEBDAV)
+                        vm.openSettings()
+                    },
+                ) {
+                    Text(
+                        text = "WebDAV",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = GdsColors.TextPrimary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 11.dp).fillMaxWidth(),
+                    )
+                }
             }
 
             Spacer(Modifier.height(10.dp))

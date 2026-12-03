@@ -72,10 +72,11 @@ fun LibraryScreen(
     val audioTracks = ui.libItems.filter { it.isAudio }
     val canGoUp = ui.libSearchQuery.isNotBlank() || ui.libStack.size > 1
     val currentTop = ui.libStack.lastOrNull()
+    val provName = ui.creds?.providerDisplayName() ?: "Cloud"
     val crumbText = if (ui.libSearchQuery.isNotBlank()) {
         "Results for “${ui.libSearchQuery}”"
     } else {
-        currentTop?.name ?: "Google Drive"
+        currentTop?.name ?: provName
     }
 
     fun triggerSearch() {
@@ -206,7 +207,7 @@ fun LibraryScreen(
             OutlinedTextField(
                 value = searchInput,
                 onValueChange = { searchInput = it },
-                placeholder = { Text("Search Drive audiobooks or folders…", fontSize = 13.sp) },
+                placeholder = { Text("Search $provName audiobooks or folders…", fontSize = 13.sp) },
                 leadingIcon = {
                     Icon(Icons.Default.Search, contentDescription = null, tint = GdsColors.TextMuted, modifier = Modifier.size(18.dp))
                 },
@@ -297,7 +298,7 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp, color = GdsColors.Accent)
-                        Text("Loading Google Drive…", color = GdsColors.TextMuted, fontSize = 14.sp)
+                        Text("Loading $provName…", color = GdsColors.TextMuted, fontSize = 14.sp)
                     }
                 }
             }

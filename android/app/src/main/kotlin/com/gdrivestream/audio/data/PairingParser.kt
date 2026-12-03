@@ -98,6 +98,35 @@ object PairingParser {
         return parseQueryParams(queryStr)["code"]?.takeIf { it.isNotBlank() }
     }
 
+    fun parseRootFolderForProvider(provider: com.gdrivestream.audio.model.CloudProvider, input: String): String? {
+        val s = input.trim()
+        return when (provider) {
+            com.gdrivestream.audio.model.CloudProvider.DROPBOX -> {
+                if (s.isBlank() || s == "/" || s.equals("root", true) || s.equals("dropbox", true)) ""
+                else {
+                    Regex("dropbox\\.com/home(/[^?]+)").find(s)?.groupValues?.getOrNull(1)?.trimEnd('/')
+                        ?: if (s.startsWith("id:")) s
+                        else (if (s.startsWith("/")) s else "/$s").trimEnd('/')
+                }
+            }
+            com.gdrivestream.audio.model.CloudProvider.ONEDRIVE -> {
+                if (s.isBlank() || s.equals("root", true) || s.equals("onedrive", true) || s.equals("my files", true)) "root"
+                else Regex("[?&](?:res)?id=([^&]+)").find(s)?.groupValues?.getOrNull(1)
+                    ?: if (s.startsWith("http://", true) || s.startsWith("https://", true)) null else s
+            }
+            com.gdrivestream.audio.model.CloudProvider.WEBDAV -> {
+                if (s.isBlank() || s == "/" || s.equals("root", true) || s.equals("webdav", true)) "/"
+                else if (s.startsWith("http://", true) || s.startsWith("https://", true)) {
+                    runCatching { URI(s).path?.ifBlank { "/" } }.getOrNull() ?: "/"
+                } else {
+                    val norm = if (s.startsWith("/")) s else "/$s"
+                    if (norm.length > 1) norm.trimEnd('/') else norm
+                }
+            }
+            com.gdrivestream.audio.model.CloudProvider.GDRIVE -> parseDriveFolderId(input)
+        }
+    }
+
     fun parseDriveFolderId(input: String): String? {
         val s = input.trim()
         if (s.isBlank() || s.equals("root", ignoreCase = true) || s.equals("my drive", ignoreCase = true)) {

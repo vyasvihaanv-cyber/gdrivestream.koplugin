@@ -12,15 +12,19 @@ android {
         applicationId = "com.gdrivestream.audio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.10.3"
+        versionCode = 6
+        versionName = "1.11.0"
 
         val webCid = (project.findProperty("GDS_WEB_CLIENT_ID") as String?) ?: System.getenv("GDS_WEB_CLIENT_ID") ?: ""
         val webSec = (project.findProperty("GDS_WEB_CLIENT_SECRET") as String?) ?: System.getenv("GDS_WEB_CLIENT_SECRET") ?: ""
         val proxyUrl = (project.findProperty("GDS_TOKEN_PROXY_URL") as String?) ?: System.getenv("GDS_TOKEN_PROXY_URL") ?: ""
+        val dbxAppKey = (project.findProperty("GDS_DROPBOX_APP_KEY") as String?) ?: System.getenv("GDS_DROPBOX_APP_KEY") ?: ""
+        val oneDriveCid = (project.findProperty("GDS_ONEDRIVE_CLIENT_ID") as String?) ?: System.getenv("GDS_ONEDRIVE_CLIENT_ID") ?: ""
         buildConfigField("String", "GDS_DEFAULT_WEB_CLIENT_ID", "\"${webCid.replace("\"", "\\\"")}\"")
         buildConfigField("String", "GDS_DEFAULT_WEB_CLIENT_SECRET", "\"${webSec.replace("\"", "\\\"")}\"")
         buildConfigField("String", "GDS_DEFAULT_TOKEN_PROXY_URL", "\"${proxyUrl.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "GDS_DEFAULT_DROPBOX_APP_KEY", "\"${dbxAppKey.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "GDS_DEFAULT_ONEDRIVE_CLIENT_ID", "\"${oneDriveCid.replace("\"", "\\\"")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

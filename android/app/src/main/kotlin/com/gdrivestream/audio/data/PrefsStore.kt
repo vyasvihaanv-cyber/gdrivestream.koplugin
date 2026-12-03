@@ -14,6 +14,8 @@ data class OAuthAppConfig(
     val tokenProxyUrl: String = BuildConfig.GDS_DEFAULT_TOKEN_PROXY_URL,
     val desktopClientId: String = "",
     val desktopClientSecret: String = "",
+    val dropboxAppKey: String = BuildConfig.GDS_DEFAULT_DROPBOX_APP_KEY,
+    val onedriveClientId: String = BuildConfig.GDS_DEFAULT_ONEDRIVE_CLIENT_ID,
 )
 
 class PrefsStore(context: Context) {
@@ -29,6 +31,69 @@ class PrefsStore(context: Context) {
             if (creds == null) remove(KEY_CREDS)
             else putString(KEY_CREDS, creds.toJson().toString())
         }.apply()
+    }
+
+    fun loadSavedAccounts(): List<DriveCreds> {
+        val rawArr = prefs.getString(KEY_ACCOUNTS, null)
+        if (!rawArr.isNullOrBlank()) {
+            val parsed = runCatching {
+                val arr = org.json.JSONArray(rawArr)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { obj ->
+                            val c = DriveCreds.fromJson(obj)
+                            if (c.hasValidAuth()) add(c)
+                        }
+                    }
+                }
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        val single = loadCreds()?.takeIf { it.hasValidAuth() }
+        return if (single != null) listOf(single) else emptyList()
+    }
+
+    fun saveAccountsList(accounts: List<DriveCreds>) {
+        val arr = org.json.JSONArray()
+        accounts.forEach { arr.put(it.toJson()) }
+        prefs.edit().putString(KEY_ACCOUNTS, arr.toString()).apply()
+    }
+
+    fun upsertAccount(creds: DriveCreds, activate: Boolean = true): List<DriveCreds> {
+        val eid = creds.effectiveAccountId()
+        val withId = creds.copy(accountId = eid)
+        val current = loadSavedAccounts().toMutableList()
+        val idx = current.indexOfFirst { it.effectiveAccountId() == eid }
+        if (idx >= 0) {
+            current[idx] = withId
+        } else {
+            current.add(0, withId)
+        }
+        saveAccountsList(current)
+        if (activate) {
+            saveCreds(withId)
+        }
+        return current
+    }
+
+    fun switchActiveAccount(accountId: String): DriveCreds? {
+        val target = loadSavedAccounts().firstOrNull { it.effectiveAccountId() == accountId } ?: return null
+        saveCreds(target)
+        return target
+    }
+
+    fun removeAccount(accountId: String): Pair<List<DriveCreds>, DriveCreds?> {
+        val current = loadSavedAccounts().filterNot { it.effectiveAccountId() == accountId }
+        saveAccountsList(current)
+        val active = loadCreds()
+        val nextActive = if (active == null || active.effectiveAccountId() == accountId) {
+            val replacement = current.firstOrNull()
+            saveCreds(replacement)
+            replacement
+        } else {
+            active
+        }
+        return current to nextActive
     }
 
     fun loadLan(): LanConfig? {
@@ -83,6 +148,8 @@ class PrefsStore(context: Context) {
         ),
         desktopClientId = prefs.getString(KEY_DESK_CID, null).orEmpty(),
         desktopClientSecret = prefs.getString(KEY_DESK_CSEC, null).orEmpty(),
+        dropboxAppKey = prefs.getString(KEY_DBX_APP_KEY, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_DROPBOX_APP_KEY },
+        onedriveClientId = prefs.getString(KEY_OD_CID, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_ONEDRIVE_CLIENT_ID },
     )
 
     fun saveOAuthAppConfig(cfg: OAuthAppConfig) {
@@ -92,12 +159,15 @@ class PrefsStore(context: Context) {
             .putString(KEY_PROXY_URL, DriveCreds.normalizeProxyUrl(cfg.tokenProxyUrl))
             .putString(KEY_DESK_CID, cfg.desktopClientId.trim())
             .putString(KEY_DESK_CSEC, cfg.desktopClientSecret.trim())
+            .putString(KEY_DBX_APP_KEY, cfg.dropboxAppKey.trim())
+            .putString(KEY_OD_CID, cfg.onedriveClientId.trim())
             .apply()
     }
 
     companion object {
         private const val PREF_FILE = "gdrivestream_audio_store"
         private const val KEY_CREDS = "creds_v1"
+        private const val KEY_ACCOUNTS = "accounts_v1"
         private const val KEY_LAN = "lan_v1"
         private const val KEY_STATE = "state_v1"
         private const val KEY_SKIP_SECONDS = "pref_skip_sec"
@@ -109,5 +179,7 @@ class PrefsStore(context: Context) {
         private const val KEY_PROXY_URL = "oauth_proxy_url"
         private const val KEY_DESK_CID = "oauth_desk_cid"
         private const val KEY_DESK_CSEC = "oauth_desk_csec"
+        private const val KEY_DBX_APP_KEY = "oauth_dbx_app_key"
+        private const val KEY_OD_CID = "oauth_onedrive_cid"
     }
 }

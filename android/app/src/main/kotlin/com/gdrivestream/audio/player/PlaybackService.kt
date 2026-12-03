@@ -362,7 +362,7 @@ class PlaybackService : MediaLibraryService() {
                     .setMediaId(ID_LIBRARY)
                     .setMediaMetadata(
                         MediaMetadata.Builder()
-                            .setTitle("Google Drive Library")
+                            .setTitle("${app.currentCreds?.providerDisplayName() ?: "Cloud"} Library")
                             .setSubtitle(app.currentCreds?.rootFolderName ?: "Audiobook Folders")
                             .setIsBrowsable(true)
                             .setIsPlayable(false)
@@ -385,7 +385,7 @@ class PlaybackService : MediaLibraryService() {
                             MediaMetadata.Builder()
                                 .setTitle(rec.title.ifBlank { rec.trackName })
                                 .setSubtitle("Track ${rec.trackIndex}/${rec.trackCount} · ${NaturalSort.formatClock(rec.posSeconds)}")
-                                .setArtist("GDriveStream Audio")
+                                .setArtist(app.currentCreds?.providerDisplayName()?.let { "GDriveStream · $it" } ?: "GDriveStream Audio")
                                 .setIsBrowsable(false)
                                 .setIsPlayable(true)
                                 .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
@@ -399,7 +399,7 @@ class PlaybackService : MediaLibraryService() {
                 val creds = app.currentCreds
                 val lan = app.currentLan
                 val folderId = if (parentId == ID_LIBRARY) {
-                    creds?.audioFolderId ?: creds?.rootFolderId ?: "root"
+                    creds?.audioFolderId ?: creds?.rootFolderId ?: (creds?.cloudProvider()?.defaultRootId ?: "root")
                 } else {
                     parentId.removePrefix(PREFIX_FOLDER)
                 }

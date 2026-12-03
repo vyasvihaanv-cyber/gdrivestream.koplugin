@@ -184,12 +184,12 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
     <div class="card" style="padding:10px 12px">
       <div class="row" style="margin-bottom:8px">
         <button class="btn sm" id="lib_back_btn" onclick="libGoUp()">Up</button>
-        <div id="lib_crumb" style="font-weight:700;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Google Drive</div>
+        <div id="lib_crumb" style="font-weight:700;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Cloud Library</div>
         <button class="btn sm" onclick="libOpenQuick('audio')" id="btn_lib_audio">Audiobooks</button>
         <button class="btn sm" onclick="libOpenQuick('root')">Root</button>
       </div>
       <div class="row">
-        <input type="text" id="lib_search" placeholder="Search Drive audio/folders…" onkeydown="if(event.key==='Enter')libRunSearch()">
+        <input type="text" id="lib_search" placeholder="Search audiobooks or folders…" onkeydown="if(event.key==='Enter')libRunSearch()">
         <button class="btn sm primary" onclick="libRunSearch()">Go</button>
       </div>
     </div>
@@ -222,7 +222,7 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
     </div>
 
     <div class="card">
-      <h3 style="margin:0 0 6px">Pair With Kindle / Google Drive</h3>
+      <h3 style="margin:0 0 6px">Pair With Kindle / Cloud Storage</h3>
       <p class="muted small" style="margin:0 0 10px">Fastest: on Kindle open <b>Tools &rarr; Google Drive Stream &rarr; Phone Player &amp; Sync</b> and scan the QR code.</p>
 
       <label for="kindle_url_in">Or Enter Kindle Companion URL (on same Wi-Fi)</label>
@@ -235,16 +235,40 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
       <input type="file" id="auth_file_in" accept=".json,application/json" onchange="handleAuthFile(this)">
 
       <div id="direct_oauth_box" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
-        <label for="cid_in">Google OAuth Client ID</label>
-        <input type="text" id="cid_in" placeholder="xxxx.apps.googleusercontent.com">
-        <label for="csec_in">OAuth Client Secret (if any)</label>
-        <input type="password" id="csec_in" placeholder="GOCSPX-...">
-        <div class="grid2" style="margin-top:8px">
-          <button class="btn primary sm" onclick="startPhoneOAuth()">1. Google Sign-In</button>
-          <button class="btn sm" onclick="finishPhoneOAuth()">2. Complete Sign-In</button>
+        <label for="prov_sel">Cloud Provider</label>
+        <select id="prov_sel" onchange="onProviderUiChange()">
+          <option value="gdrive">Google Drive</option>
+          <option value="dropbox">Dropbox</option>
+          <option value="onedrive">OneDrive</option>
+          <option value="webdav">WebDAV / Nextcloud</option>
+        </select>
+
+        <div id="oauth_pkce_box">
+          <label for="cid_in" id="cid_lbl">Google OAuth Client ID</label>
+          <input type="text" id="cid_in" placeholder="xxxx.apps.googleusercontent.com">
+          <div id="csec_wrap">
+            <label for="csec_in">OAuth Client Secret (if any)</label>
+            <input type="password" id="csec_in" placeholder="GOCSPX-...">
+          </div>
+          <div class="grid2" style="margin-top:8px">
+            <button class="btn primary sm" id="btn_oauth_start" onclick="startPhoneOAuth()">1. Cloud Sign-In</button>
+            <button class="btn sm" onclick="finishPhoneOAuth()">2. Complete Sign-In</button>
+          </div>
+          <label for="cb_url_in">Redirected URL (if step 1 opened 127.0.0.1 error)</label>
+          <input type="text" id="cb_url_in" placeholder="http://127.0.0.1:1/callback?code=...">
         </div>
-        <label for="cb_url_in">Redirected URL (if step 1 opened 127.0.0.1 error)</label>
-        <input type="text" id="cb_url_in" placeholder="http://127.0.0.1:1/callback?code=...">
+
+        <div id="webdav_box" class="hidden">
+          <label for="wd_url_in">WebDAV Server URL</label>
+          <input type="url" id="wd_url_in" placeholder="https://cloud.example.com/remote.php/dav/files/user">
+          <label for="wd_user_in">Username</label>
+          <input type="text" id="wd_user_in" placeholder="username">
+          <label for="wd_pass_in">Password / App Password</label>
+          <input type="password" id="wd_pass_in" placeholder="password">
+          <label for="wd_root_in">Root Folder Path (default /)</label>
+          <input type="text" id="wd_root_in" value="/" placeholder="/ or /Audiobooks">
+          <button class="btn primary sm block" style="margin-top:10px" onclick="connectWebDav()">Connect WebDAV</button>
+        </div>
       </div>
 
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
@@ -394,18 +418,59 @@ function initServiceWorker() {
   });
 }
 
-// ---------------- Drive API (Browser) ----------------
+// ---------------- Cloud Storage APIs (Browser) ----------------
+
+function normalizeProvider(p) {
+  const s = String(p || 'gdrive').trim().toLowerCase();
+  if (s === 'dropbox' || s === 'dbx') return 'dropbox';
+  if (s === 'onedrive' || s === 'msgraph' || s === 'microsoft') return 'onedrive';
+  if (s === 'webdav' || s === 'nextcloud' || s === 'dav') return 'webdav';
+  return 'gdrive';
+}
+
+function activeProvider() {
+  return normalizeProvider(app.creds && app.creds.provider);
+}
+
+function providerDisplayName(p) {
+  const np = normalizeProvider(p !== undefined ? p : activeProvider());
+  if (np === 'dropbox') return 'Dropbox';
+  if (np === 'onedrive') return 'OneDrive';
+  if (np === 'webdav') return 'WebDAV';
+  return 'Google Drive';
+}
+
+function defaultRootForProvider(p) {
+  const np = normalizeProvider(p);
+  if (np === 'dropbox') return { id: '', name: 'Dropbox' };
+  if (np === 'onedrive') return { id: 'root', name: 'OneDrive' };
+  if (np === 'webdav') return { id: '/', name: 'WebDAV' };
+  return { id: 'root', name: 'My Drive' };
+}
+
+function tokenEndpoint(p) {
+  const np = normalizeProvider(p);
+  if (np === 'dropbox') return 'https://api.dropboxapi.com/oauth2/token';
+  if (np === 'onedrive') return 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+  return 'https://oauth2.googleapis.com/token';
+}
+
+function encodeDropboxArg(obj) {
+  return JSON.stringify(obj).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+}
 
 async function getAccessToken(force) {
   const c = app.creds;
-  if (!c || c.auth_mode === 'api_key') return null;
+  if (!c) return null;
+  const prov = normalizeProvider(c.provider);
+  if (prov === 'webdav' || c.auth_mode === 'webdav' || c.auth_mode === 'api_key') return null;
   const now = Math.floor(Date.now() / 1000);
   if (!force && c.access_token && (!c.token_expires_at || now < c.token_expires_at - 30)) {
     return c.access_token;
   }
   if (!c.client_id || !c.refresh_token) throw new Error('Missing OAuth refresh token');
   let res;
-  if (c.token_proxy_url) {
+  if (prov === 'gdrive' && c.token_proxy_url) {
     res = await fetch(c.token_proxy_url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -417,16 +482,17 @@ async function getAccessToken(force) {
       refresh_token: c.refresh_token,
       grant_type: 'refresh_token',
     });
-    if (c.client_secret) params.set('client_secret', c.client_secret);
-    res = await fetch('https://oauth2.googleapis.com/token', {
+    if (c.client_secret && prov !== 'onedrive') params.set('client_secret', c.client_secret);
+    res = await fetch(tokenEndpoint(prov), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       body: params.toString(),
     });
   }
   const data = await res.json();
   if (!res.ok || !data.access_token) throw new Error(data.error_description || data.error || 'OAuth refresh failed');
   c.access_token = data.access_token;
+  if (data.refresh_token) c.refresh_token = data.refresh_token;
   c.token_expires_at = now + Math.max(60, (Number(data.expires_in) || 3600) - 60);
   saveLocalCreds();
   return c.access_token;
@@ -449,8 +515,87 @@ async function driveJson(url, opts = {}) {
     r = await run(true);
   }
   const text = await r.text();
-  if (!r.ok) throw new Error('Drive API ' + r.status + ': ' + text.slice(0, 180));
+  if (!r.ok) throw new Error(providerDisplayName() + ' API ' + r.status + ': ' + text.slice(0, 180));
   return text ? JSON.parse(text) : {};
+}
+
+async function dropboxRpc(endpoint, payloadObj) {
+  const run = async (force) => {
+    const tok = await getAccessToken(force);
+    return fetch('https://api.dropboxapi.com/2/' + endpoint, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payloadObj || {}),
+    });
+  };
+  let r = await run(false);
+  if (r.status === 401) r = await run(true);
+  const text = await r.text();
+  if (!r.ok) throw new Error('Dropbox API ' + r.status + ': ' + text.slice(0, 180));
+  return text ? JSON.parse(text) : {};
+}
+
+function webdavResolveTarget(baseUrl, relPath, isDir) {
+  const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const u = new URL(clean);
+  const basePath = (u.pathname || '').replace(/\/+$/, '');
+  const rel = (!relPath || relPath === '/' || relPath === 'root') ? '' : (relPath.startsWith('/') ? relPath : '/' + relPath);
+  const full = (basePath + rel) || '/';
+  let encoded = full.split('/').map((seg, i) => (i === 0 ? '' : encodeURIComponent(seg))).join('/') || '/';
+  if (isDir && !encoded.endsWith('/')) encoded += '/';
+  else if (!isDir && encoded.length > 1) encoded = encoded.replace(/\/+$/, '');
+  return { url: u.origin + encoded, normFull: full.replace(/\/+$/, '') || '/', basePath };
+}
+
+function webdavAuthHeaders(extra = {}) {
+  const hdrs = Object.assign({}, extra);
+  const c = app.creds || {};
+  if (c.webdav_username) {
+    hdrs.Authorization = 'Basic ' + btoa(unescape(encodeURIComponent((c.webdav_username || '') + ':' + (c.webdav_password || ''))));
+  }
+  return hdrs;
+}
+
+function normalizeCmpPath(href) {
+  let p = String(href || '');
+  if (/^https?:\/\//i.test(p)) {
+    try { p = new URL(p).pathname; } catch (_) {}
+  }
+  try { p = decodeURIComponent(p); } catch (_) {}
+  return p.replace(/\/+$/, '') || '/';
+}
+
+function parseWebDavXml(xmlText, basePath, reqNormPath) {
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  const responses = doc.getElementsByTagNameNS('*', 'response');
+  const normBase = normalizeCmpPath(basePath);
+  const prefix = normBase === '/' ? '' : normBase;
+  const out = [];
+  for (let i = 0; i < responses.length; i++) {
+    const node = responses[i];
+    const rawHref = (node.getElementsByTagNameNS('*', 'href')[0] || {}).textContent || '';
+    const normHref = normalizeCmpPath(rawHref.trim());
+    if (reqNormPath && normHref === reqNormPath) continue;
+    const isFolder = node.getElementsByTagNameNS('*', 'collection').length > 0 || rawHref.trim().endsWith('/');
+    const disp = ((node.getElementsByTagNameNS('*', 'displayname')[0] || {}).textContent || '').trim();
+    const seg = normHref.split('/').pop() || 'WebDAV';
+    const name = disp || seg;
+    if (name === '.gdrivestream_sync') continue;
+    const size = Number(((node.getElementsByTagNameNS('*', 'getcontentlength')[0] || {}).textContent || '0').trim()) || 0;
+    const mime = ((node.getElementsByTagNameNS('*', 'getcontenttype')[0] || {}).textContent || '').trim();
+    let relId = normHref;
+    if (prefix && relId.startsWith(prefix)) {
+      const rest = relId.slice(prefix.length);
+      relId = rest ? (rest.startsWith('/') ? rest : '/' + rest) : '/';
+    }
+    const m = name.match(/\.([A-Za-z0-9]{1,8})$/);
+    const ext = isFolder ? '' : (m ? m[1].toLowerCase() : '');
+    out.push({
+      id: relId, name, ext, size, mimeType: isFolder ? 'application/vnd.folder' : mime,
+      is_folder: isFolder, is_audio: !isFolder && (AUDIO_EXTS.has(ext) || /^audio\//i.test(mime)),
+    });
+  }
+  return out;
 }
 
 function safeFileId(id) {
@@ -458,7 +603,45 @@ function safeFileId(id) {
 }
 
 async function readAppDataJson(filename) {
-  if (!app.creds || app.creds.auth_mode !== 'oauth') return null;
+  if (!app.creds) return null;
+  const prov = activeProvider();
+  if (prov === 'dropbox') {
+    const run = async (force) => {
+      const tok = await getAccessToken(force);
+      return fetch('https://content.dropboxapi.com/2/files/download', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + tok, 'Dropbox-API-Arg': encodeDropboxArg({ path: '/.gdrivestream_sync/' + filename }) },
+      });
+    };
+    let r = await run(false);
+    if (r.status === 401) r = await run(true);
+    if (r.status === 409 || r.status === 404) return null;
+    if (!r.ok) return null;
+    return await r.json();
+  }
+  if (prov === 'onedrive') {
+    let r = await fetch('https://graph.microsoft.com/v1.0/me/drive/special/approot:/gdrivestream/' + encodeURIComponent(filename) + '?$select=@microsoft.graph.downloadUrl', {
+      headers: { Authorization: 'Bearer ' + (await getAccessToken(false)), Accept: 'application/json' },
+    }).catch(() => null);
+    if (r && r.status === 401) {
+      r = await fetch('https://graph.microsoft.com/v1.0/me/drive/special/approot:/gdrivestream/' + encodeURIComponent(filename) + '?$select=@microsoft.graph.downloadUrl', {
+        headers: { Authorization: 'Bearer ' + (await getAccessToken(true)), Accept: 'application/json' },
+      }).catch(() => null);
+    }
+    if (!r || r.status === 404 || !r.ok) return null;
+    const meta = await r.json();
+    const dlUrl = meta && meta['@microsoft.graph.downloadUrl'];
+    if (!dlUrl) return null;
+    const dataResp = await fetch(dlUrl);
+    return dataResp.ok ? await dataResp.json() : null;
+  }
+  if (prov === 'webdav') {
+    const tgt = webdavResolveTarget(app.creds.webdav_url, '/.gdrivestream_sync/' + filename, false);
+    const r = await fetch(tgt.url, { headers: webdavAuthHeaders({ Accept: 'application/json' }) }).catch(() => null);
+    if (!r || !r.ok) return null;
+    return await r.json();
+  }
+  if (app.creds.auth_mode !== 'oauth') return null;
   const q = "name = '" + filename.replace(/'/g, "\\'") + "' and 'appDataFolder' in parents and trashed = false";
   const list = await driveJson('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1&fields=files(id,name)&q=' + encodeURIComponent(q));
   const f = list.files && list.files[0];
@@ -467,8 +650,46 @@ async function readAppDataJson(filename) {
 }
 
 async function writeAppDataJson(filename, payload) {
-  if (!app.creds || app.creds.auth_mode !== 'oauth') return false;
+  if (!app.creds) return false;
   const body = JSON.stringify(payload);
+  const prov = activeProvider();
+  if (prov === 'dropbox') {
+    const run = async (force) => {
+      const tok = await getAccessToken(force);
+      return fetch('https://content.dropboxapi.com/2/files/upload', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + tok,
+          'Dropbox-API-Arg': encodeDropboxArg({ path: '/.gdrivestream_sync/' + filename, mode: 'overwrite', autorename: false, mute: true }),
+          'Content-Type': 'application/octet-stream',
+        },
+        body,
+      });
+    };
+    let r = await run(false);
+    if (r.status === 401) r = await run(true);
+    return r.ok;
+  }
+  if (prov === 'onedrive') {
+    await driveJson('https://graph.microsoft.com/v1.0/me/drive/special/approot:/gdrivestream/' + encodeURIComponent(filename) + ':/content', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body,
+    });
+    return true;
+  }
+  if (prov === 'webdav') {
+    const dirTgt = webdavResolveTarget(app.creds.webdav_url, '/.gdrivestream_sync', true);
+    await fetch(dirTgt.url, { method: 'MKCOL', headers: webdavAuthHeaders() }).catch(() => {});
+    const fileTgt = webdavResolveTarget(app.creds.webdav_url, '/.gdrivestream_sync/' + filename, false);
+    const r = await fetch(fileTgt.url, {
+      method: 'PUT',
+      headers: webdavAuthHeaders({ 'Content-Type': 'application/json; charset=UTF-8' }),
+      body,
+    });
+    return r.ok;
+  }
+  if (app.creds.auth_mode !== 'oauth') return false;
   const q = "name = '" + filename.replace(/'/g, "\\'") + "' and 'appDataFolder' in parents and trashed = false";
   const list = await driveJson('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1&fields=files(id)&q=' + encodeURIComponent(q));
   const existing = list.files && list.files[0];
@@ -509,6 +730,39 @@ function normalizeDriveItem(raw) {
   };
 }
 
+function normalizeDropboxItem(entry) {
+  const isFolder = entry['.tag'] === 'folder';
+  const name = entry.name || 'Untitled';
+  const m = name.match(/\.([A-Za-z0-9]{1,8})$/);
+  const ext = isFolder ? '' : (m ? m[1].toLowerCase() : '');
+  return {
+    id: entry.path_lower || entry.path_display || entry.id || '',
+    name,
+    ext,
+    size: Number(entry.size) || 0,
+    mimeType: isFolder ? 'application/vnd.folder' : '',
+    is_folder: isFolder,
+    is_audio: !isFolder && AUDIO_EXTS.has(ext),
+  };
+}
+
+function normalizeOneDriveItem(entry) {
+  const isFolder = !!entry.folder;
+  const name = entry.name || 'Untitled';
+  const m = name.match(/\.([A-Za-z0-9]{1,8})$/);
+  const ext = isFolder ? '' : (m ? m[1].toLowerCase() : '');
+  const mime = (entry.file && entry.file.mimeType) || '';
+  return {
+    id: entry.id || '',
+    name,
+    ext,
+    size: Number(entry.size) || 0,
+    mimeType: isFolder ? 'application/vnd.folder' : mime,
+    is_folder: isFolder,
+    is_audio: !isFolder && (AUDIO_EXTS.has(ext) || /^audio\//i.test(mime)),
+  };
+}
+
 async function listFolder(folderId, searchQ) {
   if (app.lan) {
     const qs = searchQ
@@ -519,17 +773,91 @@ async function listFolder(folderId, searchQ) {
     if (!r.ok || !d.ok) throw new Error(d.error || 'Kindle list failed');
     return d.files || [];
   }
-  let q;
-  if (searchQ) {
-    q = "name contains '" + searchQ.replace(/'/g, "\\'") + "' and trashed = false";
+  const prov = activeProvider();
+  let list = [];
+  if (prov === 'dropbox') {
+    if (searchQ) {
+      const rootP = (app.creds.root_folder_id || '').trim();
+      const body = { query: searchQ, options: { max_results: 100 } };
+      if (rootP && rootP !== 'root') body.options.path = rootP;
+      const d = await dropboxRpc('files/search_v2', body);
+      for (const match of (d.matches || [])) {
+        const md = (match.metadata && match.metadata.metadata) || match.metadata;
+        if (md && (md['.tag'] === 'file' || md['.tag'] === 'folder')) list.push(normalizeDropboxItem(md));
+      }
+    } else {
+      const p = (!folderId || folderId === 'root' || folderId === '/') ? '' : folderId;
+      let d = await dropboxRpc('files/list_folder', { path: p, limit: 500 });
+      const collect = (entries) => {
+        for (const e of (entries || [])) {
+          if (e.name !== '.gdrivestream_sync') list.push(normalizeDropboxItem(e));
+        }
+      };
+      collect(d.entries);
+      let guard = 0;
+      while (d.has_more && d.cursor && guard++ < 5) {
+        d = await dropboxRpc('files/list_folder/continue', { cursor: d.cursor });
+        collect(d.entries);
+      }
+    }
+  } else if (prov === 'onedrive') {
+    if (searchQ) {
+      const safe = String(searchQ).replace(/'/g, "''");
+      const rootId = app.creds.root_folder_id || 'root';
+      const base = (rootId === 'root')
+        ? "https://graph.microsoft.com/v1.0/me/drive/root/search(q='" + encodeURIComponent(safe) + "')"
+        : ("https://graph.microsoft.com/v1.0/me/drive/items/" + encodeURIComponent(rootId) + "/search(q='" + encodeURIComponent(safe) + "')");
+      const d = await driveJson(base + '?$top=150&$select=id,name,size,file,folder');
+      list = (d.value || []).map(normalizeOneDriveItem);
+    } else {
+      const fid = (!folderId || folderId === 'root') ? 'root' : folderId;
+      const base = (fid === 'root')
+        ? 'https://graph.microsoft.com/v1.0/me/drive/root/children'
+        : ('https://graph.microsoft.com/v1.0/me/drive/items/' + encodeURIComponent(fid) + '/children');
+      const d = await driveJson(base + '?$top=200&$select=id,name,size,file,folder');
+      list = (d.value || []).map(normalizeOneDriveItem);
+    }
+  } else if (prov === 'webdav') {
+    const fetchDir = async (dirPath) => {
+      const tgt = webdavResolveTarget(app.creds.webdav_url, dirPath, true);
+      const r = await fetch(tgt.url, {
+        method: 'PROPFIND',
+        headers: webdavAuthHeaders({ Depth: '1', Accept: 'application/xml, text/xml' }),
+      });
+      if (!r.ok && r.status !== 207) throw new Error('WebDAV PROPFIND ' + r.status);
+      const xml = await r.text();
+      return parseWebDavXml(xml, tgt.basePath, tgt.normFull);
+    };
+    if (!searchQ) {
+      list = await fetchDir(folderId || app.creds.root_folder_id || '/');
+    } else {
+      const needle = searchQ.toLowerCase();
+      const q = [app.creds.root_folder_id || '/'];
+      const seen = new Set();
+      while (q.length && seen.size < 25) {
+        const cur = q.shift();
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        const kids = await fetchDir(cur).catch(() => []);
+        for (const it of kids) {
+          if (it.name.toLowerCase().includes(needle)) list.push(it);
+          if (it.is_folder && !seen.has(it.id) && q.length < 25) q.push(it.id);
+        }
+      }
+    }
   } else {
-    q = "'" + (folderId || 'root').replace(/'/g, "\\'") + "' in parents and trashed = false";
+    let q;
+    if (searchQ) {
+      q = "name contains '" + searchQ.replace(/'/g, "\\'") + "' and trashed = false";
+    } else {
+      q = "'" + (folderId || 'root').replace(/'/g, "\\'") + "' in parents and trashed = false";
+    }
+    const url = 'https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&pageSize=200'
+      + '&fields=' + encodeURIComponent('files(id,name,mimeType,size)')
+      + '&q=' + encodeURIComponent(q);
+    const d = await driveJson(url);
+    list = (d.files || []).map(normalizeDriveItem);
   }
-  const url = 'https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&pageSize=200'
-    + '&fields=' + encodeURIComponent('files(id,name,mimeType,size)')
-    + '&q=' + encodeURIComponent(q);
-  const d = await driveJson(url);
-  const list = (d.files || []).map(normalizeDriveItem);
   list.sort((a, b) => {
     if (a.is_folder !== b.is_folder) return a.is_folder ? -1 : 1;
     return naturalCmp(a.name, b.name);
@@ -542,7 +870,7 @@ async function listAudioInFolder(folderId) {
   return all.filter((it) => it.is_audio).sort((a, b) => naturalCmp(a.name, b.name));
 }
 
-// ---------------- Merge & Sync (Phone <-> Kindle <-> Drive AppData) ----------------
+// ---------------- Merge & Sync (Phone <-> Kindle <-> Cloud Sync) ----------------
 
 function mergeBookmarksList(localList, remoteList) {
   const out = [];
@@ -642,6 +970,8 @@ async function syncAll(interactive) {
     finished_audio: app.state.finished_audio || {},
   };
   let via = [];
+  const canCloudSync = app.creds && app.creds.sync_progress_to_drive !== false
+    && (app.creds.auth_mode === 'oauth' || activeProvider() === 'webdav');
   try {
     if (app.lan) {
       const res = await fetch(app.lan.base + '/api/sync?pin=' + encodeURIComponent(app.lan.pin), {
@@ -652,9 +982,9 @@ async function syncAll(interactive) {
       const data = await res.json();
       if (res.ok && data.ok && data.state) {
         mergeRemoteState(data.state);
-        via.push(data.cloud_synced ? 'Kindle + Drive' : 'Kindle Wi-Fi');
+        via.push(data.cloud_synced ? ('Kindle + ' + providerDisplayName()) : 'Kindle Wi-Fi');
       }
-    } else if (app.creds && app.creds.auth_mode === 'oauth' && app.creds.sync_progress_to_drive !== false) {
+    } else if (canCloudSync) {
       const remoteIdx = await readAppDataJson('gdrivestream_audio_index.json');
       if (remoteIdx) mergeRemoteState(remoteIdx);
       const merged = {
@@ -671,7 +1001,7 @@ async function syncAll(interactive) {
         });
         await writeAppDataJson('gdrivestream_audio_' + safeFileId(app.player.key) + '.json', single);
       }
-      via.push('Google Drive');
+      via.push(providerDisplayName());
     }
     app.player.lastSyncAt = Date.now();
     app.player.dirty = false;
@@ -685,12 +1015,14 @@ async function syncAll(interactive) {
 }
 
 async function fetchLatestForAudiobook(key) {
+  const canCloudSync = app.creds && app.creds.sync_progress_to_drive !== false
+    && (app.creds.auth_mode === 'oauth' || activeProvider() === 'webdav');
   try {
     if (app.lan) {
       const r = await fetch(app.lan.base + '/api/state?cloud=1&pin=' + encodeURIComponent(app.lan.pin));
       const d = await r.json();
       if (d && d.ok) mergeRemoteState(d);
-    } else if (app.creds && app.creds.auth_mode === 'oauth' && app.creds.sync_progress_to_drive !== false) {
+    } else if (canCloudSync) {
       const rem = await readAppDataJson('gdrivestream_audio_' + safeFileId(key) + '.json');
       if (rem) {
         mergeRemoteState({ items: { [key]: rem } });
@@ -706,10 +1038,19 @@ async function resolveAudioUrl(track) {
   if (app.lan) {
     return app.lan.base + '/stream?id=' + encodeURIComponent(track.id) + '&pin=' + encodeURIComponent(app.lan.pin);
   }
-  if (!app.creds) throw new Error('Connect Google Drive or Kindle first.');
-  if (app.creds.auth_mode === 'api_key') {
+  if (!app.creds) throw new Error('Connect Cloud Storage or Kindle first.');
+  const prov = activeProvider();
+  if (prov === 'gdrive' && app.creds.auth_mode === 'api_key') {
     return 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(track.id)
       + '?alt=media&supportsAllDrives=true&key=' + encodeURIComponent(app.creds.api_key || '');
+  }
+  if (prov === 'dropbox') {
+    const d = await dropboxRpc('files/get_temporary_link', { path: track.id });
+    if (d && d.link) return d.link;
+  }
+  if (prov === 'onedrive') {
+    const meta = await driveJson('https://graph.microsoft.com/v1.0/me/drive/items/' + encodeURIComponent(track.id) + '?$select=@microsoft.graph.downloadUrl');
+    if (meta && meta['@microsoft.graph.downloadUrl']) return meta['@microsoft.graph.downloadUrl'];
   }
   if ('serviceWorker' in navigator) {
     await navigator.serviceWorker.ready;
@@ -722,7 +1063,7 @@ async function resolveAudioUrl(track) {
     }
     return './gdrive-stream/' + encodeURIComponent(track.id) + '/' + encodeURIComponent(track.name || 'audio.mp3');
   }
-  throw new Error('Open the Hosted PWA or Kindle Wi-Fi URL so OAuth streaming headers can be attached.');
+  throw new Error('Open the Hosted PWA or Kindle Wi-Fi URL so authenticated streaming headers can be attached.');
 }
 
 async function loadChaptersForTrack(track) {
@@ -949,7 +1290,7 @@ function updateMediaSession() {
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: tr.name || app.player.title,
-      artist: 'Google Drive Stream',
+      artist: 'GDriveStream · ' + providerDisplayName(),
       album: app.player.title || 'Audiobook',
     });
     navigator.mediaSession.setActionHandler('play', () => togglePlay());
@@ -1033,15 +1374,17 @@ window.addEventListener('pagehide', () => { snapshotCurrentPlayback(); syncAll(f
 
 function updateConnectionPill() {
   const el = document.getElementById('conn_pill');
-  if (app.lan && app.creds) { el.textContent = 'Kindle + Drive'; el.className = 'pill ok'; }
+  const provName = providerDisplayName();
+  const provShort = provName === 'Google Drive' ? 'Drive' : provName;
+  if (app.lan && app.creds) { el.textContent = 'Kindle + ' + provShort; el.className = 'pill ok'; }
   else if (app.lan) { el.textContent = 'Kindle Wi-Fi'; el.className = 'pill ok'; }
-  else if (app.creds) { el.textContent = 'Google Drive'; el.className = 'pill ok'; }
+  else if (app.creds) { el.textContent = provName; el.className = 'pill ok'; }
   else { el.textContent = 'Pair Needed'; el.className = 'pill warn'; }
 
   const det = document.getElementById('sync_status_detail');
   const syncAge = app.player.lastSyncAt ? (Math.round((Date.now() - app.player.lastSyncAt) / 1000) + 's ago') : 'not yet this session';
   det.textContent = (app.creds || app.lan)
-    ? ('Mode: ' + (app.lan ? 'Kindle Wi-Fi + ' : '') + (app.creds ? (app.creds.auth_mode || 'oauth') : 'LAN') + ' · Last sync: ' + syncAge)
+    ? ('Mode: ' + (app.lan ? 'Kindle Wi-Fi + ' : '') + (app.creds ? provName : 'LAN') + ' · Last sync: ' + syncAge)
     : 'Not paired yet.';
 }
 
@@ -1235,7 +1578,7 @@ async function libLoad(folderId, folderName, pushStack, searchQ) {
 
 function renderLibrary() {
   const top = app.lib.stack[app.lib.stack.length - 1];
-  document.getElementById('lib_crumb').textContent = app.lib.searchQuery ? ('Search: ' + app.lib.searchQuery) : (top ? top.name : 'Google Drive');
+  document.getElementById('lib_crumb').textContent = app.lib.searchQuery ? ('Search: ' + app.lib.searchQuery) : (top ? top.name : providerDisplayName());
   document.getElementById('lib_back_btn').disabled = !app.lib.searchQuery && app.lib.stack.length <= 1;
 
   const audioTracks = app.lib.items.filter((i) => i.is_audio);
@@ -1299,11 +1642,13 @@ function libGoUp() {
 
 function libOpenQuick(which) {
   const c = app.creds || {};
+  const def = defaultRootForProvider(activeProvider());
   app.lib.stack = [];
   if (which === 'audio' && c.audio_folder_id) {
     libLoad(c.audio_folder_id, c.audio_folder_name || 'Audiobooks', true, '');
   } else {
-    libLoad(c.root_folder_id || 'root', c.root_folder_name || 'My Drive', true, '');
+    const rootId = (c.root_folder_id !== undefined && c.root_folder_id !== null) ? c.root_folder_id : def.id;
+    libLoad(rootId, c.root_folder_name || def.name, true, '');
   }
 }
 
@@ -1325,6 +1670,42 @@ function switchView(name) {
   if (name === 'continue') renderRecent();
 }
 
+function onProviderUiChange() {
+  const sel = document.getElementById('prov_sel');
+  if (!sel) return;
+  const prov = normalizeProvider(sel.value);
+  const oauthBox = document.getElementById('oauth_pkce_box');
+  const wdBox = document.getElementById('webdav_box');
+  const cidLbl = document.getElementById('cid_lbl');
+  const cidIn = document.getElementById('cid_in');
+  const csecWrap = document.getElementById('csec_wrap');
+  const startBtn = document.getElementById('btn_oauth_start');
+
+  if (prov === 'webdav') {
+    oauthBox.classList.add('hidden');
+    wdBox.classList.remove('hidden');
+  } else {
+    wdBox.classList.add('hidden');
+    oauthBox.classList.remove('hidden');
+    if (prov === 'dropbox') {
+      cidLbl.textContent = 'Dropbox App Key';
+      cidIn.placeholder = 'abc123xyz456';
+      csecWrap.classList.add('hidden');
+      startBtn.textContent = '1. Dropbox Sign-In';
+    } else if (prov === 'onedrive') {
+      cidLbl.textContent = 'Microsoft Application (Client) ID';
+      cidIn.placeholder = '00000000-0000-0000-0000-000000000000';
+      csecWrap.classList.add('hidden');
+      startBtn.textContent = '1. OneDrive Sign-In';
+    } else {
+      cidLbl.textContent = 'Google OAuth Client ID';
+      cidIn.placeholder = 'xxxx.apps.googleusercontent.com';
+      csecWrap.classList.remove('hidden');
+      startBtn.textContent = '1. Google Sign-In';
+    }
+  }
+}
+
 async function pairFromKindleUrl() {
   const raw = document.getElementById('kindle_url_in').value.trim();
   try {
@@ -1336,6 +1717,7 @@ async function pairFromKindleUrl() {
     if (!r.ok || !d.ok) throw new Error(d.error || 'Pairing failed');
     app.lan = { base, pin };
     app.creds = d.pairing;
+    app.lib.stack = [];
     saveLocalCreds();
     const st = await fetch(base + '/api/state?pin=' + encodeURIComponent(pin)).then((x) => x.json());
     if (st && st.ok) mergeRemoteState(st);
@@ -1355,15 +1737,24 @@ function handleAuthFile(inp) {
     try {
       const d = JSON.parse(r.result);
       const sec = d.installed || d.web || d;
-      if (d.refresh_token) {
+      const prov = normalizeProvider(d.provider || 'gdrive');
+      const def = defaultRootForProvider(prov);
+      if (d.refresh_token || d.webdav_url || d.api_key) {
         app.creds = {
-          auth_mode: d.auth_mode || 'oauth',
+          provider: prov,
+          auth_mode: prov === 'webdav' ? 'webdav' : (d.auth_mode || 'oauth'),
           client_id: sec.client_id || d.client_id || '',
           client_secret: sec.client_secret || d.client_secret || '',
-          refresh_token: d.refresh_token,
-          root_folder_id: d.root_folder_id || 'root',
+          refresh_token: d.refresh_token || '',
+          api_key: d.api_key || '',
+          webdav_url: d.webdav_url || '',
+          webdav_username: d.webdav_username || '',
+          webdav_password: d.webdav_password || '',
+          root_folder_id: (d.root_folder_id !== undefined && d.root_folder_id !== null) ? d.root_folder_id : def.id,
+          root_folder_name: d.root_folder_name || def.name,
           sync_progress_to_drive: d.sync_progress_to_drive !== false,
         };
+        app.lib.stack = [];
         saveLocalCreds();
         updateConnectionPill();
         syncAll(true);
@@ -1371,7 +1762,7 @@ function handleAuthFile(inp) {
       } else if (sec.client_id) {
         document.getElementById('cid_in').value = sec.client_id;
         document.getElementById('csec_in').value = sec.client_secret || '';
-        notify('Loaded OAuth client ID! Tap "1. Google Sign-In" to authorize.');
+        notify('Loaded OAuth client ID! Tap "1. Sign-In" to authorize.');
       }
     } catch (e) { notify('Invalid JSON: ' + e.message, true); }
   };
@@ -1379,30 +1770,55 @@ function handleAuthFile(inp) {
 }
 
 async function startPhoneOAuth() {
+  const prov = normalizeProvider((document.getElementById('prov_sel') || {}).value);
   const cid = document.getElementById('cid_in').value.trim();
-  if (!cid) { notify('Enter OAuth Client ID or load client_secret_*.json first.', true); return; }
+  if (!cid) { notify('Enter Client ID / App Key first.', true); return; }
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
   app.oauthVerifier = '';
+  app.oauthProvider = prov;
   for (let i = 0; i < 64; i++) app.oauthVerifier += chars.charAt(Math.floor(Math.random() * chars.length));
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(app.oauthVerifier));
   const chal = btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
-    client_id: cid,
-    redirect_uri: 'http://127.0.0.1:1/callback',
-    response_type: 'code',
-    scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata',
-    access_type: 'offline',
-    prompt: 'consent',
-    code_challenge: chal,
-    code_challenge_method: 'S256',
-  }).toString();
+  let url;
+  if (prov === 'dropbox') {
+    url = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({
+      client_id: cid,
+      redirect_uri: 'http://127.0.0.1:1/callback',
+      response_type: 'code',
+      token_access_type: 'offline',
+      code_challenge: chal,
+      code_challenge_method: 'S256',
+    }).toString();
+  } else if (prov === 'onedrive') {
+    url = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?' + new URLSearchParams({
+      client_id: cid,
+      redirect_uri: 'http://127.0.0.1:1/callback',
+      response_type: 'code',
+      scope: 'Files.Read Files.ReadWrite.AppFolder offline_access',
+      response_mode: 'query',
+      code_challenge: chal,
+      code_challenge_method: 'S256',
+    }).toString();
+  } else {
+    url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: cid,
+      redirect_uri: 'http://127.0.0.1:1/callback',
+      response_type: 'code',
+      scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata',
+      access_type: 'offline',
+      prompt: 'consent',
+      code_challenge: chal,
+      code_challenge_method: 'S256',
+    }).toString();
+  }
   window.open(url, '_blank');
-  notify('Approve in Google, then paste the redirected 127.0.0.1 URL and tap "2. Complete Sign-In".');
+  notify('Approve in ' + providerDisplayName(prov) + ', then paste the redirected 127.0.0.1 URL and tap "2. Complete Sign-In".');
 }
 
 async function finishPhoneOAuth() {
+  const prov = normalizeProvider(app.oauthProvider || ((document.getElementById('prov_sel') || {}).value));
   const cid = document.getElementById('cid_in').value.trim();
-  const csec = document.getElementById('csec_in').value.trim();
+  const csec = prov === 'onedrive' ? '' : document.getElementById('csec_in').value.trim();
   const raw = document.getElementById('cb_url_in').value.trim();
   const m = raw.match(/[?&]code=([^&]+)/);
   const code = m ? decodeURIComponent(m[1]) : raw;
@@ -1413,17 +1829,20 @@ async function finishPhoneOAuth() {
       grant_type: 'authorization_code', redirect_uri: 'http://127.0.0.1:1/callback',
     });
     if (csec) params.set('client_secret', csec);
-    const res = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params.toString(),
+    const res = await fetch(tokenEndpoint(prov), {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: params.toString(),
     });
     const tok = await res.json();
     if (!res.ok || !tok.refresh_token) throw new Error(tok.error_description || tok.error || 'No refresh_token returned');
+    const def = defaultRootForProvider(prov);
     app.creds = {
+      provider: prov,
       auth_mode: 'oauth', client_id: cid, client_secret: csec,
-      refresh_token: tok.refresh_token, access_token: tok.access_token,
+      refresh_token: tok.refresh_token, access_token: tok.access_token || '',
       token_expires_at: Math.floor(Date.now() / 1000) + Math.max(60, (Number(tok.expires_in) || 3600) - 60),
-      root_folder_id: 'root', sync_progress_to_drive: true,
+      root_folder_id: def.id, root_folder_name: def.name, sync_progress_to_drive: true,
     };
+    app.lib.stack = [];
     saveLocalCreds();
     updateConnectionPill();
     await syncAll(true);
@@ -1431,8 +1850,43 @@ async function finishPhoneOAuth() {
   } catch (e) { notify('Sign-in failed: ' + e.message, true); }
 }
 
+async function connectWebDav() {
+  const url = (document.getElementById('wd_url_in').value || '').trim().replace(/\/+$/, '');
+  const user = (document.getElementById('wd_user_in').value || '').trim();
+  const pass = document.getElementById('wd_pass_in').value || '';
+  const rootRaw = (document.getElementById('wd_root_in').value || '/').trim() || '/';
+  const rootPath = rootRaw.startsWith('/') ? rootRaw : ('/' + rootRaw);
+  if (!/^https?:\/\//i.test(url)) {
+    notify('Enter a full WebDAV URL starting with https:// or http://', true);
+    return;
+  }
+  const prevCreds = app.creds;
+  app.creds = {
+    provider: 'webdav',
+    auth_mode: 'webdav',
+    webdav_url: url,
+    webdav_username: user,
+    webdav_password: pass,
+    root_folder_id: rootPath,
+    root_folder_name: rootPath === '/' ? 'WebDAV' : rootPath.split('/').pop(),
+    sync_progress_to_drive: true,
+  };
+  try {
+    notify('Testing WebDAV connection…');
+    await listFolder(rootPath, '');
+    app.lib.stack = [];
+    saveLocalCreds();
+    updateConnectionPill();
+    await syncAll(true);
+    switchView('continue');
+  } catch (e) {
+    app.creds = prevCreds;
+    notify('WebDAV failed: ' + e.message, true);
+  }
+}
+
 function resetPairing() {
-  app.creds = null; app.lan = null;
+  app.creds = null; app.lan = null; app.lib.stack = [];
   saveLocalCreds();
   updateConnectionPill();
   notify('Cleared phone credentials.');
@@ -1465,11 +1919,11 @@ function resetPairing() {
     try {
       const jsonStr = b64UrlDecodeUtf8(location.hash.slice(6));
       const paired = JSON.parse(jsonStr);
-      if (paired && (paired.refresh_token || paired.api_key)) {
+      if (paired && (paired.refresh_token || paired.api_key || paired.webdav_url)) {
         app.creds = paired;
         saveLocalCreds();
         history.replaceState(null, '', location.pathname + location.search);
-        notify('Phone paired with your Kindle Drive account!');
+        notify('Phone paired with your Kindle ' + providerDisplayName(paired.provider) + ' account!');
       }
     } catch (e) { notify('Invalid pairing QR payload: ' + e.message, true); }
   }
@@ -1485,6 +1939,11 @@ function resetPairing() {
       document.getElementById('pwa_promo_link').href = b.pwa_url;
     }
   }
+
+  if (app.creds && app.creds.provider && document.getElementById('prov_sel')) {
+    document.getElementById('prov_sel').value = normalizeProvider(app.creds.provider);
+  }
+  onProviderUiChange();
 
   updateConnectionPill();
   renderRecent();

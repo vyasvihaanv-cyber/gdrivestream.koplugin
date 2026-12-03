@@ -237,8 +237,9 @@ fun ContinueScreen(
                     color = GdsColors.TextPrimary,
                 )
                 Spacer(Modifier.height(6.dp))
+                val provLabel = ui.creds?.providerDisplayName() ?: "cloud"
                 Text(
-                    text = "Pick an audiobook from your Google Drive library, or link your Kindle to sync playback position automatically.",
+                    text = "Pick an audiobook from your $provLabel library, or link your Kindle to sync playback position automatically.",
                     color = GdsColors.TextMuted,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -251,7 +252,7 @@ fun ContinueScreen(
                 ) {
                     Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Browse Google Drive Library", fontWeight = FontWeight.Bold)
+                    Text("Browse ${ui.creds?.providerDisplayName() ?: "Cloud"} Library", fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -107,6 +107,8 @@ In your GitHub repository go to **Settings -> Secrets and variables -> Actions**
 ### Variables (`Variables` tab -> New repository variable)
 - `GDS_WEB_CLIENT_ID` = *(Web Client ID from Step 3)*
 - `GDS_TOKEN_PROXY_URL` = *(Cloudflare Worker URL from Step 4)*
+- `GDS_DROPBOX_APP_KEY` = *(Optional — Dropbox App Key with `http://127.0.0.1` redirect URI for 1-tap Dropbox login)*
+- `GDS_ONEDRIVE_CLIENT_ID` = *(Optional — Microsoft Entra Application (client) ID with Mobile & desktop `http://127.0.0.1` redirect URI for 1-tap OneDrive login)*
 
 ### Secrets (`Secrets` tab -> New repository secret)
 - `GDS_KEYSTORE_BASE64` = *(Base64 text from Step 2)*

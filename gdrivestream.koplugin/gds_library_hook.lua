@@ -130,7 +130,22 @@ function LibraryHook.buildVirtualFolders(config)
     local out = {}
     local active_pid = config.getActiveProfileId and config:getActiveProfileId() or ""
 
-    local function formatMandatory(base_label, prof_id)
+    local function providerShort(prof_id)
+        local pid = (prof_id and prof_id ~= "") and prof_id or active_pid
+        local prov_name = "Google Drive"
+        if config.getProfile and pid ~= "" then
+            local p = config:getProfile(pid)
+            if p and p.provider and config.getProviderDisplayName then
+                prov_name = config:getProviderDisplayName(p.provider)
+            end
+        elseif config.getProviderDisplayName then
+            prov_name = config:getProviderDisplayName()
+        end
+        return (prov_name == "Google Drive") and "Drive" or prov_name
+    end
+
+    local function formatMandatory(suffix, prof_id)
+        local base_label = providerShort(prof_id) .. " · " .. suffix
         if prof_id and prof_id ~= "" and prof_id ~= active_pid and config.getProfile then
             local p = config:getProfile(prof_id)
             if p and p.name and p.name ~= "" then
@@ -139,6 +154,9 @@ function LibraryHook.buildVirtualFolders(config)
         end
         return base_label
     end
+
+    local active_prov_name = config.getProviderDisplayName and config:getProviderDisplayName() or "Google Drive"
+    local active_short = (active_prov_name == "Google Drive") and "Drive" or active_prov_name
 
     if not config:get("library_books_hidden") then
         local books = config:getLibraryFolder("books")
@@ -152,7 +170,7 @@ function LibraryHook.buildVirtualFolders(config)
                     size = 0,
                 },
                 bidi_wrap_func = bidi_dir,
-                mandatory = formatMandatory(_("Drive · Books"), books.profile_id),
+                mandatory = formatMandatory(_("Books"), books.profile_id),
                 _gds_library_kind = "books",
                 _gds_folder_id = books.id,
                 _gds_folder_name = books.name,
@@ -160,7 +178,7 @@ function LibraryHook.buildVirtualFolders(config)
             })
         else
             table.insert(out, {
-                text = "Google Drive Books/",
+                text = active_prov_name .. " Books/",
                 path = "gdrivestream://books/pick",
                 attr = {
                     mode = "directory",
@@ -168,10 +186,10 @@ function LibraryHook.buildVirtualFolders(config)
                     size = 0,
                 },
                 bidi_wrap_func = bidi_dir,
-                mandatory = _("Drive · Tap to pick"),
+                mandatory = active_short .. " · " .. _("Tap to pick"),
                 _gds_library_kind = "books",
                 _gds_folder_id = "",
-                _gds_folder_name = "Google Drive Books",
+                _gds_folder_name = active_prov_name .. " Books",
                 _gds_profile_id = "",
             })
         end
@@ -189,7 +207,7 @@ function LibraryHook.buildVirtualFolders(config)
                     size = 0,
                 },
                 bidi_wrap_func = bidi_dir,
-                mandatory = formatMandatory(_("Drive · Audio"), audio.profile_id),
+                mandatory = formatMandatory(_("Audio"), audio.profile_id),
                 _gds_library_kind = "audiobooks",
                 _gds_folder_id = audio.id,
                 _gds_folder_name = audio.name,
@@ -197,7 +215,7 @@ function LibraryHook.buildVirtualFolders(config)
             })
         else
             table.insert(out, {
-                text = "Google Drive Audiobooks/",
+                text = active_prov_name .. " Audiobooks/",
                 path = "gdrivestream://audiobooks/pick",
                 attr = {
                     mode = "directory",
@@ -205,10 +223,10 @@ function LibraryHook.buildVirtualFolders(config)
                     size = 0,
                 },
                 bidi_wrap_func = bidi_dir,
-                mandatory = _("Drive · Tap to pick"),
+                mandatory = active_short .. " · " .. _("Tap to pick"),
                 _gds_library_kind = "audiobooks",
                 _gds_folder_id = "",
-                _gds_folder_name = "Google Drive Audiobooks",
+                _gds_folder_name = active_prov_name .. " Audiobooks",
                 _gds_profile_id = "",
             })
         end
