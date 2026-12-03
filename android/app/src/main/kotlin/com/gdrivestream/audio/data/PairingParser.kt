@@ -10,7 +10,11 @@ import java.util.Base64
 sealed class ParsedQrOrUrl {
     data class KindleLan(val baseUrl: String, val pin: String) : ParsedQrOrUrl()
     data class DirectCreds(val creds: DriveCreds) : ParsedQrOrUrl()
-    data class ClientSecretOnly(val clientId: String, val clientSecret: String) : ParsedQrOrUrl()
+    data class ClientSecretOnly(
+        val clientId: String,
+        val clientSecret: String,
+        val clientType: String = "installed", // "web" or "installed"
+    ) : ParsedQrOrUrl()
 }
 
 object PairingParser {
@@ -79,7 +83,8 @@ object PairingParser {
             return ParsedQrOrUrl.DirectCreds(creds)
         }
         if (creds.clientId.isNotBlank()) {
-            return ParsedQrOrUrl.ClientSecretOnly(creds.clientId, creds.clientSecret)
+            val clientType = if (obj.has("web") && !obj.has("installed")) "web" else "installed"
+            return ParsedQrOrUrl.ClientSecretOnly(creds.clientId, creds.clientSecret, clientType)
         }
         return null
     }

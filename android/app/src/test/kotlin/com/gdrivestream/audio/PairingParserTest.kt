@@ -51,6 +51,12 @@ class PairingParserTest {
         val cs = res as ParsedQrOrUrl.ClientSecretOnly
         assertEquals("cid.apps", cs.clientId)
         assertEquals("sec-9", cs.clientSecret)
+        assertEquals("installed", cs.clientType)
+
+        val webSecretJson = """{"web":{"client_id":"wcid.apps","client_secret":"wsec-9"}}"""
+        val wres = PairingParser.parseJsonString(webSecretJson)
+        assertTrue(wres is ParsedQrOrUrl.ClientSecretOnly)
+        assertEquals("web", (wres as ParsedQrOrUrl.ClientSecretOnly).clientType)
     }
 
     @Test

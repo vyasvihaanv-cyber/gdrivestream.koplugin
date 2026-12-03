@@ -212,6 +212,52 @@ class DriveApiClient(
         }
     }
 
+    /** Exchanges the one-time serverAuthCode returned by Play Services AuthorizationClient for a permanent refresh_token. */
+    suspend fun exchangeServerAuthCode(
+        webClientId: String,
+        webClientSecret: String,
+        serverAuthCode: String,
+    ): DriveCreds = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder()
+            .add("client_id", webClientId)
+            .add("code", serverAuthCode)
+            .add("grant_type", "authorization_code")
+            .apply {
+                if (webClientSecret.isNotBlank()) add("client_secret", webClientSecret)
+            }
+            .build()
+        val req = Request.Builder()
+            .url("https://oauth2.googleapis.com/token")
+            .post(form)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            val tok = runCatching { JSONObject(raw) }.getOrNull()
+            val refresh = tok?.optString("refresh_token", "").orEmpty()
+            val access = tok?.optString("access_token", "").orEmpty()
+            if (!resp.isSuccessful || tok == null || (refresh.isBlank() && access.isBlank())) {
+                val msg = tok?.optString("error_description")?.ifBlank { tok.optString("error") }
+                    ?: "Google serverAuthCode exchange failed (HTTP ${resp.code})"
+                throw IOException(msg)
+            }
+            if (refresh.isBlank()) {
+                throw IOException("Google did not return a refresh_token. Try signing in again or check your Web Client Secret.")
+            }
+            val now = System.currentTimeMillis() / 1000L
+            DriveCreds(
+                authMode = "oauth",
+                clientId = webClientId,
+                clientSecret = webClientSecret,
+                refreshToken = refresh,
+                accessToken = access,
+                tokenExpiresAt = now + maxOf(60L, tok.optLong("expires_in", 3600L) - 60L),
+                rootFolderId = "root",
+                rootFolderName = "My Drive",
+                syncProgressToDrive = true,
+            )
+        }
+    }
+
     private fun executeDriveJson(url: String): JSONObject {
         val text = executeDriveRequest(url, method = "GET", body = null)
         return if (text.isBlank()) JSONObject() else JSONObject(text)

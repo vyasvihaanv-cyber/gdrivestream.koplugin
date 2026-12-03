@@ -15,7 +15,24 @@ android {
         versionCode = 1
         versionName = "1.9.0"
 
+        val webCid = (project.findProperty("GDS_WEB_CLIENT_ID") as String?) ?: System.getenv("GDS_WEB_CLIENT_ID") ?: ""
+        val webSec = (project.findProperty("GDS_WEB_CLIENT_SECRET") as String?) ?: System.getenv("GDS_WEB_CLIENT_SECRET") ?: ""
+        buildConfigField("String", "GDS_DEFAULT_WEB_CLIENT_ID", "\"${webCid.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "GDS_DEFAULT_WEB_CLIENT_SECRET", "\"${webSec.replace("\"", "\\\"")}\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("releaseOptional") {
+            val ksPath = (project.findProperty("GDS_KEYSTORE_PATH") as String?) ?: System.getenv("GDS_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = (project.findProperty("GDS_KEYSTORE_PASS") as String?) ?: System.getenv("GDS_KEYSTORE_PASS") ?: ""
+                keyAlias = (project.findProperty("GDS_KEY_ALIAS") as String?) ?: System.getenv("GDS_KEY_ALIAS") ?: ""
+                keyPassword = (project.findProperty("GDS_KEY_PASS") as String?) ?: System.getenv("GDS_KEY_PASS") ?: ""
+            }
+        }
     }
 
     buildTypes {
@@ -26,7 +43,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            val relOpt = signingConfigs.getByName("releaseOptional")
+            signingConfig = if (relOpt.storeFile != null) relOpt else signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false
@@ -74,6 +92,7 @@ dependencies {
     implementation("androidx.media3:media3-session:1.5.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.0")
 
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 

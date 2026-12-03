@@ -1,6 +1,7 @@
 package com.gdrivestream.audio.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -9,6 +10,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
@@ -46,6 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
@@ -70,6 +75,63 @@ class MainActivity : ComponentActivity() {
 
                 val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
                     if (uri != null) vm.importAuthJsonUri(uri)
+                }
+
+                val googleAuthLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.StartIntentSenderForResult()
+                ) { res ->
+                    if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+                        runCatching {
+                            val authResult = Identity.getAuthorizationClient(this@MainActivity)
+                                .getAuthorizationResultFromIntent(res.data)
+                            vm.handleNativeGoogleAuthResult(
+                                serverAuthCode = authResult.serverAuthCode,
+                                accessToken = authResult.accessToken,
+                            )
+                        }.onFailure { e ->
+                            vm.showBanner("Google Sign-In failed: ${e.message}", isError = true)
+                        }
+                    } else {
+                        vm.showBanner("Google Sign-In cancelled.", isError = true)
+                    }
+                }
+
+                fun launchNativeGoogleAccountPicker(webClientId: String) {
+                    val req = AuthorizationRequest.builder()
+                        .setRequestedScopes(
+                            listOf(
+                                Scope("https://www.googleapis.com/auth/drive.readonly"),
+                                Scope("https://www.googleapis.com/auth/drive.appdata"),
+                            )
+                        )
+                        .requestOfflineAccess(webClientId, true)
+                        .build()
+
+                    Identity.getAuthorizationClient(this@MainActivity)
+                        .authorize(req)
+                        .addOnSuccessListener { result ->
+                            if (result.hasResolution()) {
+                                val pi = result.pendingIntent
+                                if (pi != null) {
+                                    googleAuthLauncher.launch(
+                                        IntentSenderRequest.Builder(pi.intentSender).build()
+                                    )
+                                } else {
+                                    vm.showBanner("Google Sign-In resolution intent unavailable.", isError = true)
+                                }
+                            } else {
+                                vm.handleNativeGoogleAuthResult(
+                                    serverAuthCode = result.serverAuthCode,
+                                    accessToken = result.accessToken,
+                                )
+                            }
+                        }
+                        .addOnFailureListener { e ->
+                            vm.showBanner(
+                                "Google account picker error (verify Android Client SHA-1 & Web Client ID): ${e.localizedMessage}",
+                                isError = true,
+                            )
+                        }
                 }
 
                 Scaffold(
@@ -163,10 +225,13 @@ class MainActivity : ComponentActivity() {
                                 MainTab.SETTINGS -> SettingsScreen(
                                     ui = ui,
                                     vm = vm,
+                                    onNativeGoogleSignIn = {
+                                        launchNativeGoogleAccountPicker(ui.webClientIdInput.trim())
+                                    },
                                     onScanQr = {
                                         val opts = ScanOptions().apply {
                                             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                            setPrompt("Scan Kindle Phone Companion QR Code")
+                                            setPrompt("Scan Kindle Setup or Companion QR Code")
                                             setBeepEnabled(false)
                                             setOrientationLocked(false)
                                         }

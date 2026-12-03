@@ -58,10 +58,13 @@ Google's TV/Device OAuth flow does not permit reading existing Drive files, so y
       - Select **External** → fill app name & support email.
       - Under **Test users**, add your own Google account email (required while the app is in Testing mode).
    4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
-      - Choose **Desktop app**, click **Create**, and download the `client_secret_*.json` file.
+      - **For Android App Native Account Picker (`Log in with Google` popup):**
+        1. Create an **Android** OAuth client with Package Name `com.gdrivestream.audio` and the APK SHA-1 shown inside the app's **OAuth Setup** box (`F7:BA:BD:A6:8C:95:6E:D1:F1:0A:6B:67:D4:98:30:D9:77:92:83:90` for [`dist/GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/GDriveStream-Audio.apk)).
+        2. Create a **Web application** OAuth client in the same project (so the app can exchange Play Services auth codes for an offline `refresh_token` for your Kindle) and load/paste its `client_id` & `client_secret` once under **OAuth Setup**.
+      - **For Classic Browser / Desktop / Python (`gdrive_auth.py`):** choose **Desktop app**, click **Create**, and download `client_secret_*.json`.
 2. **Sign in & Link to Your Kindle (3 Options):**
    - **Option 1 — Android App Phone-First Link (Fastest, Same Wi-Fi):**
-     1. Open **GDriveStream Audio** ([`dist/GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/GDriveStream-Audio.apk)) on your phone, load your `client_secret_*.json` (or enter OAuth Client ID), and tap **Sign in with Google** (or use **Shared Folder (API Key)**).
+     1. Open **GDriveStream Audio** ([`dist/GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/GDriveStream-Audio.apk)) on your phone and tap **Log in with Google** (opens Android's native account-chooser popup for device accounts once Web+Android OAuth is configured, or use **Browser OAuth** / **API Key**).
      2. On your Kindle, open **Tools → Google Drive Stream → Link via Phone App or Browser (Wi-Fi + QR)** and tap **Show Setup QR (Phone App or Camera)**.
      3. In the phone app under **Step 2 · Link Your Kindle (QR)**, tap **Scan Kindle QR to Give Drive Access** — your Kindle immediately receives Google Drive access and opens your Drive.
    - **Option 2 — Classic Phone / PC Browser Portal (No App or Python required):**

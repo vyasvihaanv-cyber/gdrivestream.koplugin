@@ -88,7 +88,10 @@ data class MainUiState(
     val libSearchQuery: String = "",
     val libItems: List<DriveItem> = emptyList(),
     // Settings / OAuth / Phone-First Linking fields
-    val authModeTab: String = "oauth", // "oauth" or "api_key"
+    val authModeTab: String = "native_google", // "native_google", "oauth" (browser), or "api_key"
+    val webClientIdInput: String = "",
+    val webClientSecretInput: String = "",
+    val apkSha1: String = "",
     val clientIdInput: String = "",
     val clientSecretInput: String = "",
     val apiKeyInput: String = "",
@@ -159,15 +162,24 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
 
     init {
         val hasConn = app.currentCreds != null || app.currentLan != null
+        val oauthCfg = app.prefsStore.loadOAuthAppConfig()
+        val sha1 = ApkSignatureHelper.getSigningSha1(app)
+        val initialTab = when (app.currentCreds?.authMode) {
+            "api_key" -> "api_key"
+            else -> if (oauthCfg.webClientId.isNotBlank() || oauthCfg.desktopClientId.isBlank()) "native_google" else "oauth"
+        }
         _uiState.update {
             it.copy(
                 creds = app.currentCreds,
                 lan = app.currentLan,
                 prefs = app.currentUserPrefs,
                 activeTab = if (hasConn) MainTab.CONTINUE else MainTab.SETTINGS,
-                authModeTab = app.currentCreds?.authMode ?: "oauth",
-                clientIdInput = app.currentCreds?.clientId.orEmpty(),
-                clientSecretInput = app.currentCreds?.clientSecret.orEmpty(),
+                authModeTab = initialTab,
+                webClientIdInput = oauthCfg.webClientId,
+                webClientSecretInput = oauthCfg.webClientSecret,
+                apkSha1 = sha1,
+                clientIdInput = app.currentCreds?.clientId?.ifBlank { oauthCfg.desktopClientId } ?: oauthCfg.desktopClientId,
+                clientSecretInput = app.currentCreds?.clientSecret?.ifBlank { oauthCfg.desktopClientSecret } ?: oauthCfg.desktopClientSecret,
                 apiKeyInput = app.currentCreds?.apiKey.orEmpty(),
                 folderUrlInput = app.currentCreds?.rootFolderId ?: "root",
             )
@@ -330,14 +342,27 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 syncAll(interactive = true)
             }
             is ParsedQrOrUrl.ClientSecretOnly -> {
-                _uiState.update {
-                    it.copy(
-                        authModeTab = "oauth",
-                        clientIdInput = parsed.clientId,
-                        clientSecretInput = parsed.clientSecret,
-                    )
+                if (parsed.clientType == "web") {
+                    _uiState.update {
+                        it.copy(
+                            authModeTab = "native_google",
+                            webClientIdInput = parsed.clientId,
+                            webClientSecretInput = parsed.clientSecret,
+                        )
+                    }
+                    persistCurrentOAuthAppConfig()
+                    showBanner("Loaded Web OAuth Client! Tap \"Log in with Google\" to pick your device account.")
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            authModeTab = "oauth",
+                            clientIdInput = parsed.clientId,
+                            clientSecretInput = parsed.clientSecret,
+                        )
+                    }
+                    persistCurrentOAuthAppConfig()
+                    showBanner("Loaded Desktop OAuth Client ID! Tap \"Log in via Browser\" below.")
                 }
-                showBanner("Loaded OAuth Client ID! Tap \"Sign in with Google\" below.")
             }
             null -> showBanner("Unrecognized QR code, URL, or JSON.", isError = true)
         }
@@ -419,8 +444,22 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    private fun persistCurrentOAuthAppConfig() {
+        val st = _uiState.value
+        app.prefsStore.saveOAuthAppConfig(
+            com.gdrivestream.audio.data.OAuthAppConfig(
+                webClientId = st.webClientIdInput,
+                webClientSecret = st.webClientSecretInput,
+                desktopClientId = st.clientIdInput,
+                desktopClientSecret = st.clientSecretInput,
+            )
+        )
+    }
+
     fun updateOAuthInputs(
         authModeTab: String? = null,
+        webClientId: String? = null,
+        webClientSecret: String? = null,
         clientId: String? = null,
         clientSecret: String? = null,
         apiKey: String? = null,
@@ -431,6 +470,8 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         _uiState.update { st ->
             st.copy(
                 authModeTab = authModeTab ?: st.authModeTab,
+                webClientIdInput = webClientId ?: st.webClientIdInput,
+                webClientSecretInput = webClientSecret ?: st.webClientSecretInput,
                 clientIdInput = clientId ?: st.clientIdInput,
                 clientSecretInput = clientSecret ?: st.clientSecretInput,
                 apiKeyInput = apiKey ?: st.apiKeyInput,
@@ -438,6 +479,57 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 lanUrlInput = lanUrl ?: st.lanUrlInput,
                 callbackUrlInput = callbackUrl ?: st.callbackUrlInput,
             )
+        }
+        if (webClientId != null || webClientSecret != null || clientId != null || clientSecret != null) {
+            persistCurrentOAuthAppConfig()
+        }
+    }
+
+    fun handleNativeGoogleAuthResult(serverAuthCode: String?, accessToken: String?) {
+        val webCid = _uiState.value.webClientIdInput.trim()
+        val webSec = _uiState.value.webClientSecretInput.trim()
+        val folderId = PairingParser.parseDriveFolderId(_uiState.value.folderUrlInput) ?: "root"
+
+        viewModelScope.launch {
+            if (!serverAuthCode.isNullOrBlank()) {
+                runCatching {
+                    val baseCreds = app.driveApi.exchangeServerAuthCode(
+                        webClientId = webCid,
+                        webClientSecret = webSec,
+                        serverAuthCode = serverAuthCode,
+                    )
+                    val creds = baseCreds.copy(
+                        rootFolderId = folderId,
+                        rootFolderName = if (folderId == "root") "My Drive" else "Linked Folder",
+                    )
+                    app.setCreds(creds)
+                    persistCurrentOAuthAppConfig()
+                    _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
+                    rebuildStateLists()
+                    showBanner("Signed in with Google! Now scan your Kindle Setup QR in Step 2 to link Kindle.")
+                    syncAll(interactive = false)
+                }.onFailure { e ->
+                    showBanner("Google Sign-In token exchange failed: ${e.message}", isError = true)
+                }
+            } else if (!accessToken.isNullOrBlank()) {
+                val now = System.currentTimeMillis() / 1000L
+                val creds = DriveCreds(
+                    authMode = "oauth",
+                    clientId = webCid,
+                    clientSecret = webSec,
+                    accessToken = accessToken,
+                    tokenExpiresAt = now + 3300L,
+                    rootFolderId = folderId,
+                    rootFolderName = if (folderId == "root") "My Drive" else "Linked Folder",
+                    syncProgressToDrive = true,
+                )
+                app.setCreds(creds)
+                _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
+                rebuildStateLists()
+                showBanner("Signed in (short-lived token). Add Web Client Secret for offline Kindle refresh.")
+            } else {
+                showBanner("Google did not return an authorization code.", isError = true)
+            }
         }
     }
 

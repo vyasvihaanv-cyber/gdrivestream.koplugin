@@ -1,11 +1,19 @@
 package com.gdrivestream.audio.data
 
 import android.content.Context
+import com.gdrivestream.audio.BuildConfig
 import com.gdrivestream.audio.model.DriveCreds
 import com.gdrivestream.audio.model.LanConfig
 import com.gdrivestream.audio.model.SyncState
 import com.gdrivestream.audio.model.UserPrefs
 import org.json.JSONObject
+
+data class OAuthAppConfig(
+    val webClientId: String = BuildConfig.GDS_DEFAULT_WEB_CLIENT_ID,
+    val webClientSecret: String = BuildConfig.GDS_DEFAULT_WEB_CLIENT_SECRET,
+    val desktopClientId: String = "",
+    val desktopClientSecret: String = "",
+)
 
 class PrefsStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
@@ -55,6 +63,22 @@ class PrefsStore(context: Context) {
             .apply()
     }
 
+    fun loadOAuthAppConfig(): OAuthAppConfig = OAuthAppConfig(
+        webClientId = prefs.getString(KEY_WEB_CID, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_WEB_CLIENT_ID },
+        webClientSecret = prefs.getString(KEY_WEB_CSEC, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_WEB_CLIENT_SECRET },
+        desktopClientId = prefs.getString(KEY_DESK_CID, null).orEmpty(),
+        desktopClientSecret = prefs.getString(KEY_DESK_CSEC, null).orEmpty(),
+    )
+
+    fun saveOAuthAppConfig(cfg: OAuthAppConfig) {
+        prefs.edit()
+            .putString(KEY_WEB_CID, cfg.webClientId.trim())
+            .putString(KEY_WEB_CSEC, cfg.webClientSecret.trim())
+            .putString(KEY_DESK_CID, cfg.desktopClientId.trim())
+            .putString(KEY_DESK_CSEC, cfg.desktopClientSecret.trim())
+            .apply()
+    }
+
     companion object {
         private const val PREF_FILE = "gdrivestream_audio_store"
         private const val KEY_CREDS = "creds_v1"
@@ -62,5 +86,9 @@ class PrefsStore(context: Context) {
         private const val KEY_STATE = "state_v1"
         private const val KEY_SKIP_SECONDS = "pref_skip_sec"
         private const val KEY_SMART_REWIND = "pref_smart_rewind"
+        private const val KEY_WEB_CID = "oauth_web_cid"
+        private const val KEY_WEB_CSEC = "oauth_web_csec"
+        private const val KEY_DESK_CID = "oauth_desk_cid"
+        private const val KEY_DESK_CSEC = "oauth_desk_csec"
     }
 }
