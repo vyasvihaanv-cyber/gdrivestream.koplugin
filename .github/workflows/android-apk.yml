@@ -27,10 +27,13 @@ jobs:
           gradle-version: '8.8'
 
       - name: Decode optional release keystore
-        if: ${{ secrets.GDS_KEYSTORE_BASE64 != '' }}
+        env:
+          GDS_KEYSTORE_BASE64: ${{ secrets.GDS_KEYSTORE_BASE64 }}
         run: |
-          echo "${{ secrets.GDS_KEYSTORE_BASE64 }}" | base64 --decode > "${{ runner.temp }}/release.jks"
-          echo "GDS_KEYSTORE_PATH=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+          if [ -n "$GDS_KEYSTORE_BASE64" ]; then
+            printf '%s' "$GDS_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${{ runner.temp }}/release.jks"
+            echo "GDS_KEYSTORE_PATH=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Run unit tests & build APK
         working-directory: android
