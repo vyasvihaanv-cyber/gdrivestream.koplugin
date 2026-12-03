@@ -67,7 +67,9 @@ class PrefsStore(context: Context) {
     fun loadOAuthAppConfig(): OAuthAppConfig = OAuthAppConfig(
         webClientId = prefs.getString(KEY_WEB_CID, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_WEB_CLIENT_ID },
         webClientSecret = prefs.getString(KEY_WEB_CSEC, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_WEB_CLIENT_SECRET },
-        tokenProxyUrl = prefs.getString(KEY_PROXY_URL, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_TOKEN_PROXY_URL },
+        tokenProxyUrl = DriveCreds.normalizeProxyUrl(
+            prefs.getString(KEY_PROXY_URL, null).orEmpty().ifBlank { BuildConfig.GDS_DEFAULT_TOKEN_PROXY_URL }
+        ),
         desktopClientId = prefs.getString(KEY_DESK_CID, null).orEmpty(),
         desktopClientSecret = prefs.getString(KEY_DESK_CSEC, null).orEmpty(),
     )
@@ -76,7 +78,7 @@ class PrefsStore(context: Context) {
         prefs.edit()
             .putString(KEY_WEB_CID, cfg.webClientId.trim())
             .putString(KEY_WEB_CSEC, cfg.webClientSecret.trim())
-            .putString(KEY_PROXY_URL, cfg.tokenProxyUrl.trim())
+            .putString(KEY_PROXY_URL, DriveCreds.normalizeProxyUrl(cfg.tokenProxyUrl))
             .putString(KEY_DESK_CID, cfg.desktopClientId.trim())
             .putString(KEY_DESK_CSEC, cfg.desktopClientSecret.trim())
             .apply()

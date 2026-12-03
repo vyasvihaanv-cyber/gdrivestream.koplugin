@@ -40,14 +40,15 @@ class DriveApiClient(
             if ((c.clientId.isBlank() && c.tokenProxyUrl.isBlank()) || c.refreshToken.isBlank()) {
                 throw IOException("Missing Google OAuth refresh token.")
             }
-            val req = if (c.tokenProxyUrl.isNotBlank()) {
+            val proxyUrl = DriveCreds.normalizeProxyUrl(c.tokenProxyUrl)
+            val req = if (proxyUrl.isNotBlank()) {
                 val payload = JSONObject().apply {
                     put("action", "refresh")
                     put("refresh_token", c.refreshToken)
                     if (c.clientId.isNotBlank()) put("client_id", c.clientId)
                 }
                 Request.Builder()
-                    .url(c.tokenProxyUrl)
+                    .url(proxyUrl)
                     .post(payload.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
                     .build()
             } else {
@@ -233,15 +234,16 @@ class DriveApiClient(
         serverAuthCode: String,
         tokenProxyUrl: String = "",
     ): DriveCreds = withContext(Dispatchers.IO) {
-        val useProxy = tokenProxyUrl.isNotBlank() && webClientSecret.isBlank()
-        val req = if (useProxy || (tokenProxyUrl.isNotBlank() && webClientSecret.isBlank())) {
+        val normalizedProxy = DriveCreds.normalizeProxyUrl(tokenProxyUrl)
+        val useProxy = normalizedProxy.isNotBlank() && webClientSecret.isBlank()
+        val req = if (useProxy) {
             val payload = JSONObject().apply {
                 put("action", "exchange")
                 put("code", serverAuthCode)
                 if (webClientId.isNotBlank()) put("client_id", webClientId)
             }
             Request.Builder()
-                .url(tokenProxyUrl)
+                .url(normalizedProxy)
                 .post(payload.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
                 .build()
         } else {
@@ -277,7 +279,7 @@ class DriveApiClient(
                 authMode = "oauth",
                 clientId = resolvedCid,
                 clientSecret = if (useProxy) "" else webClientSecret,
-                tokenProxyUrl = if (useProxy) tokenProxyUrl else "",
+                tokenProxyUrl = if (useProxy) normalizedProxy else "",
                 refreshToken = refresh,
                 accessToken = access,
                 tokenExpiresAt = now + maxOf(60L, tok.optLong("expires_in", 3600L) - 60L),

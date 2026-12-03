@@ -555,6 +555,9 @@ function DriveAPI:refreshAccessToken()
     local ctype = "application/x-www-form-urlencoded"
     local body
     if proxy_url ~= "" then
+        if not proxy_url:match("^https?://") then
+            proxy_url = "https://" .. proxy_url
+        end
         target_url = proxy_url
         ctype = "application/json; charset=UTF-8"
         body = json.encode({

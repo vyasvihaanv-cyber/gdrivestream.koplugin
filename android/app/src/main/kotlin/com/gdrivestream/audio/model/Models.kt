@@ -47,7 +47,7 @@ data class DriveCreds(
                 authMode = obj.optString("auth_mode", "oauth").ifBlank { "oauth" },
                 clientId = sec.optString("client_id", obj.optString("client_id", "")).trim(),
                 clientSecret = sec.optString("client_secret", obj.optString("client_secret", "")).trim(),
-                tokenProxyUrl = obj.optString("token_proxy_url", "").trim(),
+                tokenProxyUrl = normalizeProxyUrl(obj.optString("token_proxy_url", "")),
                 refreshToken = obj.optString("refresh_token", "").trim(),
                 accessToken = obj.optString("access_token", "").trim(),
                 tokenExpiresAt = obj.optLong("token_expires_at", 0L),
@@ -58,6 +58,13 @@ data class DriveCreds(
                 audioFolderName = obj.optString("audio_folder_name", "").ifBlank { null },
                 syncProgressToDrive = if (obj.has("sync_progress_to_drive")) obj.optBoolean("sync_progress_to_drive", true) else true,
             )
+        }
+
+        fun normalizeProxyUrl(raw: String?): String {
+            val s = raw.orEmpty().trim().trimEnd('/')
+            if (s.isBlank()) return ""
+            return if (s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)) s
+            else "https://$s"
         }
     }
 }

@@ -83,4 +83,17 @@ class PairingParserTest {
         )
         assertNull(PairingParser.parseDriveFolderId("invalid folder!"))
     }
+
+    @Test
+    fun normalizesProxyUrlsMissingScheme() {
+        assertEquals(
+            "https://gdrivestream-oauth.example.workers.dev",
+            com.gdrivestream.audio.model.DriveCreds.normalizeProxyUrl("gdrivestream-oauth.example.workers.dev/"),
+        )
+        assertEquals(
+            "https://gdrivestream-oauth.example.workers.dev",
+            com.gdrivestream.audio.model.DriveCreds.normalizeProxyUrl("  https://gdrivestream-oauth.example.workers.dev  "),
+        )
+        assertEquals("", com.gdrivestream.audio.model.DriveCreds.normalizeProxyUrl("   "))
+    }
 }
