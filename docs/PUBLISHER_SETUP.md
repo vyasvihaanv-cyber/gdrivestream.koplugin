@@ -114,11 +114,11 @@ In your GitHub repository go to **Settings -> Secrets and variables -> Actions**
 - `GDS_KEY_ALIAS` = `gdrivestream`
 - `GDS_KEY_PASS` = *(key password)*
 
-Open the **Actions** tab -> **Build Android APK** -> **Run workflow**. When it finishes, download the **`GDriveStream-Audio-Android`** artifact containing your ready-to-install **`app-release.apk`**.
+Open the **Actions** tab -> **Build Android APK** -> **Run workflow** (or push a version tag like `v1.10.0`). Every `v*` tag push or published release automatically attaches **`GDriveStream-Audio.apk`** (alongside `gdrivestream.koplugin.zip`) directly as a GitHub Release Asset!
 
 ---
 
 ## Step 6: Test & Verify With Google
 
-1. **Test on your devices:** Install `gdrivestream.koplugin.zip` on Kindle and `app-release.apk` on Android, tap **Log in with Google**, then scan the Kindle's **Show Setup QR** (`Tools -> Google Drive Stream -> Link via Phone App or Browser`).
+1. **Test on your devices:** Install `gdrivestream.koplugin.zip` and `GDriveStream-Audio.apk` from your latest GitHub Release, tap **Log in with Google**, then scan the Kindle's **Show Setup QR** (`Tools -> Google Drive Stream -> Link via Phone App or Browser`).
 2. **Open to everyone:** Record a ~1-minute unlisted YouTube demo showing **Log in with Google** and Drive streaming, click **Publish app** under **Audience** in Google Cloud Console, and submit **OAuth App Verification** (noting no Drive files or tokens are stored on any developer server).

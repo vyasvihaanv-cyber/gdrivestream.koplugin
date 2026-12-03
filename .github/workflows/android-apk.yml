@@ -6,7 +6,17 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/android-apk.yml'
+  release:
+    types: [ published ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag (e.g. v1.10.0) to attach APK & plugin ZIP assets'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
   build-android:
@@ -46,10 +56,41 @@ jobs:
           GDS_KEY_PASS: ${{ secrets.GDS_KEY_PASS }}
         run: gradle testDebugUnitTest assembleDebug assembleRelease
 
+      - name: Prepare named APK files
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk GDriveStream-Audio.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk GDriveStream-Audio-debug.apk
+
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: GDriveStream-Audio-Android
           path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            android/app/build/outputs/apk/release/app-release.apk
+            GDriveStream-Audio.apk
+            GDriveStream-Audio-debug.apk
+
+      - name: Attach APK & plugin ZIPs to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          TAG=""
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$EVENT_NAME" = "release" ] && [ -n "$RELEASE_TAG" ]; then
+            TAG="$RELEASE_TAG"
+          fi
+          if [ -z "$TAG" ]; then
+            echo "No release tag context; skipping release asset upload."
+            exit 0
+          fi
+          echo "Uploading assets to release $TAG..."
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "GDriveStream $TAG" --generate-notes
+          fi
+          ASSETS="GDriveStream-Audio.apk"
+          [ -f dist/gdrivestream.koplugin.zip ] && ASSETS="$ASSETS dist/gdrivestream.koplugin.zip"
+          [ -f dist/GDriveStream-release.zip ] && ASSETS="$ASSETS dist/GDriveStream-release.zip"
+          gh release upload "$TAG" $ASSETS --clobber

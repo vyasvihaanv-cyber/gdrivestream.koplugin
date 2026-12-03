@@ -157,7 +157,7 @@ KOReader has no audio decoder or speaker driver, and Kindles have no internal sp
 
 1. Open **Tools → Google Drive Stream → Phone Player & Sync (Wi-Fi + QR)…** on your Kindle.
 2. **Option A — Native Android App ([`android/`](android/)):**
-   - Install [`GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/GDriveStream-Audio.apk) (or build from source with `gradle testDebugUnitTest assembleRelease` in `android/`).
+   - Install [`GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/releases/latest/download/GDriveStream-Audio.apk) from [GitHub Releases](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/releases/latest) (or build from source in `android/`).
    - Tap **Scan Kindle QR Code** in **Sync / Pair** to scan either the Same-Wi-Fi QR or the Anywhere QR from your Kindle (or import `gdrivestream_auth.json` / `client_secret_*.json` directly).
    - Uses Android **Media3 ExoPlayer (`MediaSessionService`)** for genuine background playback, lock-screen & Bluetooth headset media controls, continuous speed slider (`0.50×–2.00×`), sleep timer, smart rewind, bookmarks (+ `.md` export), and automatic 2-way sync over Kindle Wi-Fi LAN or Google Drive `appDataFolder`.
 3. **Option B — Any Phone Browser / PWA (iOS & Android):**
