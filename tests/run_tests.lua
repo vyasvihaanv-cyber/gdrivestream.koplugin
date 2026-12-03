@@ -742,6 +742,38 @@ assert_true(err_cs:find("refresh_token", 1, true) ~= nil or err_cs:find("Sign in
     "explains missing token: " .. tostring(err_cs))
 assert_eq(fresh_cfg:get("client_id"), "cid-only", "saves client_id to prefill the portal")
 
+-- Test GET /api/setup_info and Phone App OAuth push via POST /api/config
+;(function()
+    local ws_phone = WebSetup:new(fresh_cfg, function() end)
+    local ist, _, iraw = ws_phone:_handleRequest("GET", "/api/setup_info?pin=" .. ws_phone.pin, {}, "")
+    assert_eq(ist, "200 OK", "setup_info returns 200")
+    local info_tbl = MockJSON.decode(iraw)
+    assert_true(info_tbl.ok == true and info_tbl.role == "setup", "setup_info identifies role=setup")
+    assert_false(info_tbl.configured, "fresh_cfg reports configured=false")
+
+    local oauth_push_body = MockJSON.encode({
+        auth_mode = "oauth",
+        client_id = "cid-phone-app",
+        client_secret = "sec-phone-app",
+        refresh_token = "1//phone-refresh",
+        access_token = "ya29.phone",
+        token_expires_at = os.time() + 3600,
+        root_folder_id = "root",
+        audio_folder_id = "audio-folder-77",
+        audio_folder_name = "Phone Audiobooks",
+        sync_progress_to_drive = true,
+    })
+    local op_st, _, op_resp = ws_phone:_handleRequest("POST", "/api/config?pin=" .. ws_phone.pin, {}, oauth_push_body)
+    assert_eq(op_st, "200 OK", "Phone App OAuth push accepted")
+    assert_true(op_resp:find('"ok":true', 1, true) ~= nil, "OAuth push ok")
+    assert_eq(fresh_cfg:get("auth_mode"), "oauth", "auth_mode set to oauth")
+    assert_eq(fresh_cfg:get("refresh_token"), "1//phone-refresh", "refresh_token stored on Kindle")
+    assert_true(fresh_cfg:get("sync_progress_to_drive") == true, "sync_progress_to_drive enabled")
+    local lib_audio_pushed = fresh_cfg:getLibraryFolder("audiobooks")
+    assert_eq(lib_audio_pushed and lib_audio_pushed.id, "audio-folder-77", "audio_folder_id saved to Library folder")
+    ws_phone:stop()
+end)()
+
 -- Built-in browser OAuth code exchange via /api/oauth_exchange (no Python needed!)
 local ex_api = DriveAPI:new(fresh_cfg, {
     now_fn = function() return 1000000 end,

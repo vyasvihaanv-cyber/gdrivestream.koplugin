@@ -3,6 +3,7 @@ package com.gdrivestream.audio.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -26,11 +29,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -44,12 +52,262 @@ fun SettingsScreen(
     onExportBookmarks: () -> Unit,
 ) {
     val scroll = rememberScrollState()
+    val isSignedIn = ui.creds?.hasValidAuth() == true
+    var showClassicOptions by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // STEP 1: Sign in with Google on Phone
+        GdsCard(
+            borderColor = if (isSignedIn) Color(0xFF1E4D2B) else GdsColors.Accent,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Step 1 · Google Sign-In (Phone)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                StatusBadge(
+                    text = if (isSignedIn) "Signed In" else "Action Needed",
+                    textColor = if (isSignedIn) GdsColors.GreenText else GdsColors.WarnText,
+                    bgColor = if (isSignedIn) GdsColors.GreenBg else GdsColors.WarnBg,
+                    borderColor = if (isSignedIn) Color(0xFF1E4D2B) else Color(0xFF5C4312),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+
+            if (isSignedIn) {
+                val c = ui.creds!!
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = GdsColors.GreenText, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (c.authMode == "api_key") "Connected via Shared Folder API Key"
+                        else "Connected via Google OAuth (${c.rootFolderName})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = GdsColors.GreenText,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = ui.folderUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                        label = { Text("Drive Root Folder (root or URL)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = { vm.applyFolderScopeUpdate() },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                    ) {
+                        Text("Save", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { vm.selectTab(MainTab.LIBRARY) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Browse Drive", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { vm.clearCredentials() },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GdsColors.Danger),
+                    ) {
+                        Text("Sign Out", fontSize = 12.sp, color = GdsColors.DangerText)
+                    }
+                }
+            } else {
+                Text(
+                    text = "Sign in to Google Drive on your phone first, then scan the QR code on your Kindle in Step 2 to grant your Kindle access.",
+                    fontSize = 12.sp,
+                    color = GdsColors.TextMuted,
+                )
+                Spacer(Modifier.height(10.dp))
+
+                // Switcher between Google Account (OAuth) and Shared Folder (API Key)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("oauth" to "Google Account (OAuth)", "api_key" to "Shared Folder (API Key)").forEach { (mode, label) ->
+                        val active = ui.authModeTab == mode
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) GdsColors.Accent else GdsColors.CardAlt,
+                            border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
+                            onClick = { vm.updateOAuthInputs(authModeTab = mode) },
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.White else GdsColors.TextPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+
+                if (ui.authModeTab == "oauth") {
+                    OutlinedButton(
+                        onClick = onPickAuthJson,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                    ) {
+                        Text("Load client_secret_*.json (or gdrivestream_auth.json)", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.clientIdInput,
+                        onValueChange = { vm.updateOAuthInputs(clientId = it) },
+                        label = { Text("Google OAuth Client ID") },
+                        placeholder = { Text("xxxx.apps.googleusercontent.com") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.clientSecretInput,
+                        onValueChange = { vm.updateOAuthInputs(clientSecret = it) },
+                        label = { Text("OAuth Client Secret (optional)") },
+                        placeholder = { Text("GOCSPX-...") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.folderUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                        label = { Text("Drive Root Folder (leave 'root' for My Drive)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { vm.prepareOAuthConsentUrl()?.let(onLaunchOAuthUrl) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sign in with Google", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = ui.folderUrlInput,
+                        onValueChange = { vm.updateOAuthInputs(folderUrl = it) },
+                        label = { Text("Link-Shared Folder URL or ID") },
+                        placeholder = { Text("https://drive.google.com/drive/folders/...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ui.apiKeyInput,
+                        onValueChange = { vm.updateOAuthInputs(apiKey = it) },
+                        label = { Text("Google Drive API Key") },
+                        placeholder = { Text("AIzaSy...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { vm.saveApiKeyCredentials() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Connect Shared Folder", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // STEP 2: Give Kindle Drive Access via QR
+        GdsCard(
+            borderColor = if (isSignedIn && ui.lastKindlePushedHost == null) GdsColors.Accent else GdsColors.Border,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Step 2 · Link Your Kindle (QR)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                if (ui.lastKindlePushedHost != null) {
+                    StatusBadge(
+                        text = "Kindle Linked",
+                        textColor = GdsColors.GreenText,
+                        bgColor = GdsColors.GreenBg,
+                        borderColor = Color(0xFF1E4D2B),
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "On Kindle open Tools → Google Drive Stream → Link via Phone App or Browser (Wi-Fi + QR), tap Show Setup QR, then scan below to give your Kindle Google Drive access.",
+                fontSize = 12.sp,
+                color = GdsColors.TextMuted,
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onScanQr,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isSignedIn) Color(0xFF16A34A) else GdsColors.CardAlt,
+                ),
+            ) {
+                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isSignedIn) "Scan Kindle QR to Give Drive Access" else "Scan Kindle QR (Companion / Classic)",
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+            ui.lastKindlePushedHost?.let { host ->
+                Spacer(Modifier.height(6.dp))
+                Text("Sent Drive credentials to Kindle at $host.", fontSize = 12.sp, color = GdsColors.GreenText)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = ui.lanUrlInput,
+                    onValueChange = { vm.updateOAuthInputs(lanUrl = it) },
+                    placeholder = { Text("http://192.168.1.42:8765/?pin=123456", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = { vm.pushCurrentCredsToKindleUrl() },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Text(if (isSignedIn) "Send" else "Pair")
+                }
+            }
+        }
+
+        // Preferences & Sync Card
         GdsCard {
-            Text("Sync & Playback Preferences", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("Sync & Playback Preferences", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.height(4.dp))
             Text(ui.syncStatusText, fontSize = 12.sp, color = GdsColors.TextMuted)
             Spacer(Modifier.height(10.dp))
@@ -89,7 +347,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = if (selected) Color.White else GdsColors.TextPrimary,
                             modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -108,119 +366,67 @@ fun SettingsScreen(
             }
         }
 
+        // Classic / Fallback Setup Card (Preserves old setup & manual callback)
         GdsCard {
-            Text("Pair With Kindle / Google Drive", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Fastest: on Kindle open Tools → Google Drive Stream → Phone Player & Sync, then scan either QR code.",
-                fontSize = 12.sp,
-                color = GdsColors.TextMuted,
-            )
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = onScanQr,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Scan Kindle QR Code", fontWeight = FontWeight.Bold)
-            }
-
-            Spacer(Modifier.height(12.dp))
-            Text("Or Enter Kindle Companion URL (same Wi-Fi)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
-                    value = ui.lanUrlInput,
-                    onValueChange = { vm.updateOAuthInputs(lanUrl = it) },
-                    placeholder = { Text("http://192.168.1.42:8776/?pin=123456", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Button(onClick = { vm.pairFromUrlInput() }, shape = RoundedCornerShape(10.dp)) {
-                    Text("Pair")
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = onPickAuthJson,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, GdsColors.Border),
-            ) {
-                Text("Import gdrivestream_auth.json / client_secret.json", fontSize = 12.sp, color = GdsColors.TextPrimary)
-            }
-
-            Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = GdsColors.Border)
-            Spacer(Modifier.height(10.dp))
-
-            Text("Direct Google OAuth Sign-In", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = ui.clientIdInput,
-                onValueChange = { vm.updateOAuthInputs(clientId = it) },
-                label = { Text("Google OAuth Client ID") },
-                placeholder = { Text("xxxx.apps.googleusercontent.com") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = ui.clientSecretInput,
-                onValueChange = { vm.updateOAuthInputs(clientSecret = it) },
-                label = { Text("OAuth Client Secret (if any)") },
-                placeholder = { Text("GOCSPX-...") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        vm.prepareOAuthConsentUrl()?.let(onLaunchOAuthUrl)
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    Text("1. Google Sign-In", fontSize = 12.sp)
-                }
+                Text("Classic & Advanced Options", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 OutlinedButton(
-                    onClick = { vm.finishManualOAuth() },
-                    modifier = Modifier.weight(1f),
+                    onClick = { showClassicOptions = !showClassicOptions },
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, GdsColors.Border),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(if (showClassicOptions) "Hide" else "Show", fontSize = 11.sp, color = GdsColors.TextPrimary)
+                }
+            }
+            if (showClassicOptions) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Classic Kindle-first setup, gdrivestream_auth.json import, and manual OAuth redirect fallback remain fully supported.",
+                    fontSize = 12.sp,
+                    color = GdsColors.TextMuted,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onPickAuthJson,
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, GdsColors.Border),
                 ) {
-                    Text("2. Complete Sign-In", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    Text("Import gdrivestream_auth.json / client_secret.json", fontSize = 12.sp, color = GdsColors.TextPrimary)
                 }
-            }
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = ui.callbackUrlInput,
-                onValueChange = { vm.updateOAuthInputs(callbackUrl = it) },
-                label = { Text("Fallback Redirected URL (only if auto-capture didn't trigger)") },
-                placeholder = { Text("http://127.0.0.1:.../callback?code=...") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = GdsColors.Border)
-            Spacer(Modifier.height(10.dp))
-
-            Button(
-                onClick = { vm.clearCredentials() },
-                colors = ButtonDefaults.buttonColors(containerColor = GdsColors.DangerBg),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text("Clear Phone Credentials", color = GdsColors.DangerText, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = ui.callbackUrlInput,
+                    onValueChange = { vm.updateOAuthInputs(callbackUrl = it) },
+                    label = { Text("Manual OAuth Redirected URL fallback") },
+                    placeholder = { Text("http://127.0.0.1:.../callback?code=...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { vm.finishManualOAuth() },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, GdsColors.Border),
+                ) {
+                    Text("Complete Manual Sign-In", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = GdsColors.Border)
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { vm.clearCredentials() },
+                    colors = ButtonDefaults.buttonColors(containerColor = GdsColors.DangerBg),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Clear Phone Credentials", color = GdsColors.DangerText, fontSize = 12.sp)
+                }
             }
         }
     }

@@ -87,11 +87,15 @@ data class MainUiState(
     val libStack: List<FolderStackEntry> = emptyList(),
     val libSearchQuery: String = "",
     val libItems: List<DriveItem> = emptyList(),
-    // Settings / OAuth fields
+    // Settings / OAuth / Phone-First Linking fields
+    val authModeTab: String = "oauth", // "oauth" or "api_key"
     val clientIdInput: String = "",
     val clientSecretInput: String = "",
+    val apiKeyInput: String = "",
+    val folderUrlInput: String = "root",
     val lanUrlInput: String = "",
     val callbackUrlInput: String = "",
+    val lastKindlePushedHost: String? = null,
 )
 
 class PlayerControllerViewModel(application: Application) : AndroidViewModel(application) {
@@ -161,8 +165,11 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 lan = app.currentLan,
                 prefs = app.currentUserPrefs,
                 activeTab = if (hasConn) MainTab.CONTINUE else MainTab.SETTINGS,
+                authModeTab = app.currentCreds?.authMode ?: "oauth",
                 clientIdInput = app.currentCreds?.clientId.orEmpty(),
                 clientSecretInput = app.currentCreds?.clientSecret.orEmpty(),
+                apiKeyInput = app.currentCreds?.apiKey.orEmpty(),
+                folderUrlInput = app.currentCreds?.rootFolderId ?: "root",
             )
         }
         rebuildStateLists()
@@ -304,31 +311,35 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         when (val parsed = PairingParser.parseQrOrLink(raw)) {
             is ParsedQrOrUrl.KindleLan -> {
                 _uiState.update { it.copy(lanUrlInput = raw) }
-                pairKindleLan(parsed.baseUrl, parsed.pin)
+                handleKindleLanQr(parsed.baseUrl, parsed.pin)
             }
             is ParsedQrOrUrl.DirectCreds -> {
                 app.setCreds(parsed.creds)
                 _uiState.update {
                     it.copy(
                         creds = parsed.creds,
-                        activeTab = MainTab.CONTINUE,
+                        authModeTab = parsed.creds.authMode,
                         clientIdInput = parsed.creds.clientId,
                         clientSecretInput = parsed.creds.clientSecret,
+                        apiKeyInput = parsed.creds.apiKey,
+                        folderUrlInput = parsed.creds.rootFolderId,
+                        activeTab = MainTab.CONTINUE,
                     )
                 }
-                showBanner("Phone paired with your Kindle Drive account!")
+                showBanner("Drive access configured on phone!")
                 syncAll(interactive = true)
             }
             is ParsedQrOrUrl.ClientSecretOnly -> {
                 _uiState.update {
                     it.copy(
+                        authModeTab = "oauth",
                         clientIdInput = parsed.clientId,
                         clientSecretInput = parsed.clientSecret,
                     )
                 }
-                showBanner("Loaded OAuth Client ID! Tap \"1. Google Sign-In\" to authorize.")
+                showBanner("Loaded OAuth Client ID! Tap \"Sign in with Google\" below.")
             }
-            null -> showBanner("Unrecognized pairing QR/URL or JSON.", isError = true)
+            null -> showBanner("Unrecognized QR code, URL, or JSON.", isError = true)
         }
     }
 
@@ -336,14 +347,37 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         handleQrOrLink(_uiState.value.lanUrlInput)
     }
 
-    private fun pairKindleLan(baseUrl: String, pin: String) {
+    private fun handleKindleLanQr(baseUrl: String, pin: String) {
         viewModelScope.launch {
             val lan = LanConfig(baseUrl, pin)
+            // First check if this QR belongs to Kindle's Drive Link / Setup Portal (8765-8775)
+            val setupInfo = app.kindleLan.probeSetupInfo(lan)
+            if (setupInfo != null) {
+                val creds = app.currentCreds
+                if (creds == null || !creds.hasValidAuth()) {
+                    showBanner(
+                        "Kindle Setup QR detected. Sign in to Google Drive in Step 1 first, then scan this QR to link your Kindle!",
+                        isError = true,
+                    )
+                    return@launch
+                }
+                runCatching {
+                    app.kindleLan.pushCredentialsToSetup(lan, creds)
+                }.onSuccess {
+                    _uiState.update { it.copy(lastKindlePushedHost = baseUrl, lanUrlInput = "") }
+                    showBanner("Kindle linked! Your Google Drive is opening on your Kindle now.")
+                }.onFailure { e ->
+                    showBanner("Failed to send credentials to Kindle: ${e.message}", isError = true)
+                }
+                return@launch
+            }
+
+            // Otherwise treat as Kindle Phone Companion (8776-8786) for audio streaming & 2-way sync
             runCatching {
                 val pairResp = app.kindleLan.fetchPairing(lan)
                 val stateJson = app.kindleLan.fetchState(lan, pullCloud = true)
                 app.setLan(lan)
-                if (pairResp.pairing != null) {
+                if (app.currentCreds?.hasValidAuth() != true && pairResp.pairing != null && pairResp.pairing.hasValidAuth()) {
                     app.setCreds(pairResp.pairing)
                 }
                 synchronized(app.syncStateLock) {
@@ -352,11 +386,20 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 app.persistSyncState()
                 rebuildStateLists()
                 _uiState.update { it.copy(activeTab = MainTab.CONTINUE, lan = lan, creds = app.currentCreds) }
-                showBanner("Paired with Kindle!")
+                showBanner("Paired with Kindle Wi-Fi Companion!")
             }.onFailure { e ->
-                showBanner("Could not pair with Kindle: ${e.message}", isError = true)
+                showBanner("Could not connect to Kindle: ${e.message}", isError = true)
             }
         }
+    }
+
+    fun pushCurrentCredsToKindleUrl() {
+        val raw = _uiState.value.lanUrlInput.trim()
+        if (raw.isBlank()) {
+            showBanner("Scan the Kindle Setup QR or enter its URL first.", isError = true)
+            return
+        }
+        handleQrOrLink(raw)
     }
 
     fun importAuthJsonUri(uri: Uri) {
@@ -376,22 +419,77 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    fun updateOAuthInputs(clientId: String? = null, clientSecret: String? = null, lanUrl: String? = null, callbackUrl: String? = null) {
+    fun updateOAuthInputs(
+        authModeTab: String? = null,
+        clientId: String? = null,
+        clientSecret: String? = null,
+        apiKey: String? = null,
+        folderUrl: String? = null,
+        lanUrl: String? = null,
+        callbackUrl: String? = null,
+    ) {
         _uiState.update { st ->
             st.copy(
+                authModeTab = authModeTab ?: st.authModeTab,
                 clientIdInput = clientId ?: st.clientIdInput,
                 clientSecretInput = clientSecret ?: st.clientSecretInput,
+                apiKeyInput = apiKey ?: st.apiKeyInput,
+                folderUrlInput = folderUrl ?: st.folderUrlInput,
                 lanUrlInput = lanUrl ?: st.lanUrlInput,
                 callbackUrlInput = callbackUrl ?: st.callbackUrlInput,
             )
         }
     }
 
+    fun saveApiKeyCredentials() {
+        val key = _uiState.value.apiKeyInput.trim()
+        val folderId = PairingParser.parseDriveFolderId(_uiState.value.folderUrlInput)
+        if (key.isBlank()) {
+            showBanner("Enter a Google API Key (AIza...).", isError = true)
+            return
+        }
+        if (folderId == null || folderId == "root") {
+            showBanner("Shared Folder mode requires a specific Google Drive Folder URL or ID.", isError = true)
+            return
+        }
+        val creds = DriveCreds(
+            authMode = "api_key",
+            apiKey = key,
+            rootFolderId = folderId,
+            rootFolderName = "Shared Folder",
+            syncProgressToDrive = false,
+        )
+        app.setCreds(creds)
+        _uiState.update { it.copy(creds = creds, folderUrlInput = folderId) }
+        rebuildStateLists()
+        showBanner("Shared Folder connected! Now scan your Kindle Setup QR in Step 2 to link your Kindle.")
+    }
+
+    fun applyFolderScopeUpdate() {
+        val creds = app.currentCreds ?: return
+        val folderId = PairingParser.parseDriveFolderId(_uiState.value.folderUrlInput)
+        if (folderId == null) {
+            showBanner("Invalid Google Drive folder URL or ID.", isError = true)
+            return
+        }
+        if (creds.authMode == "api_key" && folderId == "root") {
+            showBanner("Shared Folder mode requires a specific folder URL or ID.", isError = true)
+            return
+        }
+        val updated = creds.copy(
+            rootFolderId = folderId,
+            rootFolderName = if (folderId == "root") "My Drive" else "Linked Folder",
+        )
+        app.setCreds(updated)
+        _uiState.update { it.copy(creds = updated, folderUrlInput = folderId, libStack = emptyList()) }
+        showBanner("Root folder updated to: ${updated.rootFolderName}")
+    }
+
     /** Starts a local 127.0.0.1 loopback server to capture Google OAuth redirect cleanly, and returns Consent URL. */
     fun prepareOAuthConsentUrl(): String? {
         val cid = _uiState.value.clientIdInput.trim()
         if (cid.isBlank()) {
-            showBanner("Enter OAuth Client ID or import client_secret_*.json first.", isError = true)
+            showBanner("Import client_secret_*.json or enter your OAuth Client ID first.", isError = true)
             return null
         }
         runCatching { oauthServerSocket?.close() }
@@ -406,7 +504,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         pendingOAuthVerifier = DriveApiClient.generatePkceVerifier()
         pendingOAuthRedirectUri = redirectUri
         val challenge = DriveApiClient.pkceChallengeS256(pendingOAuthVerifier)
-        showBanner("Approve access in Google, then return to GDriveStream Audio.")
+        showBanner("Approve Google access, then return here to scan your Kindle QR.")
         return DriveApiClient.buildOAuthConsentUrl(cid, redirectUri, challenge)
     }
 
@@ -421,7 +519,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     val path = reqLine.split(' ').getOrNull(1).orEmpty()
                     val code = PairingParser.extractOAuthCode(path)
                     val html = if (!code.isNullOrBlank()) {
-                        "<html><body style='font-family:sans-serif;background:#0f1116;color:#f3f4f6;text-align:center;padding:40px'><h2>Sign-In Complete</h2><p>Return to GDriveStream Audio on your phone.</p></body></html>"
+                        "<html><body style='font-family:sans-serif;background:#0f1116;color:#f3f4f6;text-align:center;padding:40px'><h2>Sign-In Complete</h2><p>Return to GDriveStream Audio to scan your Kindle QR.</p></body></html>"
                     } else {
                         "<html><body style='font-family:sans-serif;background:#0f1116;color:#fecaca;text-align:center;padding:40px'><h2>Sign-In Cancelled</h2><p>No authorization code was received.</p></body></html>"
                     }
@@ -451,20 +549,31 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     private fun completeOAuthWithCode(code: String) {
         val cid = _uiState.value.clientIdInput.trim()
         val csec = _uiState.value.clientSecretInput.trim()
+        val folderId = PairingParser.parseDriveFolderId(_uiState.value.folderUrlInput) ?: "root"
         val redirect = pendingOAuthRedirectUri.ifBlank { "http://127.0.0.1:1/callback" }
         viewModelScope.launch {
             runCatching {
-                val creds = app.driveApi.exchangeOAuthCode(
+                val baseCreds = app.driveApi.exchangeOAuthCode(
                     clientId = cid,
                     clientSecret = csec,
                     code = code,
                     codeVerifier = pendingOAuthVerifier,
                     redirectUri = redirect,
                 )
+                val creds = baseCreds.copy(
+                    rootFolderId = folderId,
+                    rootFolderName = if (folderId == "root") "My Drive" else "Linked Folder",
+                )
                 app.setCreds(creds)
-                _uiState.update { it.copy(creds = creds, activeTab = MainTab.CONTINUE, callbackUrlInput = "") }
-                showBanner("Signed in to Google Drive!")
-                syncAll(interactive = true)
+                _uiState.update {
+                    it.copy(
+                        creds = creds,
+                        folderUrlInput = folderId,
+                        callbackUrlInput = "",
+                    )
+                }
+                showBanner("Signed in to Google Drive! Now scan your Kindle Setup QR in Step 2 to link Kindle.")
+                syncAll(interactive = false)
             }.onFailure { e ->
                 showBanner("Sign-in failed: ${e.message}", isError = true)
             }
@@ -474,7 +583,15 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     fun clearCredentials() {
         app.setCreds(null)
         app.setLan(null)
-        _uiState.update { it.copy(creds = null, lan = null, libStack = emptyList(), libItems = emptyList()) }
+        _uiState.update {
+            it.copy(
+                creds = null,
+                lan = null,
+                lastKindlePushedHost = null,
+                libStack = emptyList(),
+                libItems = emptyList(),
+            )
+        }
         rebuildStateLists()
         showBanner("Cleared phone credentials.")
     }

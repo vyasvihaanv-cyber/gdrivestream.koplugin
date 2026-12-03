@@ -93,6 +93,17 @@ object PairingParser {
         return parseQueryParams(queryStr)["code"]?.takeIf { it.isNotBlank() }
     }
 
+    fun parseDriveFolderId(input: String): String? {
+        val s = input.trim()
+        if (s.isBlank() || s.equals("root", ignoreCase = true) || s.equals("my drive", ignoreCase = true)) {
+            return "root"
+        }
+        Regex("/folders/([A-Za-z0-9_-]{10,})").find(s)?.groupValues?.getOrNull(1)?.let { return it }
+        Regex("[?&]id=([A-Za-z0-9_-]{10,})").find(s)?.groupValues?.getOrNull(1)?.let { return it }
+        if (Regex("^[A-Za-z0-9_-]{10,}$").matches(s)) return s
+        return null
+    }
+
     fun parseQueryParams(rawQuery: String): Map<String, String> {
         if (rawQuery.isBlank()) return emptyMap()
         val map = linkedMapOf<String, String>()

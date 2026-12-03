@@ -1207,7 +1207,7 @@ function Browser:showSetupMenu()
         buttons = {
             {
                 {
-                    text = _("Connect via Phone / PC Browser (Wi-Fi + QR)"),
+                    text = _("Link via Phone App or Browser (Wi-Fi + QR)"),
                     callback = function()
                         UIManager:close(dlg)
                         self:launchWebSetup()

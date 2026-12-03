@@ -59,17 +59,17 @@ Google's TV/Device OAuth flow does not permit reading existing Drive files, so y
       - Under **Test users**, add your own Google account email (required while the app is in Testing mode).
    4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
       - Choose **Desktop app**, click **Create**, and download the `client_secret_*.json` file.
-2. **Start the Wi-Fi Setup Portal on your Kindle:**
-   1. Make sure Kindle Wi-Fi is on and on the same network as your phone or PC.
-   2. In KOReader, open **Tools → Google Drive Stream → Connect via Phone / PC Browser (Wi-Fi + QR)**.
-   3. The Kindle displays the setup URL (e.g. `http://192.168.1.42:8765/?pin=123456`) **and** a **Show QR Code** button.
-3. **Complete Google Sign-In (choose either Browser-Only OR Python Script):**
-   - **Option 1 — In your phone or PC browser (No Python required):**
-     1. Open that `http://<kindle-ip>:8765/?pin=...` URL (or scan the QR code) on your phone or PC.
+2. **Sign in & Link to Your Kindle (3 Options):**
+   - **Option 1 — Android App Phone-First Link (Fastest, Same Wi-Fi):**
+     1. Open **GDriveStream Audio** ([`dist/GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/raw/main/dist/GDriveStream-Audio.apk)) on your phone, load your `client_secret_*.json` (or enter OAuth Client ID), and tap **Sign in with Google** (or use **Shared Folder (API Key)**).
+     2. On your Kindle, open **Tools → Google Drive Stream → Link via Phone App or Browser (Wi-Fi + QR)** and tap **Show Setup QR (Phone App or Camera)**.
+     3. In the phone app under **Step 2 · Link Your Kindle (QR)**, tap **Scan Kindle QR to Give Drive Access** — your Kindle immediately receives Google Drive access and opens your Drive.
+   - **Option 2 — Classic Phone / PC Browser Portal (No App or Python required):**
+     1. In KOReader, open **Tools → Google Drive Stream → Link via Phone App or Browser (Wi-Fi + QR)** and open `http://<kindle-ip>:8765/?pin=...` (or scan the QR code with your camera) in any browser.
      2. Under **Load JSON File**, pick your downloaded `client_secret_*.json` (or paste its contents).
      3. Click **1. Open Google Sign-In** and approve access. Google will redirect to a `http://127.0.0.1:1/callback?code=...` error page (*expected!*).
      4. Copy the **full URL** from that error tab's address bar, paste it into **2. Redirected URL**, and click **Complete Sign-In & Save to Kindle**. Your Kindle exchanges the code directly and opens your Drive.
-   - **Option 2 — Computer Python helper (`tools/gdrive_auth.py`):**
+   - **Option 3 — Computer Python helper (`tools/gdrive_auth.py`):**
      ```bash
      python3 tools/gdrive_auth.py \
        --client-secret-file client_secret.json \
@@ -77,13 +77,13 @@ Google's TV/Device OAuth flow does not permit reading existing Drive files, so y
      ```
      - Add `--folder "https://drive.google.com/drive/folders/YOUR_FOLDER_ID"` to link a single folder only, or `--sync-progress` to enable hidden `appDataFolder` sync.
      - If your terminal/OS cannot auto-open a browser (or you run `--no-browser`), copy the printed URL into any browser and paste the redirected `http://127.0.0.1:.../callback?code=...` URL back into the terminal.
-     - Without `--push`, it saves `gdrivestream_auth.json`: load that file in the Wi-Fi Setup page, or copy it to `koreader/settings/gdrivestream_auth.json` and tap **Setup & Settings… → Import gdrivestream_auth.json from Device**. *(Note: Google's raw `client_secret_*.json` alone does not contain a sign-in token — you must authorize via Option 1 or Option 2 first.)*
+     - Without `--push`, it saves `gdrivestream_auth.json`: load that file in the Wi-Fi Setup page, or copy it to `koreader/settings/gdrivestream_auth.json` and tap **Setup & Settings… → Import gdrivestream_auth.json from Device**. *(Note: Google's raw `client_secret_*.json` alone does not contain a sign-in token — you must authorize first.)*
 
 #### Method B: Link-Shared Public Folder Only (API Key — No OAuth)
 
 1. In Google Drive on your phone or PC, right-click the folder you want → **Share** → **General access: Anyone with the link (Viewer)**, and copy the folder link.
 2. In [Google Cloud Console](https://console.cloud.google.com/), enable **Google Drive API** on a project and create an **API Key** under **Credentials → Create Credentials → API key** (copy `AIza...`).
-3. On your Kindle, open **Tools → Google Drive Stream → Connect via Phone / PC Browser (Wi-Fi + QR)**, scan/open the URL on your phone or PC, switch **Connection Mode** to **Link-Shared Folder (API Key)**, paste the folder URL + API key, and click **Save to Kindle** (or enter them directly on-device via **Setup & Settings… → Shared Folder Mode (API Key)**).
+3. Use **Shared Folder (API Key)** inside the Android app (Step 1 → Step 2 Scan Kindle QR), OR open **Tools → Google Drive Stream → Link via Phone App or Browser (Wi-Fi + QR)** on your Kindle, switch **Connection Mode** to **Link-Shared Folder (API Key)**, paste the folder URL + API key, and click **Save to Kindle** (or enter them directly on-device via **Setup & Settings… → Shared Folder Mode (API Key)**).
 
 ---
 

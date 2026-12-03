@@ -62,4 +62,19 @@ class PairingParserTest {
         assertNotNull(PairingParser.extractOAuthCode("4/rawCode"))
         assertNull(PairingParser.extractOAuthCode("   "))
     }
+
+    @Test
+    fun parsesDriveFolderUrlsAndIds() {
+        assertEquals("root", PairingParser.parseDriveFolderId(""))
+        assertEquals("root", PairingParser.parseDriveFolderId("My Drive"))
+        assertEquals(
+            "1AbCdEfGhIjKlMnOpQrS",
+            PairingParser.parseDriveFolderId("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrS?usp=sharing"),
+        )
+        assertEquals(
+            "1OpenIdExample12345",
+            PairingParser.parseDriveFolderId("https://drive.google.com/open?id=1OpenIdExample12345"),
+        )
+        assertNull(PairingParser.parseDriveFolderId("invalid folder!"))
+    }
 }

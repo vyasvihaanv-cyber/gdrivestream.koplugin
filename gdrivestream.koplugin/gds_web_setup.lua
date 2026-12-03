@@ -431,6 +431,10 @@ function WebSetup:_handleRequest(method, path, headers, body)
     local route, qs = path:match("^([^%?]+)%??(.*)$")
     local qparams = parseFormUrlEncoded(qs)
 
+    if method == "OPTIONS" then
+        return "204 No Content", "text/plain; charset=utf-8", ""
+    end
+
     if method == "GET" and route == "/favicon.ico" then
         return "204 No Content", "image/x-icon", ""
     end
@@ -441,6 +445,19 @@ function WebSetup:_handleRequest(method, path, headers, body)
 
     if method == "GET" and (route == "/" or route == "") then
         return "200 OK", "text/html; charset=utf-8", self:_renderHtml()
+    end
+
+    if method == "GET" and route == "/api/setup_info" then
+        if not ok_json or not json then
+            return "500 Internal Server Error", "application/json", '{"error":"JSON unavailable"}'
+        end
+        return "200 OK", "application/json", json.encode({
+            ok = true,
+            role = "setup",
+            configured = self.config:isConfigured(),
+            auth_mode = self.config:get("auth_mode"),
+            root_folder_id = self.config:get("root_folder_id"),
+        })
     end
 
     if method == "POST" and route == "/api/config" then
@@ -454,6 +471,11 @@ function WebSetup:_handleRequest(method, path, headers, body)
         local applied, err = self.config:applyCredentialsTable(payload)
         if not applied then
             return "400 Bad Request", "application/json", json.encode({ error = err })
+        end
+        if payload.audio_folder_id and Config.trim(tostring(payload.audio_folder_id)) ~= "" and self.config.setLibraryFolder then
+            pcall(function()
+                self.config:setLibraryFolder("audiobooks", tostring(payload.audio_folder_id), tostring(payload.audio_folder_name or "Audiobooks"))
+            end)
         end
         UIManager:nextTick(function()
             self:stop()
@@ -672,7 +694,7 @@ function WebSetup:start()
     if ok_qr and QRMessage then
         table.insert(buttons, {
             {
-                text = _("Show QR Code (Phone Camera)"),
+                text = _("Show Setup QR (Phone App or Camera)"),
                 callback = function()
                     local ok_dev, Device = pcall(require, "device")
                     local w = ok_dev and Device and Device.screen and Device.screen:getWidth() or nil
@@ -698,10 +720,10 @@ function WebSetup:start()
 
     local extra = (ip == "127.0.0.1")
         and _("\n\nWarning: Could not detect Kindle Wi-Fi IP (got 127.0.0.1). Connect Wi-Fi first and reopen this dialog.")
-        or _("\n\nOn that page you can load client_secret_*.json and sign in directly — or use tools/gdrive_auth.py --push.")
+        or _("\n\nPhone App: Sign in with Google inside GDriveStream Audio, tap 'Link Kindle (Scan QR)', and scan Show Setup QR.\nClassic Browser / PC: Open this URL in any browser or use tools/gdrive_auth.py --push.")
 
     self.dialog = ButtonDialog:new{
-        title = _("Wi-Fi Setup Portal running!\n\nOpen this URL on your phone or PC (same Wi-Fi):\n\n")
+        title = _("Kindle Drive Link Portal running!\n\n")
             .. url .. extra,
         buttons = buttons,
     }

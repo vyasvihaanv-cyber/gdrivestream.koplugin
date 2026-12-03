@@ -18,6 +18,11 @@ data class PairingResponse(
     val pwaUrl: String?,
 )
 
+data class SetupInfoResponse(
+    val role: String,
+    val configured: Boolean,
+)
+
 data class LanSyncResponse(
     val cloudSynced: Boolean,
     val stateJson: JSONObject,
@@ -28,6 +33,43 @@ class KindleLanClient(
 ) {
     fun buildStreamUrl(lan: LanConfig, trackId: String): String =
         "${lan.baseUrl}/stream?id=${DriveApiClient.urlEncode(trackId)}&pin=${DriveApiClient.urlEncode(lan.pin)}"
+
+    suspend fun probeSetupInfo(lan: LanConfig): SetupInfoResponse? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${lan.baseUrl}/api/setup_info?pin=${DriveApiClient.urlEncode(lan.pin)}")
+            .get()
+            .build()
+        runCatching {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val raw = resp.body?.string().orEmpty()
+                val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return@use null
+                if (!obj.optBoolean("ok", false)) return@use null
+                SetupInfoResponse(
+                    role = obj.optString("role", "setup"),
+                    configured = obj.optBoolean("configured", false),
+                )
+            }
+        }.getOrNull()
+    }
+
+    suspend fun pushCredentialsToSetup(lan: LanConfig, creds: DriveCreds): String = withContext(Dispatchers.IO) {
+        val bodyJson = creds.toJson().apply {
+            if (!has("folder_url")) put("folder_url", creds.rootFolderId)
+        }
+        val req = Request.Builder()
+            .url("${lan.baseUrl}/api/config?pin=${DriveApiClient.urlEncode(lan.pin)}")
+            .post(bodyJson.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+            if (!resp.isSuccessful || obj == null || !obj.optBoolean("ok", false)) {
+                throw IOException(obj?.optString("error") ?: "Kindle rejected credentials (HTTP ${resp.code})")
+            }
+            obj.optString("message", "Saved to Kindle").ifBlank { "Saved to Kindle" }
+        }
+    }
 
     suspend fun fetchPairing(lan: LanConfig): PairingResponse = withContext(Dispatchers.IO) {
         val obj = getJson("${lan.baseUrl}/api/pairing?pin=${DriveApiClient.urlEncode(lan.pin)}")

@@ -297,7 +297,7 @@ function GDriveStream:addToMainMenu(menu_items)
                 end,
             },
             {
-                text = _("Connect via Phone / PC Browser (Wi-Fi + QR)"),
+                text = _("Link via Phone App or Browser (Wi-Fi + QR)"),
                 keep_menu_open = false,
                 callback = function()
                     self.browser:launchWebSetup()
