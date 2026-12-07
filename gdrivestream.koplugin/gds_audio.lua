@@ -1882,6 +1882,34 @@ function Audio:jumpToTrack(index)
     return self:_startStream(index, { start_byte = 0 })
 end
 
+function Audio:moveTrack(from, to)
+    if type(self.tracks) ~= "table" or #self.tracks < 2 then
+        return nil, "Not enough tracks"
+    end
+    local f = math.max(1, math.min(from, #self.tracks))
+    local t = math.max(1, math.min(to, #self.tracks))
+    if f == t then
+        return true
+    end
+
+    local cur_track = self:currentTrack()
+    local item = table.remove(self.tracks, f)
+    table.insert(self.tracks, t, item)
+
+    if cur_track then
+        for i, tr in ipairs(self.tracks) do
+            if tr == cur_track or (tr.id and tr.id == cur_track.id) then
+                self.index = i
+                break
+            end
+        end
+    else
+        self.index = math.max(1, math.min(self.index, #self.tracks))
+    end
+    self:_saveProgress(true)
+    return true
+end
+
 --- Save a bookmark at the current position. Returns bookmark table or nil, err.
 function Audio:addBookmark(name)
     local track = self:currentTrack()

@@ -4771,6 +4771,30 @@ print("[TEST 37] Chapter sleep & bookmark notes")
     AudioMod._resetForTests()
 end)()
 
+-- TEST 38: Audiobook track queue reordering (moveTrack)
+print("[TEST 38] Queue moveTrack")
+;(function()
+    local AudioMod = require("gds_audio")
+    local cfg38 = Config:new{ settings_path = test_root .. "/settings/t38.lua" }
+    local eng38 = AudioMod:new{ config = cfg38, api = {}, kinamp_opts = false }
+    local tracks = {
+        { id = "t1", name = "Track One" },
+        { id = "t2", name = "Track Two" },
+        { id = "t3", name = "Track Three" },
+    }
+    eng38.tracks = tracks
+    eng38.index = 1
+    eng38.key = "book38"
+
+    local ok = eng38:moveTrack(1, 3)
+    assert_true(ok, "moveTrack succeeds")
+    assert_eq(#eng38.tracks, 3, "track count preserved")
+    assert_eq(eng38.tracks[1].id, "t2", "Track Two is now first")
+    assert_eq(eng38.tracks[3].id, "t1", "Track One is now last")
+
+    AudioMod._resetForTests()
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

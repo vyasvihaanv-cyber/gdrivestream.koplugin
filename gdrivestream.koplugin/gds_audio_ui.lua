@@ -1150,6 +1150,38 @@ function AudioUI:showTrackList()
                 self:_act(function() return engine:jumpToTrack(row._index) end)
             end
         end,
+        onMenuHold = function(_menu, row)
+            if not (row and row._index) then return true end
+            UIManager:close(menu)
+            local index = row._index
+            local track = engine.tracks[index]
+            local dlg
+            dlg = ButtonDialog:new{
+                title = string.format("Track %d: %s", index, track and track.name or "?"),
+                buttons = {
+                    {
+                        { text = _("Play"), callback = function()
+                            UIManager:close(dlg)
+                            self:_act(function() return engine:jumpToTrack(index) end)
+                        end },
+                    },
+                    {
+                        { text = _("Move up"), enabled = index > 1, callback = function()
+                            UIManager:close(dlg)
+                            engine:moveTrack(index, index - 1)
+                            self:showTrackList()
+                        end },
+                        { text = _("Move down"), enabled = index < #engine.tracks, callback = function()
+                            UIManager:close(dlg)
+                            engine:moveTrack(index, index + 1)
+                            self:showTrackList()
+                        end },
+                    },
+                },
+            }
+            UIManager:show(dlg)
+            return true
+        end,
     }
     UIManager:show(menu)
 end

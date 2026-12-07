@@ -1680,6 +1680,17 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         ctrl.play()
     }
 
+    fun moveTrack(fromIndex: Int, toIndex: Int) {
+        val st = _uiState.value
+        if (fromIndex !in st.playlist.indices || toIndex !in st.playlist.indices || fromIndex == toIndex) return
+        val newPlaylist = PlaylistOrder.move(st.playlist, fromIndex, toIndex)
+        val newCurrentIndex = PlaylistOrder.calculateNewCurrentIndex(st.currentTrackIndex, fromIndex, toIndex, st.playlist.size)
+        _uiState.update { it.copy(playlist = newPlaylist, currentTrackIndex = newCurrentIndex) }
+        mediaController?.moveMediaItem(fromIndex, toIndex)
+        snapshotCurrentPlayback()
+        syncAll(interactive = false)
+    }
+
     fun setSpeed(speed: Double) {
         val clamped = kotlin.math.round(speed.coerceIn(0.5, 2.0) * 100.0) / 100.0
         _uiState.update { it.copy(speed = clamped) }

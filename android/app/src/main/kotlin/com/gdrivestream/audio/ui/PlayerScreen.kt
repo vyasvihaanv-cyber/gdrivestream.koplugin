@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -80,6 +81,7 @@ fun PlayerScreen(
     var showBookmarkDialog by remember { mutableStateOf(false) }
     var bookmarkLabel by remember { mutableStateOf("") }
     var showSpeedPanel by remember { mutableStateOf(false) }
+    var trackMenuIndex by remember { mutableStateOf<Int?>(null) }
     val curSec = ui.positionMs / 1000L
 
     Column(
@@ -704,6 +706,61 @@ fun PlayerScreen(
             }
         }
         Spacer(Modifier.height(6.dp))
+    }
+
+    trackMenuIndex?.let { menuIdx ->
+        val track = ui.playlist.getOrNull(menuIdx)
+        if (track != null) {
+            AlertDialog(
+                onDismissRequest = { trackMenuIndex = null },
+                containerColor = GdsColors.Card,
+                titleContentColor = GdsColors.TextPrimary,
+                title = { Text("Track ${menuIdx + 1}: ${track.name}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                trackMenuIndex = null
+                                vm.selectTrack(menuIdx)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Play")
+                        }
+                        if (menuIdx > 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    trackMenuIndex = null
+                                    vm.moveTrack(menuIdx, menuIdx - 1)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Move Up")
+                            }
+                        }
+                        if (menuIdx < ui.playlist.lastIndex) {
+                            OutlinedButton(
+                                onClick = {
+                                    trackMenuIndex = null
+                                    vm.moveTrack(menuIdx, menuIdx + 1)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Move Down")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { trackMenuIndex = null }) {
+                        Text("Cancel", color = GdsColors.TextMuted)
+                    }
+                },
+            )
+        } else {
+            trackMenuIndex = null
+        }
     }
 
     if (showBookmarkDialog) {
