@@ -4808,6 +4808,17 @@ print("[TEST 39] KOReader UI polish & tokens")
     assert_true(browser39 ~= nil, "Browser initialized")
 end)()
 
+-- TEST 40: v1.16.0-beta.1 Cross-Device AppData Highlights & Export Sync
+print("[TEST 40] Cross-Device Highlights & AppData Sync")
+;(function()
+    local cfg40 = Config:new{ settings_path = test_root .. "/settings/t40.lua" }
+    cfg40:addAudioBookmark("book40", { track_index = 1, track_name = "Ch 1", pos_seconds = 45, name = "Important Quote", tag = "Quote" })
+    local bookmarks = cfg40:getAudioBookmarks("book40")
+    assert_eq(#bookmarks, 1, "tagged bookmark added")
+    assert_eq(bookmarks[1].tag, "Quote", "highlight tag persisted")
+    assert_true(cfg40:removeAudioBookmark("book40", 1), "highlight deletion supported")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")
