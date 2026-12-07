@@ -1302,6 +1302,29 @@ function Browser:showActionsMenu()
     UIManager:show(dlg)
 end
 
+--- Short "5m ago" label for a unix timestamp, or nil when unknown.
+local function recentAgo(ts)
+    ts = tonumber(ts)
+    if not ts or ts <= 0 then
+        return nil
+    end
+    local d = math.max(0, os.time() - ts)
+    if d < 60 then
+        return _("just now")
+    elseif d < 3600 then
+        return string.format("%dm ago", math.floor(d / 60))
+    elseif d < 86400 then
+        return string.format("%dh ago", math.floor(d / 3600))
+    elseif d < 7 * 86400 then
+        return string.format("%dd ago", math.floor(d / 86400))
+    elseif d < 30 * 86400 then
+        return string.format("%dw ago", math.floor(d / (7 * 86400)))
+    elseif d < 365 * 86400 then
+        return string.format("%dmo ago", math.floor(d / (30 * 86400)))
+    end
+    return string.format("%dy ago", math.floor(d / (365 * 86400)))
+end
+
 function Browser:showRecentBooks()
     local recents = self.config:get("recent_books") or {}
     if #recents == 0 then
@@ -1331,6 +1354,10 @@ function Browser:showRecentBooks()
         end
         if notes > 0 then
             table.insert(parts, string.format(_("★ %d"), notes))
+        end
+        local ago = recentAgo(r.last_opened)
+        if ago then
+            table.insert(parts, ago)
         end
         table.insert(items, {
             text = r.name or "Untitled",

@@ -65,6 +65,29 @@ function Audio.formatTime(seconds)
     return string.format("%d:%02d", m, s)
 end
 
+--- Short relative label for a unix timestamp ("5m ago"); "" when unknown.
+function Audio.formatRelativeTime(epoch, now)
+    epoch = tonumber(epoch)
+    if not epoch or epoch <= 0 then
+        return ""
+    end
+    local diff = math.max(0, (now or os.time()) - epoch)
+    if diff < 60 then
+        return "just now"
+    elseif diff < 3600 then
+        return string.format("%dm ago", math.floor(diff / 60))
+    elseif diff < 86400 then
+        return string.format("%dh ago", math.floor(diff / 3600))
+    elseif diff < 7 * 86400 then
+        return string.format("%dd ago", math.floor(diff / 86400))
+    elseif diff < 30 * 86400 then
+        return string.format("%dw ago", math.floor(diff / (7 * 86400)))
+    elseif diff < 365 * 86400 then
+        return string.format("%dmo ago", math.floor(diff / (30 * 86400)))
+    end
+    return string.format("%dy ago", math.floor(diff / (365 * 86400)))
+end
+
 ---------------------------------------------------------------------------
 -- Format sniffing (bitrate / duration estimates from the first chunk)
 ---------------------------------------------------------------------------

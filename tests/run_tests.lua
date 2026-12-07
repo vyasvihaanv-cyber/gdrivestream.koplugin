@@ -4724,6 +4724,33 @@ package.loaded["ui/widget/imagewidget"] = nil
 package.loaded["ui/widget/overlapgroup"] = nil
 end)()
 
+-- TEST 36: Recent/history metadata (relative time, progress percent, removal)
+print("[TEST 36] Recent/history metadata")
+do
+    local AudioMod = require("gds_audio")
+    local now = 1000000000
+    assert_eq(AudioMod.formatRelativeTime(0, now), "", "unknown timestamp has no label")
+    assert_eq(AudioMod.formatRelativeTime(now - 10, now), "just now", "seconds -> just now")
+    assert_eq(AudioMod.formatRelativeTime(now - 5 * 60, now), "5m ago", "minutes label")
+    assert_eq(AudioMod.formatRelativeTime(now - 3 * 3600, now), "3h ago", "hours label")
+    assert_eq(AudioMod.formatRelativeTime(now - 2 * 86400, now), "2d ago", "days label")
+    assert_eq(AudioMod.formatRelativeTime(now - 15 * 86400, now), "2w ago", "weeks label")
+    assert_eq(AudioMod.formatRelativeTime(now - 60 * 86400, now), "2mo ago", "months label")
+    assert_eq(AudioMod.formatRelativeTime(now - 400 * 86400, now), "1y ago", "years label")
+
+    local cfg36 = Config:new{ settings_path = test_root .. "/settings/t36.lua" }
+    cfg36:saveAudioProgress("book36", {
+        title = "Recent Book", track_index = 2, track_count = 3,
+        pos_seconds = 90, duration_seconds = 300, speed = 1.25,
+        device = "kindle", updated_at = now,
+    })
+    local recent36 = cfg36:listRecentAudio()
+    assert_eq(#recent36, 1, "recent audiobook listed")
+    assert_eq(recent36[1].rec.track_index, 2, "recent keeps track index")
+    cfg36:clearAudioProgress("book36")
+    assert_eq(#cfg36:listRecentAudio(), 0, "history entry removed")
+end
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

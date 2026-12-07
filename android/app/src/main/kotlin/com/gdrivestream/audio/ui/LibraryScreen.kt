@@ -183,9 +183,9 @@ fun LibraryScreen(
                     border = BorderStroke(1.dp, GdsColors.Border),
                     onClick = {
                         if (ui.libSearchQuery.isNotBlank()) {
-                            vm.loadFolder("", "", pushStack = false, searchQuery = ui.libSearchQuery)
+                            vm.loadFolder("", "", pushStack = false, searchQuery = ui.libSearchQuery, forceRefresh = true)
                         } else if (currentTop != null) {
-                            vm.loadFolder(currentTop.id, currentTop.name, pushStack = false, searchQuery = "")
+                            vm.loadFolder(currentTop.id, currentTop.name, pushStack = false, searchQuery = "", forceRefresh = true)
                         } else {
                             vm.openQuickFolder("root")
                         }
@@ -312,7 +312,7 @@ fun LibraryScreen(
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = {
-                            if (currentTop != null) vm.loadFolder(currentTop.id, currentTop.name, pushStack = false, searchQuery = ui.libSearchQuery)
+                            if (currentTop != null) vm.loadFolder(currentTop.id, currentTop.name, pushStack = false, searchQuery = ui.libSearchQuery, forceRefresh = true)
                             else vm.openQuickFolder("root")
                         },
                         shape = RoundedCornerShape(10.dp),

@@ -160,7 +160,7 @@ KOReader has no audio decoder or speaker driver, and Kindles have no internal sp
 2. **Option A — Native Android App ([`android/`](android/)):**
    - Install [`GDriveStream-Audio.apk`](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/releases/latest/download/GDriveStream-Audio.apk) from [GitHub Releases](https://github.com/vyasvihaanv-cyber/gdrivestream.koplugin/releases/latest) (or build from source in `android/`).
    - Tap **Scan Kindle QR Code** in **Sync / Pair** to scan either the Same-Wi-Fi QR or the Anywhere QR from your Kindle (or import `gdrivestream_auth.json` / `client_secret_*.json` directly).
-   - Uses Android **Media3 ExoPlayer (`MediaSessionService`)** for genuine background playback, lock-screen & Bluetooth headset media controls, continuous speed slider (`0.50×–2.00×`), sleep timer, smart rewind, bookmarks (+ `.md` export), and automatic 2-way sync over Kindle Wi-Fi LAN or Google Drive `appDataFolder`.
+   - Uses Android **Media3 ExoPlayer (`MediaSessionService`)** for genuine background playback, lock-screen & Bluetooth headset media controls, continuous speed slider (`0.50×–2.00×`), sleep timer, smart rewind, bookmarks (+ `.md` export), and automatic 2-way sync over Kindle Wi-Fi LAN or Google Drive `appDataFolder`. Folder listings are cached in memory (5-minute freshness, stale-while-revalidate) with a bounded prefetch of the next folders, and **Continue Listening** shows percent, time left in track, and when you last played each book.
 3. **Option B — Any Phone Browser / PWA (iOS & Android):**
    - **At home on the same Wi-Fi:** Scan **Show QR: Listen on Same Wi-Fi** (or open `http://<kindle-ip>:8776/?pin=...`) on iPhone/Android to browse Drive folders, stream audio (`HTTP 206 Range`, zero Kindle flash writes), take over what's playing on Kindle, and 2-way sync listening positions, bookmarks, playback speed, and `Done +` finished badges.
    - **Away from home (anywhere via Google Drive):** Enable **GitHub Pages** (`Settings → Pages → Deploy from a branch: main /docs`) on your fork/repo, then scan **Show QR: Pair Phone for Anywhere (PWA)** (`https://<user>.github.io/<repo>/#pair=...`). The pairing payload lives only in the URL `#` fragment (never sent to GitHub), stores in your phone browser's `localStorage`, streams directly from Google Drive API via [`docs/sw.js`](docs/sw.js), supports lock-screen MediaSession controls, and syncs positions, bookmarks, and finished state through Google Drive's hidden `appDataFolder` (`gdrivestream_audio_index.json` + per-audiobook snapshots).
@@ -183,7 +183,9 @@ then tap **Read → Browse Books** (or the **Books** filter in **Library**).
   `gdrivestream_progress_<fileId>.json` snapshot the Kindle plugin uses. When a
   web snapshot is newer, KOReader jumps to that percentage on open; when you read
   on the Kindle, its crengine position wins and the browser resumes there.
-  **Continue Reading** on the **Read** tab lists every book in progress.
+  **Continue Reading** on the **Read** tab lists every book in progress, and
+  **Continue Listening** shows each audiobook's progress bar, percent, time left
+  in the current track, and last-played time.
 - **Hosting:** deploy `docs/` to **Cloudflare Pages** (recommended) with the
   existing `tools/cloudflare-oauth-worker` token broker, or use GitHub Pages.
   All reader assets are vendored under `docs/vendor/foliate/`, so the page works

@@ -286,6 +286,10 @@ fun ContinueScreen(
                 val progress = if (rec.durationSeconds != null && rec.durationSeconds > 0L) {
                     (rec.posSeconds.toFloat() / rec.durationSeconds.toFloat()).coerceIn(0f, 1f)
                 } else null
+                val pctLabel = progress?.let { "${Math.round(it * 100)}%" }
+                val remainingLabel = rec.durationSeconds?.takeIf { it > rec.posSeconds }
+                    ?.let { NaturalSort.formatClock(it - rec.posSeconds) + " left in track" }
+                val lastPlayed = NaturalSort.relativeTime(rec.updatedAt)
 
                 GdsCard(
                     borderColor = if (isLoadedNow) GdsColors.Accent else GdsColors.Border,
@@ -319,6 +323,8 @@ fun ContinueScreen(
                                 if (rec.durationSeconds != null && rec.durationSeconds > 0L) {
                                     append(" / ${NaturalSort.formatClock(rec.durationSeconds)}")
                                 }
+                                if (remainingLabel != null) append(" · $remainingLabel")
+                                if (lastPlayed.isNotBlank()) append(" · $lastPlayed")
                             }
                             Text(
                                 text = timeMeta,
@@ -334,6 +340,14 @@ fun ContinueScreen(
                                 if (rec.device.isNotBlank()) DeviceBadge(rec.device)
                                 if (kotlin.math.abs(rec.speed - 1.0) >= 0.01) {
                                     StatusBadge(text = "%.2f×".format(Locale.US, rec.speed))
+                                }
+                                if (!isDone && pctLabel != null) {
+                                    StatusBadge(
+                                        text = pctLabel,
+                                        textColor = GdsColors.BlueBadgeText,
+                                        bgColor = GdsColors.BlueBadgeBg,
+                                        borderColor = GdsColors.BlueBadgeBorder,
+                                    )
                                 }
                                 if (isDone) DoneBadge()
                             }

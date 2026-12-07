@@ -20,6 +20,7 @@ import com.gdrivestream.audio.GdsApp
 import com.gdrivestream.audio.ServicePlaybackEvent
 import com.gdrivestream.audio.data.CloudProviders
 import com.gdrivestream.audio.data.DriveApiClient
+import com.gdrivestream.audio.data.FolderCache
 import com.gdrivestream.audio.data.ListeningStatsManager
 import com.gdrivestream.audio.data.ListeningStatsSummary
 import com.gdrivestream.audio.data.NaturalSort
@@ -133,6 +134,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     private var pausedAtMillis: Long? = null
     private var lastSyncedSec: Long = -1L
     private var bannerJob: Job? = null
+    private val folderCache = FolderCache()
     private var oauthServerSocket: ServerSocket? = null
     private var pendingOAuthVerifier: String = ""
     private var pendingOAuthRedirectUri: String = ""
@@ -1253,27 +1255,101 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    fun loadFolder(folderId: String, folderName: String, pushStack: Boolean, searchQuery: String) {
+    fun loadFolder(
+        folderId: String,
+        folderName: String,
+        pushStack: Boolean,
+        searchQuery: String,
+        forceRefresh: Boolean = false,
+    ) {
+        val creds = app.currentCreds
+        val lan = app.currentLan
+        val cacheKey = folderCache.key(
+            provider = creds?.cloudProvider()?.name ?: if (lan != null) "KINDLE_LAN" else "NONE",
+            account = creds?.effectiveAccountId() ?: lan?.baseUrl.orEmpty(),
+            folderId = folderId,
+            query = searchQuery,
+        )
+        val cached = folderCache.get(cacheKey)
+        fun showItems(items: List<DriveItem>) {
+            _uiState.update { st ->
+                val stack =
+                    if (pushStack) st.libStack + FolderStackEntry(folderId, folderName.ifBlank { "Folder" })
+                    else st.libStack
+                st.copy(
+                    libLoading = false,
+                    libError = null,
+                    libStack = stack,
+                    libSearchQuery = searchQuery,
+                    libItems = items.filter { it.isFolder || it.isAudio },
+                )
+            }
+        }
+        if (cached != null && !forceRefresh) {
+            // Show the cached listing immediately, then revalidate when stale.
+            showItems(cached.items)
+            if (folderCache.isFresh(cached)) return
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(libLoading = true, libError = null) }
+            if (cached == null) {
+                _uiState.update { it.copy(libLoading = true, libError = null) }
+            }
             runCatching {
-                val lan = app.currentLan
                 val items = if (lan != null) {
                     app.kindleLan.listFolder(lan, folderId, searchQuery)
                 } else {
                     app.driveApi.listFolder(folderId, searchQuery)
                 }
-                _uiState.update { st ->
-                    val stack = if (pushStack) st.libStack + FolderStackEntry(folderId, folderName.ifBlank { "Folder" }) else st.libStack
-                    st.copy(
-                        libLoading = false,
-                        libStack = stack,
-                        libSearchQuery = searchQuery,
-                        libItems = items.filter { it.isFolder || it.isAudio },
-                    )
-                }
+                folderCache.put(cacheKey, items)
+                items
+            }.onSuccess { items ->
+                showItems(items)
+                prefetchSubfolders(items)
             }.onFailure { e ->
-                _uiState.update { it.copy(libLoading = false, libError = e.message ?: "Failed to load folder") }
+                if (cached != null) {
+                    // Keep the cached list on screen; only surface a soft warning.
+                    _uiState.update { it.copy(libLoading = false) }
+                    showBanner(
+                        "Couldn't refresh folder: ${e.message ?: "network error"}. Showing cached list.",
+                        isError = true,
+                    )
+                } else {
+                    _uiState.update {
+                        it.copy(libLoading = false, libError = e.message ?: "Failed to load folder")
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Warm the cache for at most two subfolders of the listing just shown, so
+     * opening the most likely next folder is instant. Best-effort: failures are
+     * ignored and nothing is written to disk.
+     */
+    private fun prefetchSubfolders(items: List<DriveItem>) {
+        val creds = app.currentCreds
+        val lan = app.currentLan
+        val provider = creds?.cloudProvider()?.name ?: if (lan != null) "KINDLE_LAN" else "NONE"
+        val account = creds?.effectiveAccountId() ?: lan?.baseUrl.orEmpty()
+        val targets = items.asSequence()
+            .filter { it.isFolder }
+            .take(2)
+            .filter { folderCache.get(folderCache.key(provider, account, it.id, "")) == null }
+            .toList()
+        if (targets.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (folder in targets) {
+                val key = folderCache.key(provider, account, folder.id, "")
+                if (folderCache.get(key) != null) continue
+                runCatching {
+                    val listed = if (lan != null) {
+                        app.kindleLan.listFolder(lan, folder.id, "")
+                    } else {
+                        app.driveApi.listFolder(folder.id, "")
+                    }
+                    folderCache.put(key, listed)
+                }
             }
         }
     }

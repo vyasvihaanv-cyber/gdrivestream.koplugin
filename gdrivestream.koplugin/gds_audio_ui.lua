@@ -357,6 +357,27 @@ function AudioUI:showRecent()
             table.insert(detail, string.format("%d/%d", rec.track_index or 1, rec.track_count))
         end
         table.insert(detail, Audio.formatTime(rec.pos_seconds or 0))
+        if tonumber(rec.duration_seconds) and rec.duration_seconds > 0 then
+            local pct = math.floor((rec.pos_seconds or 0) / rec.duration_seconds * 100 + 0.5)
+            table.insert(detail, string.format("%d%%", math.min(100, pct)))
+        end
+        if math.abs((tonumber(rec.speed) or 1) - 1) > 0.01 then
+            table.insert(detail, string.format("%.2g×", rec.speed))
+        end
+        if rec.device and rec.device ~= "" then
+            table.insert(detail, tostring(rec.device))
+        end
+        local ago = Audio.formatRelativeTime(rec.updated_at or rec.updated)
+        if ago ~= "" then
+            table.insert(detail, ago)
+        end
+        local bm_count = 0
+        if self.config.getAudioBookmarks then
+            bm_count = #(self.config:getAudioBookmarks(r.key) or {})
+        end
+        if bm_count > 0 then
+            table.insert(detail, string.format("★ %d", bm_count))
+        end
         table.insert(items, {
             text = "" .. tostring(rec.title or rec.track_name or "Audiobook"),
             mandatory = table.concat(detail, " · "),
@@ -367,12 +388,30 @@ function AudioUI:showRecent()
     local menu
     menu = Menu:new{
         title = _("Recently Played Audiobooks"),
-        subtitle = _("Tap to resume (streamed, nothing stored)"),
+        subtitle = _("Tap to resume · Hold to remove from history"),
         item_table = items,
         is_borderless = true,
         is_popout = false,
         width = Screen:getWidth(),
         height = Screen:getHeight(),
+        onMenuHold = function(_, row)
+            if not (row and row._rec) then
+                return
+            end
+            UIManager:close(menu)
+            local rec = row._rec
+            UIManager:show(ConfirmBox:new{
+                text = string.format(
+                    _("Remove \"%s\" from listening history?\nThe saved position is deleted on this device."),
+                    tostring(rec.title or rec.track_name or "Audiobook")
+                ),
+                ok_text = _("Remove"),
+                ok_callback = function()
+                    self.config:clearAudioProgress(row._key)
+                    UIManager:show(InfoMessage:new{ text = _("Removed from history."), timeout = 2 })
+                end,
+            })
+        end,
         onMenuSelect = function(_menu, row)
             if not (row and row._rec) then
                 return

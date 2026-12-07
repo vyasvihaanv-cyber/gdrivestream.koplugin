@@ -34,4 +34,17 @@ class NaturalSortTest {
         assertEquals("1:01:05", NaturalSort.formatClock(3665L))
         assertTrue(NaturalSort.formatBytes(1536L).contains("KB"))
     }
+
+    @Test
+    fun relativeTimeUsesReadableBuckets() {
+        val now = 1_000_000_000L
+        assertEquals("", NaturalSort.relativeTime(0L, now))
+        assertEquals("just now", NaturalSort.relativeTime(now - 10, now))
+        assertEquals("5m ago", NaturalSort.relativeTime(now - 5 * 60, now))
+        assertEquals("3h ago", NaturalSort.relativeTime(now - 3 * 3600, now))
+        assertEquals("2d ago", NaturalSort.relativeTime(now - 2 * 86400, now))
+        assertEquals("2w ago", NaturalSort.relativeTime(now - 15 * 86400, now))
+        assertEquals("2mo ago", NaturalSort.relativeTime(now - 60 * 86400, now))
+        assertEquals("1y ago", NaturalSort.relativeTime(now - 400 * 86400, now))
+    }
 }

@@ -53,4 +53,19 @@ object NaturalSort {
         if (bytes < 1073741824L) return "%.1f MB".format(Locale.US, bytes / 1048576.0)
         return "%.2f GB".format(Locale.US, bytes / 1073741824.0)
     }
+
+    /** Short relative label for a unix-seconds timestamp, e.g. "5m ago". */
+    fun relativeTime(epochSeconds: Long, nowSeconds: Long = System.currentTimeMillis() / 1000L): String {
+        if (epochSeconds <= 0L) return ""
+        val diff = (nowSeconds - epochSeconds).coerceAtLeast(0L)
+        return when {
+            diff < 60L -> "just now"
+            diff < 3600L -> "${diff / 60L}m ago"
+            diff < 86400L -> "${diff / 3600L}h ago"
+            diff < 7L * 86400L -> "${diff / 86400L}d ago"
+            diff < 30L * 86400L -> "${diff / (7L * 86400L)}w ago"
+            diff < 365L * 86400L -> "${diff / (30L * 86400L)}mo ago"
+            else -> "${diff / (365L * 86400L)}y ago"
+        }
+    }
 }
