@@ -549,8 +549,25 @@ function Audio.defaultSpawn(spec)
     local pid_file = dir .. "/player.pid"
     os.remove(fifo)
     os.remove(pid_file)
-    if os.execute("mkfifo -m 600 " .. shellQuote(fifo) .. " 2>/dev/null") ~= 0
-        and os.execute("mkfifo " .. shellQuote(fifo) .. " 2>/dev/null") ~= 0 then
+    -- Do not trust os.execute()'s return value: it is a number in Lua 5.1
+    -- but true in Lua 5.2+, so verify the FIFO actually exists instead.
+    local function fifoExists(path)
+        if ok_lfs and lfs and lfs.attributes then
+            return lfs.attributes(path) ~= nil
+        end
+        local p = io.popen("test -p " .. shellQuote(path) .. " && echo yes 2>/dev/null", "r")
+        if not p then
+            return false
+        end
+        local out = p:read("*a")
+        p:close()
+        return out:find("yes", 1, true) ~= nil
+    end
+    os.execute("mkfifo -m 600 " .. shellQuote(fifo) .. " 2>/dev/null")
+    if not fifoExists(fifo) then
+        os.execute("mkfifo " .. shellQuote(fifo) .. " 2>/dev/null")
+    end
+    if not fifoExists(fifo) then
         return nil, "Could not create RAM FIFO (mkfifo missing?)"
     end
 
