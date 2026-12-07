@@ -4751,6 +4751,26 @@ print("[TEST 36] Recent/history metadata")
     assert_eq(#cfg36:listRecentAudio(), 0, "history entry removed")
 end)()
 
+-- TEST 37: Audiobook chapter sleep & bookmark notes
+print("[TEST 37] Chapter sleep & bookmark notes")
+;(function()
+    local AudioMod = require("gds_audio")
+    local cfg37 = Config:new{ settings_path = test_root .. "/settings/t37.lua" }
+    local eng37 = AudioMod:new{ config = cfg37, api = {}, kinamp_opts = false }
+    eng37:setSleepTimer("chapter")
+    assert_true(eng37.sleep_end_of_chapter, "chapter sleep flag set")
+    assert_eq(eng37:getStatus().sleep_chapter, true, "status exposes chapter sleep")
+    eng37:setSleepTimer(0)
+    assert_true(not eng37.sleep_end_of_chapter, "chapter sleep cleared by Off")
+
+    cfg37:addAudioBookmark("k37", { track_index = 1, track_name = "t.mp3", pos_seconds = 10 })
+    assert_eq(#cfg37:getAudioBookmarks("k37"), 1, "bookmark added")
+    assert_true(cfg37:updateAudioBookmark("k37", 1, { name = "Important scene" }), "bookmark note updated")
+    assert_eq(cfg37:getAudioBookmarks("k37")[1].name, "Important scene", "bookmark note persisted")
+    assert_true(not cfg37:updateAudioBookmark("k37", 9, { name = "x" }), "missing bookmark is rejected")
+    AudioMod._resetForTests()
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

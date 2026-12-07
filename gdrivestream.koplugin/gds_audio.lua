@@ -974,6 +974,7 @@ function Audio:getStatus()
         seekable = self:canSeek(),
         sleep_at = self.sleep_at,
         sleep_track = self.sleep_end_of_track and true or nil,
+        sleep_chapter = self.sleep_end_of_chapter and true or nil,
         error = self.last_error,
         notice = self.notice,
     }
@@ -1456,6 +1457,18 @@ function Audio:_tick()
     if self.state ~= "buffering" and self.state ~= "playing" then
         return
     end
+    if self.sleep_end_of_chapter then
+        local ch = self:getCurrentChapterInfo()
+        if not ch or not ch.end_seconds then
+            self.sleep_end_of_chapter = false
+            self:_emit("info", "Sleep timer: no chapters in this track.")
+        elseif self:getPositionSeconds() >= ch.end_seconds - 0.5 then
+            self.sleep_end_of_chapter = false
+            self:pause()
+            self:_emit("info", "Sleep timer: end of chapter, paused.")
+            return
+        end
+    end
     local handle, track = self.handle, self:currentTrack()
     if not handle or not track then
         return
@@ -1896,6 +1909,22 @@ function Audio:getBookmarks()
     return self.config:getAudioBookmarks(self.key)
 end
 
+--- Rename/annotate bookmark `idx` (1-based, in getBookmarks() order).
+function Audio:updateBookmarkNote(idx, note)
+    if not self.key or not self.config or not self.config.updateAudioBookmark then
+        return nil, "Nothing is playing"
+    end
+    note = tostring(note or ""):match("^%s*(.-)%s*$")
+    local ok = self.config:updateAudioBookmark(self.key, idx, { name = note ~= "" and note or nil })
+    if not ok then
+        return nil, "Bookmark not found"
+    end
+    if self.config:get("sync_progress_to_drive") then
+        pcall(function() self:_saveProgress(true) end)
+    end
+    return true
+end
+
 --- Jump to a saved bookmark (may switch track).
 function Audio:jumpToBookmark(bm)
     if type(bm) ~= "table" or not bm.track_index or bm.track_index < 1 or bm.track_index > #self.tracks then
@@ -2040,8 +2069,14 @@ function Audio:setSleepTimer(minutes)
     self:_unschedule(self._sleep_fn)
     self.sleep_at = nil
     self.sleep_end_of_track = false
+    self.sleep_end_of_chapter = false
+    self.sleep_end_of_chapter = false
     if minutes == "track" then
         self.sleep_end_of_track = true
+        return
+    end
+    if minutes == "chapter" then
+        self.sleep_end_of_chapter = true
         return
     end
     minutes = tonumber(minutes) or 0

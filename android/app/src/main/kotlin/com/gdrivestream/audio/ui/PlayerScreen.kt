@@ -403,11 +403,12 @@ fun PlayerScreen(
                             showBookmarkDialog = true
                         },
                     )
-                    val sleepActive = ui.sleepTimer.endOfTrack || ui.sleepTimer.minutesRemaining > 0
+                    val sleepActive = ui.sleepTimer.endOfTrack || ui.sleepTimer.endOfChapter || ui.sleepTimer.minutesRemaining > 0
                     QuickActionPill(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Default.NightsStay,
                         label = when {
+                            ui.sleepTimer.endOfChapter -> "Chapter End"
                             ui.sleepTimer.endOfTrack -> "Track End"
                             ui.sleepTimer.minutesRemaining > 0 -> "${ui.sleepTimer.minutesRemaining}m"
                             else -> "Sleep"

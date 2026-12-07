@@ -617,6 +617,18 @@ function Config:removeAudioBookmark(key, idx)
     return true
 end
 
+function Config:updateAudioBookmark(key, idx, patch)
+    local all = self:get("audio_bookmarks")
+    if type(all) ~= "table" or not key or type(all[key]) ~= "table" or not all[key][idx] or type(patch) ~= "table" then
+        return false
+    end
+    for k, v in pairs(patch) do
+        all[key][idx][k] = v
+    end
+    self:set("audio_bookmarks", all)
+    return true
+end
+
 function Config:clearAudioProgress(key)
     local all = self:get("audio_progress")
     if type(all) == "table" and key and all[key] ~= nil then

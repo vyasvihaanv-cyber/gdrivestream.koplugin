@@ -52,6 +52,7 @@ class PlaybackService : MediaLibraryService() {
     private var mediaSession: MediaLibrarySession? = null
     private var player: ExoPlayer? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var chapterEndMs: Long = 0L
     private var statsTrackerJob: Job? = null
     private var lastTickMillis: Long = 0L
     private var unrecordedMillis: Long = 0L
@@ -134,8 +135,12 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && app.sleepTimer.clearEndOfTrack()) {
-                    exoPlayer.pause()
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    chapterEndMs = 0L
+                    app.sleepTimer.clearEndOfChapter()
+                    if (app.sleepTimer.clearEndOfTrack()) {
+                        exoPlayer.pause()
+                    }
                 }
             }
         })
@@ -155,6 +160,7 @@ class PlaybackService : MediaLibraryService() {
                     .add(SessionCommand(CMD_SKIP_FWD, Bundle.EMPTY))
                     .add(SessionCommand(CMD_BOOKMARK, Bundle.EMPTY))
                     .add(SessionCommand(CMD_REFRESH_LAYOUT, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_SET_CHAPTER_END, Bundle.EMPTY))
                     .build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCmds)
@@ -189,6 +195,9 @@ class PlaybackService : MediaLibraryService() {
                     CMD_REFRESH_LAYOUT -> {
                         val buttons = buildCustomButtons(currentSkipSeconds())
                         mediaSession?.setCustomLayout(buttons)
+                    }
+                    CMD_SET_CHAPTER_END -> {
+                        chapterEndMs = args.getLong("end_ms", 0L)
                     }
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -293,7 +302,15 @@ class PlaybackService : MediaLibraryService() {
         lastTickMillis = System.currentTimeMillis()
         statsTrackerJob = serviceScope.launch {
             while (isActive) {
-                delay(5_000L)
+                delay(2_000L)
+                val p = player
+                if (p != null && chapterEndMs > 0L && app.sleepTimer.state.value.endOfChapter
+                    && p.currentPosition >= chapterEndMs
+                ) {
+                    p.pause()
+                    chapterEndMs = 0L
+                    app.sleepTimer.cancel()
+                }
                 val now = System.currentTimeMillis()
                 val elapsed = (now - lastTickMillis).coerceAtLeast(0L)
                 lastTickMillis = now
@@ -580,6 +597,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_SKIP_FWD = "com.gdrivestream.audio.CMD_SKIP_FWD"
         const val CMD_BOOKMARK = "com.gdrivestream.audio.CMD_BOOKMARK"
         const val CMD_REFRESH_LAYOUT = "com.gdrivestream.audio.CMD_REFRESH_LAYOUT"
+        const val CMD_SET_CHAPTER_END = "com.gdrivestream.audio.CMD_SET_CHAPTER_END"
 
         private const val ID_ROOT = "gds_root"
         private const val ID_CONTINUE = "gds_continue"

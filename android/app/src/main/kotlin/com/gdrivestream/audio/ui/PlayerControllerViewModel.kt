@@ -1645,7 +1645,11 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     fun seekToMs(ms: Long) {
         val ctrl = mediaController ?: return
         val maxDur = ctrl.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-        ctrl.seekTo(ms.coerceIn(0L, maxDur))
+        val target = ms.coerceIn(0L, maxDur)
+        ctrl.seekTo(target)
+        if (app.sleepTimer.state.value.endOfChapter) {
+            chapterIndexForMs(target)?.let { sendChapterSleepEnd(it) }
+        }
         snapshotCurrentPlayback()
         syncAll(interactive = false)
     }
@@ -1685,7 +1689,40 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
 
     fun cycleSleepTimer() {
         val st = app.sleepTimer.cycle()
+        if (st.endOfChapter) {
+            val idx = chapterIndexForMs(mediaController?.currentPosition ?: _uiState.value.positionMs)
+            if (idx == null) {
+                app.sleepTimer.clearEndOfChapter()
+                showBanner("No chapters in this track.", isError = true)
+                return
+            }
+            sendChapterSleepEnd(idx)
+        }
         showBanner(st.label)
+    }
+
+    /** Chapter index containing [ms], or null when no chapter list is loaded. */
+    private fun chapterIndexForMs(ms: Long): Int? {
+        val chapters = _uiState.value.chapters
+        if (chapters.isEmpty()) return null
+        val sec = ms / 1000.0
+        var idx = 0
+        chapters.forEachIndexed { i, c -> if (c.startSeconds <= sec) idx = i }
+        return idx
+    }
+
+    /** Tell the playback service where the active chapter ends. */
+    private fun sendChapterSleepEnd(chapterIndex: Int) {
+        val st = _uiState.value
+        val start = st.chapters.getOrNull(chapterIndex)?.startSeconds ?: return
+        val endSec = st.chapters.getOrNull(chapterIndex + 1)?.startSeconds
+            ?: (st.durationMs / 1000.0).takeIf { it > start }
+            ?: return
+        val args = Bundle().apply { putLong("end_ms", (endSec * 1000).toLong()) }
+        mediaController?.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_SET_CHAPTER_END, Bundle.EMPTY),
+            args,
+        )
     }
 
     fun addBookmark(label: String) {

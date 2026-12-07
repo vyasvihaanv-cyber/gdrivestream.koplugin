@@ -13,9 +13,11 @@ import kotlinx.coroutines.launch
 data class SleepTimerState(
     val minutesRemaining: Int = 0,
     val endOfTrack: Boolean = false,
+    val endOfChapter: Boolean = false,
 ) {
     val label: String
         get() = when {
+            endOfChapter -> "Sleep: Chapter End"
             endOfTrack -> "Sleep: Track End"
             minutesRemaining > 0 -> "Sleep: ${minutesRemaining}m"
             else -> "Sleep: Off"
@@ -38,7 +40,8 @@ class SleepTimerManager {
     fun cycle(): SleepTimerState {
         val cur = _state.value
         val next = when {
-            cur.endOfTrack -> 0
+            cur.endOfChapter -> 0
+            cur.endOfTrack -> -2 // end of chapter
             cur.minutesRemaining <= 0 -> 15
             cur.minutesRemaining <= 15 -> 30
             cur.minutesRemaining <= 30 -> 45
@@ -48,6 +51,7 @@ class SleepTimerManager {
         cancel()
         when {
             next == -1 -> _state.value = SleepTimerState(minutesRemaining = 0, endOfTrack = true)
+            next == -2 -> _state.value = SleepTimerState(minutesRemaining = 0, endOfChapter = true)
             next > 0 -> {
                 val endMs = System.currentTimeMillis() + next * 60_000L
                 deadlineMillis = endMs
@@ -73,6 +77,14 @@ class SleepTimerManager {
 
     fun clearEndOfTrack(): Boolean {
         val was = _state.value.endOfTrack
+        if (was) {
+            _state.value = SleepTimerState()
+        }
+        return was
+    }
+
+    fun clearEndOfChapter(): Boolean {
+        val was = _state.value.endOfChapter
         if (was) {
             _state.value = SleepTimerState()
         }

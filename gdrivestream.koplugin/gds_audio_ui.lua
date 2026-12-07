@@ -810,6 +810,11 @@ function AudioUI:showSleepMenu()
                         sl:onClose()
                         self:_refreshNowPlaying()
                     end },
+                    { text = _("End of chapter"), callback = function(sl)
+                        engine:setSleepTimer("chapter")
+                        sl:onClose()
+                        self:_refreshNowPlaying()
+                    end },
                 },
                 on_change = function(minutes)
                     engine:setSleepTimer(minutes)
@@ -843,6 +848,13 @@ function AudioUI:showSleepMenu()
                     text = _("End of track"),
                     callback = function()
                         engine:setSleepTimer("track")
+                        self:showNowPlaying()
+                    end,
+                },
+                {
+                    text = _("End of chapter"),
+                    callback = function()
+                        engine:setSleepTimer("chapter")
                         self:showNowPlaying()
                     end,
                 },
@@ -926,13 +938,36 @@ function AudioUI:exportBookmarksMarkdown()
     return path
 end
 
---- Bookmarks list: first row adds one at the current position; tap jumps; hold deletes.
+--- Bookmarks list: first row adds one at the current position; tap jumps; hold for options.
 function AudioUI:showBookmarks()
     self:_closePopupDialog()
     local engine = self.engine
     if not engine:currentTrack() then
         UIManager:show(InfoMessage:new{ text = _("Nothing is playing.") })
         return
+    end
+    local function promptNote(idx, current)
+        local dlg
+        dlg = InputDialog:new{
+            title = _("Bookmark note"),
+            input = current or "",
+            description = _("Optional note (leave empty to clear)."),
+            buttons = {
+                {
+                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                    { text = _("Save"), is_enter_default = true, callback = function()
+                        local note = dlg:getInputText()
+                        UIManager:close(dlg)
+                        local ok, err = engine:updateBookmarkNote(idx, note)
+                        UIManager:show(InfoMessage:new{
+                            text = ok and _("Bookmark note saved.") or tostring(err),
+                            timeout = 2,
+                        })
+                    end },
+                },
+            },
+        }
+        UIManager:show(dlg)
     end
     local items = {
         { text = _("+ Add bookmark at current position"), _add = true },
@@ -957,7 +992,8 @@ function AudioUI:showBookmarks()
     end
     local menu
     menu = Menu:new{
-        title = _("Bookmarks (hold to delete)"),
+        title = _("Bookmarks"),
+        subtitle = _("Tap to jump · Hold for options"),
         item_table = items,
         is_borderless = true,
         is_popout = false,
@@ -968,10 +1004,11 @@ function AudioUI:showBookmarks()
             UIManager:close(menu)
             if row._add then
                 local bm, err = engine:addBookmark()
-                UIManager:show(InfoMessage:new{
-                    text = bm and string.format(_("Bookmarked at %s"), fmtClock(bm.pos_seconds)) or tostring(err),
-                    timeout = 2,
-                })
+                if not bm then
+                    UIManager:show(InfoMessage:new{ text = tostring(err), timeout = 2 })
+                    return
+                end
+                promptNote(#engine:getBookmarks(), nil)
             elseif row._export then
                 local path, err = self:exportBookmarksMarkdown()
                 UIManager:show(InfoMessage:new{
@@ -983,11 +1020,33 @@ function AudioUI:showBookmarks()
             end
         end,
         onMenuHold = function(_menu, row)
-            if row and row._idx and self.config and self.config.removeAudioBookmark then
-                UIManager:close(menu)
-                self.config:removeAudioBookmark(engine.key, row._idx)
-                UIManager:show(InfoMessage:new{ text = _("Bookmark deleted."), timeout = 2 })
-            end
+            if not (row and row._idx) then return true end
+            UIManager:close(menu)
+            local bm, idx = row._bm, row._idx
+            local dlg
+            dlg = ButtonDialog:new{
+                title = string.format("%s · %s", tostring(bm.name or _("Bookmark")), fmtClock(bm.pos_seconds)),
+                buttons = {
+                    {
+                        { text = _("Jump"), callback = function()
+                            UIManager:close(dlg)
+                            self:_act(function() return engine:jumpToBookmark(bm) end)
+                        end },
+                        { text = _("Edit note"), callback = function()
+                            UIManager:close(dlg)
+                            promptNote(idx, bm.name)
+                        end },
+                    },
+                    {
+                        { text = _("Delete"), callback = function()
+                            UIManager:close(dlg)
+                            self.config:removeAudioBookmark(engine.key, idx)
+                            UIManager:show(InfoMessage:new{ text = _("Bookmark deleted."), timeout = 2 })
+                        end },
+                    },
+                },
+            }
+            UIManager:show(dlg)
             return true
         end,
     }

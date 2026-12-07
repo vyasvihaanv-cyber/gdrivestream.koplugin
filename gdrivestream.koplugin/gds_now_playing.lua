@@ -238,6 +238,9 @@ function NowPlayingScreen:_computeViewModel(content_w)
     elseif st.sleep_track then
         extra_notice = _("Sleep at end of track")
             .. (extra_notice ~= "" and (" · " .. extra_notice) or "")
+    elseif st.sleep_chapter then
+        extra_notice = _("Sleep at end of chapter")
+            .. (extra_notice ~= "" and (" · " .. extra_notice) or "")
     end
 
     local pos_s = tonumber(st.pos_seconds) or 0
@@ -287,7 +290,7 @@ function NowPlayingScreen:_computeViewModel(content_w)
         time_summary = summary,
         play_label = playing and _("Pause") or _("Play"),
         vol_label = vol_btn,
-        sleep_label = (st.sleep_at or st.sleep_track) and _("Timer On") or _("Sleep"),
+        sleep_label = (st.sleep_at or st.sleep_track or st.sleep_chapter) and _("Timer On") or _("Sleep"),
         tracks_label = (st.track_count or 0) > 1 and string.format(_("Tracks (%d)"), st.track_count) or _("Chapters"),
     }
 end
