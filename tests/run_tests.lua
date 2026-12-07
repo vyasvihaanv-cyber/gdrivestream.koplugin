@@ -4105,7 +4105,7 @@ print("\n[TEST 29] Phone Companion & two-way sync...")
     local st_html, _h_html, html_body = pc:_handleRequest("GET", "/?pin=123456", {}, "")
     assert_eq(st_html, "200 OK", "Serves mobile web player HTML")
     assert_true(html_body:find("window.__GDS_KINDLE_BOOT__", 1, true) ~= nil, "Injects boot payload into phone_player.html")
-    assert_true(html_body:find("GDriveStream Audio", 1, true) ~= nil, "Includes app title in HTML")
+    assert_true(html_body:find("<title>GDriveStream", 1, true) ~= nil, "Includes app title in HTML")
 
     local st_sync, _hs, sync_body = pc:_handleRequest("POST", "/api/sync?pin=123456", {}, json_mod.encode({
         items = {
