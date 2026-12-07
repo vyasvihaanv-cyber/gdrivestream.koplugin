@@ -1219,7 +1219,7 @@ if ffi_ok then
         scheduler = { scheduleIn = function() end, unschedule = function() end },
         audio_dir = e2e_dir,
     }
-    assert_true(real_engine:play({ { id = "E1", name = "e2e.mp3", ext = "mp3", size = 0 } }, 1, { key = "E2E" }), "e2e play")
+    assert_true(real_engine:play({ { id = "E1", name = "e2e.mp3", ext = "mp3", size = 0 } }, 1, { key = "E2E" }), "e2e play (err=" .. tostring(real_engine.last_error) .. ", state=" .. tostring(real_engine.state) .. ")")
     local guard = 0
     while real_engine.state == "buffering" or real_engine.state == "playing" do
         real_engine:_tick()
