@@ -4726,7 +4726,7 @@ end)()
 
 -- TEST 36: Recent/history metadata (relative time, progress percent, removal)
 print("[TEST 36] Recent/history metadata")
-do
+;(function()
     local AudioMod = require("gds_audio")
     local now = 1000000000
     assert_eq(AudioMod.formatRelativeTime(0, now), "", "unknown timestamp has no label")
@@ -4749,7 +4749,7 @@ do
     assert_eq(recent36[1].rec.track_index, 2, "recent keeps track index")
     cfg36:clearAudioProgress("book36")
     assert_eq(#cfg36:listRecentAudio(), 0, "history entry removed")
-end
+end)()
 
 -- Clean up all test files
 RamBuffer.purgeAll()
