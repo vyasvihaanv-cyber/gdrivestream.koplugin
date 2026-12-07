@@ -24,6 +24,11 @@ local _ = require("gettext")
 local Audio = require("gds_audio")
 local RamBuffer = require("gds_ram_buffer")
 
+-- Icons are optional: if the icon bundle or SVG renderer is unavailable we fall
+-- back to plain text (the previous labels) so a button is never blank.
+local ok_icons, Icons = pcall(require, "gds_icons")
+if not ok_icons then Icons = nil end
+
 local ok_bt, Bluetooth = pcall(require, "gds_bluetooth")
 local ok_line, LineWidget = pcall(require, "ui/widget/linewidget")
 local ok_prog, ProgressWidget = pcall(require, "ui/widget/progresswidget")
@@ -54,12 +59,67 @@ function NowPlayingScreen:_scale(n)
     return n
 end
 
-function NowPlayingScreen:_makeButtonBox(id, label, w, h, font_size, inverted)
+--- Button showing a Material icon (vendored decided source, see
+--- `icons/README.md`) beside an optional text label. `label` may be ""
+--- for an icon-only button; `fallback` is the text shown when the icon
+--- file or SVG renderer is unavailable (the previous text-only label).
+--- The box records `_icon_name`/`_icon_group`/`_label_widget` so dynamic
+--- buttons (Play/Pause, Volume/Speed) can swap their icon in place.
+function NowPlayingScreen:_makeButtonBox(id, label, w, h, font_size, inverted, icon_name, fallback)
+    label = label or ""
     local fg = inverted and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
     local bg = inverted and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE
     local bs = (Size and Size.border and Size.border.window) or 2
     local iw = math.max(8, w - 2 * bs)
     local ih = math.max(8, h - 2 * bs)
+
+    local icon_size
+    if label == "" then
+        icon_size = math.min(48, math.floor(ih * 0.55))
+    else
+        icon_size = math.min(36, math.floor(ih * 0.45))
+    end
+    icon_size = math.max(16, icon_size)
+    local icon_span_w = math.max(4, self:_scale(6))
+
+    local icon_widget
+    if icon_name and Icons and Icons.make then
+        local ok_iw, widget = pcall(Icons.make, icon_name, icon_size, { fallback = nil })
+        if ok_iw then
+            icon_widget = widget
+        end
+    end
+
+    local content
+    local label_widget
+    local icon_group
+    if icon_widget and label ~= "" then
+        label_widget = TextWidget:new{
+            text = label,
+            face = Font:getFace("smallinfofont", font_size or 17),
+            max_width = math.max(10, iw - icon_size - icon_span_w - 8),
+            fgcolor = fg,
+        }
+        icon_group = HorizontalGroup:new{
+            align = "center",
+            icon_widget,
+            HorizontalSpan:new{ width = icon_span_w },
+            label_widget,
+        }
+        content = icon_group
+    elseif icon_widget then
+        content = icon_widget
+    else
+        local text = (fallback ~= nil and fallback ~= "") and fallback or label
+        label_widget = TextWidget:new{
+            text = text,
+            face = Font:getFace("smallinfofont", font_size or 17),
+            max_width = math.max(10, iw - 8),
+            fgcolor = fg,
+        }
+        content = label_widget
+    end
+
     local box = FrameContainer:new{
         width = iw,
         height = ih,
@@ -71,14 +131,13 @@ function NowPlayingScreen:_makeButtonBox(id, label, w, h, font_size, inverted)
         background = bg,
         [1] = CenterContainer:new{
             dimen = Geom:new{ w = iw, h = ih },
-            [1] = TextWidget:new{
-                text = label,
-                face = Font:getFace("smallinfofont", font_size or 17),
-                max_width = math.max(10, iw - 8),
-                fgcolor = fg,
-            },
+            [1] = content,
         },
         _action_id = id,
+        _icon_name = icon_name,
+        _icon_size = icon_size,
+        _icon_group = icon_group,
+        _label_widget = label_widget,
     }
     if self._button_boxes then
         table.insert(self._button_boxes, { id = id, box = box })
@@ -261,6 +320,28 @@ local function resetWidgetLayout(container)
     end
 end
 
+--- Swap a button's icon in place (Play/Pause, Volume/Speed). The desired
+--- name is always tracked on the box; the widget is only replaced when an
+--- icon group was built (i.e. SVG rendering is available), so text-only
+--- builds keep working through the label widget alone.
+function NowPlayingScreen:_refreshButtonIcon(box, desired_name)
+    if not box or not desired_name or box._icon_name == desired_name then
+        return false
+    end
+    box._icon_name = desired_name
+    local group = box._icon_group
+    if group and Icons and Icons.make then
+        local ok_iw, widget = pcall(Icons.make, desired_name, box._icon_size or 28, { fallback = nil })
+        if ok_iw and widget then
+            group[1] = widget
+            resetWidgetLayout(group)
+            resetWidgetLayout(box[1])
+            return true
+        end
+    end
+    return false
+end
+
 function NowPlayingScreen:_applyViewModel(vm)
     local w = self._w
     if not w then
@@ -288,9 +369,11 @@ function NowPlayingScreen:_applyViewModel(vm)
         resetWidgetLayout(w.prog_section)
     end
 
+    self:_refreshButtonIcon(w.play_box, vm.playing and "pause_white" or "play_arrow_white")
     if setWidgetText(w.play_label, vm.play_label) and w.play_box then
         resetWidgetLayout(w.play_box[1])
     end
+    self:_refreshButtonIcon(w.vol_box, (vm.st and vm.st.vol_ok) and "volume_up" or "speed")
     if setWidgetText(w.vol_label, vm.vol_label) and w.vol_box then
         resetWidgetLayout(w.vol_box[1])
     end
@@ -440,7 +523,7 @@ function NowPlayingScreen:_buildLayout()
     local header_btn_w = math.floor(sw * 0.28)
     local header_mid_w = math.max(80, sw - 2 * header_btn_w)
     local top_bar = HorizontalGroup:new{
-        self:_makeButtonBox("back", _("< Back"), header_btn_w, header_h, 20, false),
+        self:_makeButtonBox("back", _("Back"), header_btn_w, header_h, 20, false, "arrow_back", _("< Back")),
         CenterContainer:new{
             dimen = Geom:new{ w = header_mid_w, h = header_h },
             [1] = TextWidget:new{
@@ -449,7 +532,7 @@ function NowPlayingScreen:_buildLayout()
                 fgcolor = Blitbuffer.COLOR_BLACK,
             },
         },
-        self:_makeButtonBox("sleep_screen", _("Sleep"), header_btn_w, header_h, 20, false),
+        self:_makeButtonBox("sleep_screen", _("Sleep"), header_btn_w, header_h, 20, false, "bedtime", _("Sleep")),
     }
     self:_registerZone("back", 0, 0, header_btn_w, header_h, action_fns.back)
     self:_registerZone("sleep_screen", sw - header_btn_w, 0, header_btn_w, header_h, action_fns.sleep_screen)
@@ -520,25 +603,25 @@ function NowPlayingScreen:_buildLayout()
     local play_w = math.floor(w5 * 1.25)
     local side_w = math.floor((content_w - 4 * gap - play_w) / 4)
 
-    local play_box = self:_makeButtonBox("toggle_pause", vm.play_label, play_w, row1_h, 24, true)
+    local play_box = self:_makeButtonBox("toggle_pause", vm.play_label, play_w, row1_h, 24, true, vm.playing and "pause_white" or "play_arrow_white", vm.play_label)
     local primary_row = HorizontalGroup:new{
-        self:_makeButtonBox("prev_track", "|<", side_w, row1_h, 24, false),
+        self:_makeButtonBox("prev_track", "", side_w, row1_h, 24, false, "skip_previous", "|<"),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("seek_back", "<< " .. skip .. "s", side_w, row1_h, 20, false),
+        self:_makeButtonBox("seek_back", skip .. "s", side_w, row1_h, 20, false, "fast_rewind", "<< " .. skip .. "s"),
         HorizontalSpan:new{ width = gap },
         play_box,
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("seek_fwd", skip .. "s >>", side_w, row1_h, 20, false),
+        self:_makeButtonBox("seek_fwd", skip .. "s", side_w, row1_h, 20, false, "fast_forward", skip .. "s >>"),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("next_track", ">|", side_w, row1_h, 24, false),
+        self:_makeButtonBox("next_track", "", side_w, row1_h, 24, false, "skip_next", ">|"),
     }
 
     local w4 = math.floor((content_w - 3 * gap) / 4)
-    local vol_box = self:_makeButtonBox("vol_or_speed", vm.vol_label, w4, row2_h, 18, false)
-    local sleep_box = self:_makeButtonBox("sleep_timer", vm.sleep_label, w4, row2_h, 18, false)
-    local tracks_box = self:_makeButtonBox("tracks", vm.tracks_label, w4, row2_h, 18, false)
+    local vol_box = self:_makeButtonBox("vol_or_speed", vm.vol_label, w4, row2_h, 18, false, st.vol_ok and "volume_up" or "speed", vm.vol_label)
+    local sleep_box = self:_makeButtonBox("sleep_timer", vm.sleep_label, w4, row2_h, 18, false, "bedtime", vm.sleep_label)
+    local tracks_box = self:_makeButtonBox("tracks", vm.tracks_label, w4, row2_h, 18, false, "queue_music", vm.tracks_label)
     local util_row1 = HorizontalGroup:new{
-        self:_makeButtonBox("bluetooth", _("BT"), w4, row2_h, 18, false),
+        self:_makeButtonBox("bluetooth", _("BT"), w4, row2_h, 18, false, "bluetooth", _("BT")),
         HorizontalSpan:new{ width = gap },
         vol_box,
         HorizontalSpan:new{ width = gap },
@@ -549,15 +632,15 @@ function NowPlayingScreen:_buildLayout()
 
     local w3 = math.floor((content_w - 4 * gap) / 5)
     local util_row2 = HorizontalGroup:new{
-        self:_makeButtonBox("prev_chapter", _("< Ch"), w3, row3_h, 16, false),
+        self:_makeButtonBox("prev_chapter", _("Ch"), w3, row3_h, 16, false, "chevron_left", _("< Ch")),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("bookmarks", _("Marks"), w3, row3_h, 16, false),
+        self:_makeButtonBox("bookmarks", _("Marks"), w3, row3_h, 16, false, "bookmark", _("Marks")),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("stop", _("Stop"), w3, row3_h, 16, false),
+        self:_makeButtonBox("stop", _("Stop"), w3, row3_h, 16, false, "stop", _("Stop")),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 16, false),
+        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 16, false, "settings", _("Settings")),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("next_chapter", _("Ch >"), w3, row3_h, 16, false),
+        self:_makeButtonBox("next_chapter", _("Ch"), w3, row3_h, 16, false, "chevron_right", _("Ch >")),
     }
 
     local title_w = TextBoxWidget:new{
@@ -687,10 +770,10 @@ function NowPlayingScreen:_buildLayout()
         vol_box = vol_box,
         sleep_box = sleep_box,
         tracks_box = tracks_box,
-        play_label = play_box[1][1],
-        vol_label = vol_box[1][1],
-        sleep_label = sleep_box[1][1],
-        tracks_label = tracks_box[1][1],
+        play_label = play_box._label_widget or play_box[1][1],
+        vol_label = vol_box._label_widget or vol_box[1][1],
+        sleep_label = sleep_box._label_widget or sleep_box[1][1],
+        tracks_label = tracks_box._label_widget or tracks_box[1][1],
     }
     self.status_snapshot = st
     self._w.cover_holder = cover_holder

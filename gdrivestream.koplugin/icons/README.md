@@ -15,7 +15,13 @@ and keep the black fill so they render correctly on grayscale e-ink.
 | `battery_full.svg` | sleep screen battery |
 | `lock.svg` | sleep screen hint |
 | `filter_1..4.svg` | sleep screen corner unlock buttons |
-| `play_arrow.svg`, `pause.svg`, `fast_forward.svg`, `fast_rewind.svg` | player controls (available) |
+| `play_arrow_white.svg`, `pause_white.svg` | Now Playing play/pause button (white glyphs for the inverted black button; derived from upstream `play_arrow`/`pause` with a white fill) |
+| `skip_previous.svg`, `skip_next.svg` | Now Playing prev/next track (icon-only) |
+| `fast_rewind.svg`, `fast_forward.svg` | Now Playing seek −/+ Ns buttons |
+| `arrow_back.svg`, `bedtime.svg` | Now Playing header Back / Sleep buttons; `bedtime.svg` also the sleep-timer button |
+| `bluetooth.svg`, `volume_up.svg`, `speed.svg`, `queue_music.svg` | Now Playing Bluetooth / Volume-or-Speed / Tracks buttons |
+| `chevron_left.svg`, `chevron_right.svg`, `bookmark.svg`, `stop.svg`, `settings.svg` | Now Playing prev/next chapter, bookmarks, stop, settings buttons |
+| `play_arrow.svg`, `pause.svg` | player controls (available, black variants) |
 | `graphic_eq.svg`, `menu_book.svg`, `folder.svg`, `cloud.svg` | library/status (available) |
 
 `gds_icons.lua` always falls back to text if an icon or the SVG renderer is

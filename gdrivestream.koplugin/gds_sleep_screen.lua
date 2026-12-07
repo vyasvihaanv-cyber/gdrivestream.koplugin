@@ -1,5 +1,8 @@
--- Audiobook sleep screen overlay ("Playing audio") with backlight shutoff
--- and unlock via Power button or 4 corner buttons pressed in order (1 -> 2 -> 3 -> 4).
+-- Audiobook sleep screen overlay ("Playing audio") shown over KOReader's
+-- default wallpaper, with backlight shutoff and unlock via Power button
+-- or 4 corner buttons pressed in order (1 -> 2 -> 3 -> 4). All audio
+-- features (swipe seek, two-finger pause, keep-awake, hall-sensor pause)
+-- are unchanged -- only the backdrop is KOReader's screensaver image.
 
 local Blitbuffer = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
@@ -46,6 +49,205 @@ AudioSleepScreen.active_instance = nil
 
 local function defaultHintText()
     return _("Magnetic cover sleep paused while locked.\nUnlock: press Power or tap corners 1 -> 2 -> 3 -> 4.")
+end
+
+-- KOReader default wallpaper resolution, mirroring upstream
+-- frontend/ui/screensaver.lua: honour the configured screensaver_type
+-- (cover / document_cover / random_image from screensaver_dir) and fall
+-- back to KOReader's bundled resources/koreader.png exactly as upstream.
+
+local _plugin_dir_cache = nil
+local function sleepPluginDir()
+    if _plugin_dir_cache and _plugin_dir_cache ~= "" then
+        return _plugin_dir_cache
+    end
+    local src = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("\\", "/")
+    _plugin_dir_cache = src:match("^(.*)[/\\][^/\\]+$") or ""
+    return _plugin_dir_cache
+end
+
+local function readerSettings()
+    return rawget(_G, "G_reader_settings")
+end
+
+local function readSsSetting(settings, key, default)
+    if settings and settings.readSetting then
+        local ok, v = pcall(function() return settings:readSetting(key) end)
+        if ok and v ~= nil then
+            return v
+        end
+    end
+    return default
+end
+
+local function ssSettingIsTrue(settings, key)
+    if settings and settings.isTrue then
+        local ok, v = pcall(function() return settings:isTrue(key) end)
+        return ok and v == true
+    end
+    return false
+end
+
+local function ssSettingIsFalse(settings, key)
+    if settings and settings.isFalse then
+        local ok, v = pcall(function() return settings:isFalse(key) end)
+        return ok and v == true
+    end
+    return false
+end
+
+local function ssFileExists(path)
+    if type(path) ~= "string" or path == "" then
+        return false
+    end
+    local fh = io.open(path, "rb")
+    if fh then
+        fh:close()
+        return true
+    end
+    return false
+end
+
+local IMAGE_EXTENSIONS = {
+    png = true, jpg = true, jpeg = true, gif = true, bmp = true,
+    webp = true, svg = true, tif = true, tiff = true,
+}
+
+local function isImagePath(path)
+    if type(path) ~= "string" then
+        return false
+    end
+    local ext = path:match("%.([^./\\]+)$")
+    return ext ~= nil and IMAGE_EXTENSIONS[ext:lower()] == true
+end
+
+local function listSsImages(dir)
+    local files = {}
+    if type(dir) ~= "string" or dir == "" then
+        return files
+    end
+    local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
+    if not (ok_lfs and lfs and lfs.dir) then
+        return files
+    end
+    local ok_iter, iter, state, init = pcall(lfs.dir, dir)
+    if not (ok_iter and iter) then
+        return files
+    end
+    local prefix = (dir:sub(-1) == "/") and dir or (dir .. "/")
+    local ok_loop = pcall(function()
+        for entry in iter, state, init do
+            if type(entry) == "string" and entry ~= "." and entry ~= ".."
+                and not entry:match("^%._") and isImagePath(entry) then
+                table.insert(files, prefix .. entry)
+            end
+        end
+    end)
+    if not ok_loop then
+        return {}
+    end
+    table.sort(files)
+    return files
+end
+
+local function pickSsRandomImage(dir, settings)
+    local files = listSsImages(dir)
+    if #files == 0 then
+        return nil
+    end
+    if ssSettingIsTrue(settings, "screensaver_cycle_images_alphabetically") then
+        local idx = (tonumber(readSsSetting(settings, "screensaver_cycle_index", 0)) or 0) + 1
+        if idx > #files then
+            idx = 1
+        end
+        if settings and settings.saveSetting then
+            pcall(function() settings:saveSetting("screensaver_cycle_index", idx) end)
+        end
+        return files[idx]
+    end
+    return files[math.random(#files)]
+end
+
+local function ssCoverImage(path)
+    -- Book cover Blitbuffer via the running UI's bookinfo, like upstream.
+    local ui = nil
+    local ok_r, readerui = pcall(require, "apps/reader/readerui")
+    if ok_r and readerui and readerui.instance then
+        ui = readerui.instance
+    end
+    if not ui then
+        local ok_f, fm = pcall(require, "apps/filemanager/filemanager")
+        if ok_f and fm and fm.instance then
+            ui = fm.instance
+        end
+    end
+    if ui and ui.bookinfo and ui.bookinfo.getCoverImage then
+        local ok_c, bb = pcall(function() return ui.bookinfo:getCoverImage(ui.document, path) end)
+        if ok_c and bb then
+            return bb
+        end
+    end
+    return nil
+end
+
+--- Resolve KOReader's default sleep-screen wallpaper.
+--- @return path string|nil, image Blitbuffer|nil (one of the two)
+function AudioSleepScreen.resolveWallpaper(opts)
+    opts = opts or {}
+    local settings = opts.settings or readerSettings()
+    local exists = opts.file_exists or ssFileExists
+
+    if opts.wallpaper_file and opts.wallpaper_file ~= "" and exists(opts.wallpaper_file) then
+        return opts.wallpaper_file
+    end
+
+    local stype = readSsSetting(settings, "screensaver_type", "disable")
+    local path
+    if stype == "document_cover" then
+        local p = readSsSetting(settings, "screensaver_document_cover")
+        if p and exists(p) then
+            if isImagePath(p) then
+                path = p
+            else
+                local bb = ssCoverImage(p)
+                if bb then
+                    return nil, bb
+                end
+            end
+        end
+    elseif stype == "cover" then
+        local lastfile = readSsSetting(settings, "lastfile")
+        if lastfile and exists(lastfile) then
+            if isImagePath(lastfile) then
+                path = lastfile
+            else
+                local bb = ssCoverImage(lastfile)
+                if bb then
+                    return nil, bb
+                end
+            end
+        end
+    end
+    if not path and (stype == "random_image" or stype == "cover" or stype == "document_cover") then
+        local dir = readSsSetting(settings, "screensaver_dir")
+        path = pickSsRandomImage(dir, settings)
+    end
+    if path then
+        return path
+    end
+
+    -- KOReader's own ultimate fallback image (see upstream screensaver.lua).
+    local candidates = { "resources/koreader.png" }
+    local pdir = opts.plugin_dir or sleepPluginDir()
+    if pdir and pdir ~= "" then
+        table.insert(candidates, pdir .. "/../../resources/koreader.png")
+    end
+    for _, c in ipairs(candidates) do
+        if exists(c) then
+            return c
+        end
+    end
+    return nil
 end
 
 --- Map screen coordinates `(x, y)` into corner index 1..4 (clockwise from top-left) or nil.
@@ -154,6 +356,77 @@ function AudioSleepScreen:_makeIconLabelRow(icon_name, text, icon_size, font_siz
         HorizontalSpan:new{ width = self:_scale(5) },
         label,
     }
+end
+
+--- Full-screen KOReader default wallpaper widget (screensaver image),
+--- or nil when no wallpaper resolves / ImageWidget is unavailable, in
+--- which case the caller keeps the previous plain-white layout.
+function AudioSleepScreen:_makeWallpaperWidget()
+    local settings = self.reader_settings or readerSettings()
+    local path, bb = AudioSleepScreen.resolveWallpaper({
+        settings = settings,
+        plugin_dir = self.plugin_dir,
+        wallpaper_file = self.wallpaper_file,
+    })
+    self._wallpaper_path = path
+    if not path and not bb then
+        return nil
+    end
+    local ok_img, ImageWidget = pcall(require, "ui/widget/imagewidget")
+    if not ok_img or not ImageWidget then
+        return nil
+    end
+    -- Same widget settings upstream screensaver.lua uses for its image.
+    local widget_settings = {
+        width = self.sw,
+        height = self.sh,
+        scale_factor = ssSettingIsFalse(settings, "screensaver_stretch_images") and 0 or nil,
+        crop_to_fit = ssSettingIsTrue(settings, "screensaver_images_crop_to_fit"),
+        stretch_limit_percentage = tonumber(readSsSetting(settings, "screensaver_stretch_limit_percentage")),
+    }
+    if bb then
+        widget_settings.image = bb
+        widget_settings.image_disposable = true
+    else
+        widget_settings.file = path
+        widget_settings.file_do_cache = false
+        widget_settings.alpha = true
+    end
+    local ok_w, widget = pcall(function() return ImageWidget:new(widget_settings) end)
+    if not (ok_w and widget) then
+        return nil
+    end
+    if widget._bb == nil and widget.bb == nil and widget.image == nil then
+        logger.dbg("GDriveStream: wallpaper image failed to render, using plain sleep screen")
+        return nil
+    end
+    self._wallpaper_widget = widget
+    -- Border fill behind the image, honouring screensaver_img_background
+    -- ("black" is upstream's default for images, "white", or "none").
+    local bg_setting = tostring(readSsSetting(settings, "screensaver_img_background", "black") or "black")
+    local bg
+    if bg_setting == "black" then
+        bg = Blitbuffer.COLOR_BLACK
+    elseif bg_setting == "white" then
+        bg = Blitbuffer.COLOR_WHITE
+    end
+    if bg ~= nil then
+        local ok_fc, frame = pcall(function()
+            return FrameContainer:new{
+                width = self.sw,
+                height = self.sh,
+                bordersize = 0,
+                padding = 0,
+                margin = 0,
+                background = bg,
+                [1] = widget,
+            }
+        end)
+        if ok_fc and frame then
+            return frame
+        end
+    end
+    return widget
 end
 
 function AudioSleepScreen:init()
@@ -280,32 +553,9 @@ function AudioSleepScreen:init()
     local center_items = VerticalGroup:new{
         align = "center",
     }
-    -- Cover art (already cached in RAM by Now Playing); sized to leave room for the text.
-    local cover_path = nil
-    if self.engine and self.engine.getCoverPath then
-        local ok_c, p = pcall(function() return self.engine:getCoverPath() end)
-        cover_path = ok_c and p or nil
-    end
-    if cover_path then
-        local ok_img, ImageWidget = pcall(require, "ui/widget/imagewidget")
-        if ok_img and ImageWidget then
-            local side = math.min(math.floor(center_h * 0.5), math.floor(self.sw * 0.7))
-            local ok_new, img = pcall(function()
-                return ImageWidget:new{
-                    file = cover_path,
-                    width = side,
-                    height = side,
-                    scale_factor = 0,
-                    file_do_cache = false,
-                }
-            end)
-            if ok_new and img then
-                self._cover_widget = img
-                table.insert(center_items, img)
-                table.insert(center_items, VerticalSpan:new{ width = self:_scale(18) })
-            end
-        end
-    end
+    -- NOTE: cover art is no longer drawn here -- the backdrop is now
+    -- KOReader's default wallpaper (below). Cover art still shows on
+    -- the Now Playing screen.
     table.insert(center_items, title_row)
     if status_line ~= "" then
         table.insert(center_items, VerticalSpan:new{ width = self:_scale(12) })
@@ -324,27 +574,64 @@ function AudioSleepScreen:init()
     end
     table.insert(center_items, self.hint_widget)
 
+    -- Default KOReader wallpaper behind everything; our unlock/status
+    -- features stay on top, unchanged. Without a wallpaper (or without
+    -- OverlapGroup) we keep the previous plain-white layout exactly.
+    local wallpaper = self:_makeWallpaperWidget()
+    local center_widget = center_items
+    if wallpaper then
+        -- White message box over the wallpaper, mirroring KOReader's
+        -- default screensaver message container, so the text stays
+        -- readable over any image. Corner buttons have white frames.
+        local bs = (Size and Size.border and Size.border.window) or 2
+        self._center_frame = FrameContainer:new{
+            bordersize = bs,
+            padding = self:_scale(14),
+            margin = 0,
+            color = Blitbuffer.COLOR_BLACK,
+            background = Blitbuffer.COLOR_WHITE,
+            [1] = center_items,
+        }
+        center_widget = self._center_frame
+    end
+
     local center_box = CenterContainer:new{
         dimen = Geom:new{ w = self.sw, h = center_h },
-        [1] = center_items,
+        [1] = center_widget,
     }
     self.center_items = center_items
     self.center_box = center_box
 
     self.dimen = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
-    self[1] = FrameContainer:new{
-        width = self.sw,
-        height = self.sh,
-        bordersize = 0,
-        padding = 0,
-        margin = 0,
-        background = Blitbuffer.COLOR_WHITE,
-        [1] = VerticalGroup:new{
-            top_row,
-            center_box,
-            bottom_row,
-        },
+    local foreground = VerticalGroup:new{
+        top_row,
+        center_box,
+        bottom_row,
     }
+    local layered = false
+    if wallpaper then
+        local ok_ov, OverlapGroup = pcall(require, "ui/widget/overlapgroup")
+        if ok_ov and OverlapGroup then
+            self._wallpaper_layer = wallpaper
+            self[1] = OverlapGroup:new{
+                dimen = { w = self.sw, h = self.sh },
+                wallpaper,
+                foreground,
+            }
+            layered = true
+        end
+    end
+    if not layered then
+        self[1] = FrameContainer:new{
+            width = self.sw,
+            height = self.sh,
+            bordersize = 0,
+            padding = 0,
+            margin = 0,
+            background = Blitbuffer.COLOR_WHITE,
+            [1] = foreground,
+        }
+    end
 
     local full = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
     self.ges_events = {
@@ -840,6 +1127,9 @@ function AudioSleepScreen:_setHint(msg)
     if self.center_box and self.center_box.resetLayout then
         pcall(function() self.center_box:resetLayout() end)
     end
+    if self._center_frame and self._center_frame.resetLayout then
+        pcall(function() self._center_frame:resetLayout() end)
+    end
     if UIManager and UIManager.setDirty then
         UIManager:setDirty(self, "ui")
     end
@@ -1024,6 +1314,10 @@ function AudioSleepScreen:onCloseWidget()
     if self._cover_widget and self._cover_widget.free then
         pcall(function() self._cover_widget:free() end)
         self._cover_widget = nil
+    end
+    if self._wallpaper_widget and self._wallpaper_widget.free then
+        pcall(function() self._wallpaper_widget:free() end)
+        self._wallpaper_widget = nil
     end
     if UIManager and UIManager.unschedule then
         pcall(function() UIManager:unschedule(self._keepalive_fn) end)

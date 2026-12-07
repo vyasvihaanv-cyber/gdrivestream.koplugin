@@ -183,15 +183,21 @@ Legend: ✅ done · ◐ partial · ☐ todo
   in `Theme.kt`; fixed the Settings "Advanced" panel collapsing mid-typing.
 - **KOReader**: `gds_icons.lua` icon system (Material SVG, text fallback) and
   sleep-screen restyle — numbered corner icons, headphone title icon,
-  clock/battery icons, lock hint icon. Web-reader progress is applied on open
+  clock/battery icons, lock hint icon. Now Playing buttons use the same
+  vendored Material icons (icon + label, text fallback, white play/pause
+  glyphs on the inverted button), and the audio sleep screen now shows
+  KOReader's default wallpaper (screensaver image, falling back to the
+  bundled `resources/koreader.png`) behind the unchanged unlock/status
+  features, with the status text in a white message box. Web-reader progress is applied on open
   via `GotoPercent`, while crengine xpointers stay authoritative for Kindle reads.
 
 ### Still to do
 
 - Android: replace ad-hoc banners with M3 `Snackbar`, audit touch targets and
   content descriptions, consolidate remaining raw colours onto `MaterialTheme`.
-- KOReader: apply the icon/token system to Now Playing, browser menu and
-  settings dialogs; define a grayscale type ramp module shared by all screens.
+- KOReader: apply the icon/token system to the browser menu and
+  settings dialogs (Now Playing buttons and both sleep screens are done);
+  define a grayscale type ramp module shared by all screens.
 - PWA: replace `<div onclick>` rows in the remaining lists (tracks, chapters,
   bookmarks) with the same accessible pattern; add inline validation.
 

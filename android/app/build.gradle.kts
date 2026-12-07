@@ -12,8 +12,8 @@ android {
         applicationId = "com.gdrivestream.audio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.13.0"
+        versionCode = 8
+        versionName = "1.14.0"
 
         val webCid = (project.findProperty("GDS_WEB_CLIENT_ID") as String?) ?: System.getenv("GDS_WEB_CLIENT_ID") ?: ""
         val webSec = (project.findProperty("GDS_WEB_CLIENT_SECRET") as String?) ?: System.getenv("GDS_WEB_CLIENT_SECRET") ?: ""

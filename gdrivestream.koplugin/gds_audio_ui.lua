@@ -599,6 +599,8 @@ function AudioUI:showSleepScreen(opts)
         engine = self.engine,
         power_device = opts.power_device,
         now_fn = opts.now_fn,
+        plugin_dir = opts.plugin_dir or self.plugin_dir,
+        reader_settings = opts.reader_settings,
         on_unlock = function()
             if self.sleep_screen == ss then
                 self.sleep_screen = nil

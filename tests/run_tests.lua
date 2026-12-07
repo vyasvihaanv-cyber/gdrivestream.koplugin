@@ -4548,6 +4548,181 @@ end)()
     assert_eq(mcfg:get("webdav_url"), "https://nas.local:5006", "WebSetup saves webdav_url")
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 35: Now Playing Material icons & sleep-screen KOReader wallpaper
+--------------------------------------------------------------------------------
+print("[TEST 35] Now Playing icons & sleep-screen wallpaper")
+;(function()
+-- Part A: Now Playing buttons carry vendored Material icon names, swap
+-- play/pause and volume/speed icons in place, and keep text fallbacks
+-- when the SVG renderer is unavailable (no ImageWidget preload here).
+local NPS = require("gds_now_playing")
+local icon_eng_state = "playing"
+local icon_vol_ok = true
+local icon_eng = {
+    state = "playing",
+    tracks = { { id = "t1", name = "Chapter 1.mp3", ext = "mp3" } },
+    index = 1,
+    currentTrack = function(self) return self.tracks[self.index] end,
+    isActive = function(self) return icon_eng_state == "playing" end,
+    getStatus = function(self)
+        return {
+            state = icon_eng_state,
+            title = "Icon Test Book",
+            track_name = "Chapter 1.mp3",
+            track_index = 1,
+            track_count = 1,
+            pos_seconds = 30,
+            total_seconds = 120,
+            buffer_bytes = 4096,
+            speed = 1.25,
+            vol_ok = icon_vol_ok,
+            volume = 80,
+        }
+    end,
+    pause = function(self) icon_eng_state = "paused" end,
+    resume = function(self) icon_eng_state = "playing" end,
+}
+local ConfigIcon = require("gds_config")
+local np_icon = NPS:new{
+    engine = icon_eng,
+    config = ConfigIcon:new(),
+    ui_controller = { _act = function(_, fn) return fn() end },
+}
+local function findBox(screen, id)
+    for _, entry in ipairs(screen._button_boxes or {}) do
+        if entry.id == id then
+            return entry.box
+        end
+    end
+    return nil
+end
+assert_eq(findBox(np_icon, "prev_track")._icon_name, "skip_previous", "prev track uses skip_previous icon")
+assert_eq(findBox(np_icon, "next_track")._icon_name, "skip_next", "next track uses skip_next icon")
+assert_eq(findBox(np_icon, "seek_back")._icon_name, "fast_rewind", "seek back uses fast_rewind icon")
+assert_eq(findBox(np_icon, "seek_fwd")._icon_name, "fast_forward", "seek fwd uses fast_forward icon")
+assert_eq(findBox(np_icon, "toggle_pause")._icon_name, "pause_white", "playing state shows white pause icon")
+assert_eq(findBox(np_icon, "bluetooth")._icon_name, "bluetooth", "bluetooth button uses bluetooth icon")
+assert_eq(findBox(np_icon, "vol_or_speed")._icon_name, "volume_up", "volume-capable player uses volume_up icon")
+assert_eq(findBox(np_icon, "sleep_timer")._icon_name, "bedtime", "sleep timer uses bedtime icon")
+assert_eq(findBox(np_icon, "tracks")._icon_name, "queue_music", "tracks button uses queue_music icon")
+assert_eq(findBox(np_icon, "settings")._icon_name, "settings", "settings button uses settings icon")
+assert_eq(findBox(np_icon, "prev_track")._label_widget.text, "|<", "icon-only button falls back to old text when SVG unavailable")
+local play_label_ref = np_icon._w.play_label
+icon_eng_state = "paused"
+np_icon:refreshView()
+assert_eq(findBox(np_icon, "toggle_pause")._icon_name, "play_arrow_white", "paused state swaps to white play icon")
+assert_eq(np_icon._w.play_label, play_label_ref, "play label widget reused across icon swap")
+assert_true(play_label_ref.text:find("Play", 1, true) ~= nil, "play label text updates when paused")
+icon_vol_ok = false
+np_icon:refreshView()
+assert_eq(findBox(np_icon, "vol_or_speed")._icon_name, "speed", "non-volume player swaps to speed icon")
+
+-- Part B: KOReader default wallpaper resolution (upstream screensaver modes).
+local ASS = require("gds_sleep_screen")
+local function fakeSettings(map)
+    return {
+        readSetting = function(_, k) return map[k] end,
+        isTrue = function(_, k) return map[k] == true end,
+        isFalse = function(_, k) return map[k] == false end,
+        saveSetting = function(_, k, v) map[k] = v end,
+    }
+end
+local wp_dir = test_root .. "/wallpapers"
+os.execute("mkdir -p '" .. wp_dir .. "'")
+local wp_file = wp_dir .. "/wp.png"
+local wfh = assert(io.open(wp_file, "wb"))
+wfh:write("fake-png")
+wfh:close()
+local doc_path = ASS.resolveWallpaper({ settings = fakeSettings({
+    screensaver_type = "document_cover",
+    screensaver_document_cover = wp_file,
+}) })
+assert_eq(doc_path, wp_file, "document_cover wallpaper resolves to configured image")
+local cover_path = ASS.resolveWallpaper({ settings = fakeSettings({
+    screensaver_type = "cover",
+    lastfile = wp_file,
+}) })
+assert_eq(cover_path, wp_file, "cover wallpaper resolves to lastfile image")
+local rnd_dir = test_root .. "/wallpaper_random"
+os.execute("mkdir -p '" .. rnd_dir .. "'")
+for _, name in ipairs({ "a.png", "b.jpg", "notes.txt" }) do
+    local fh = assert(io.open(rnd_dir .. "/" .. name, "wb"))
+    fh:write("x")
+    fh:close()
+end
+local rnd_map = {
+    screensaver_type = "random_image",
+    screensaver_dir = rnd_dir,
+    screensaver_cycle_images_alphabetically = true,
+    screensaver_cycle_index = 0,
+}
+local rnd_settings = fakeSettings(rnd_map)
+assert_eq(ASS.resolveWallpaper({ settings = rnd_settings }), rnd_dir .. "/a.png", "cycle mode picks first image alphabetically")
+assert_eq(rnd_map.screensaver_cycle_index, 1, "cycle mode advances the cycle index")
+assert_eq(ASS.resolveWallpaper({ settings = rnd_settings }), rnd_dir .. "/b.jpg", "cycle mode picks next image")
+local kr_dir = test_root .. "/koreader/plugins/gdrivestream.koplugin"
+os.execute("mkdir -p '" .. test_root .. "/koreader/resources'")
+local kr_fh = assert(io.open(test_root .. "/koreader/resources/koreader.png", "wb"))
+kr_fh:write("fake-koreader-png")
+kr_fh:close()
+local fb_path = ASS.resolveWallpaper({
+    settings = fakeSettings({ screensaver_type = "disable" }),
+    plugin_dir = kr_dir,
+})
+assert_eq(fb_path, kr_dir .. "/../../resources/koreader.png", "disable mode falls back to bundled resources/koreader.png")
+local none_path = ASS.resolveWallpaper({
+    settings = fakeSettings({ screensaver_type = "disable" }),
+    plugin_dir = test_root .. "/nonexistent.koplugin",
+    file_exists = function() return false end,
+})
+assert_eq(none_path, nil, "no wallpaper resolves to nil when everything is missing")
+
+-- Part C: with ImageWidget + OverlapGroup available, the sleep screen
+-- layers the wallpaper behind the unchanged foreground and unlock flow.
+package.preload["ui/widget/imagewidget"] = function()
+    local C = make_widget_class()
+    local base_new = C.new
+    function C:new(o)
+        local w = base_new(self, o)
+        w._bb = {}
+        w.file = o and o.file or nil
+        w._settings = o
+        return w
+    end
+    return C
+end
+package.preload["ui/widget/overlapgroup"] = make_widget_class
+local ss_wp = ASS:new{
+    engine = {
+        getStatus = function()
+            return { state = "playing", title = "Wallpaper Book", track_name = "Ch 1.mp3", track_index = 1, track_count = 1 }
+        end,
+    },
+    wallpaper_file = wp_file,
+    reader_settings = fakeSettings({
+        screensaver_type = "disable",
+        screensaver_img_background = "white",
+    }),
+}
+assert_eq(ss_wp._wallpaper_path, wp_file, "sleep screen records resolved wallpaper path")
+assert_true(ss_wp._wallpaper_layer ~= nil, "sleep screen layers wallpaper when OverlapGroup available")
+assert_eq(ss_wp[1][1], ss_wp._wallpaper_layer, "wallpaper is the bottom overlap layer")
+assert_true(ss_wp[1][2] ~= nil, "foreground controls stay on top of wallpaper")
+assert_true(ss_wp._center_frame ~= nil, "status text gets readable box over wallpaper")
+assert_eq(ss_wp.title_widget.text, "Playing audio", "sleep screen title retained over wallpaper")
+ss_wp:onTap(nil, { pos = { x = 20, y = 20 } })
+ss_wp:onTap(nil, { pos = { x = 1050, y = 20 } })
+ss_wp:onTap(nil, { pos = { x = 1050, y = 1430 } })
+assert_false(ss_wp.unlocked, "still locked after 3 corners over wallpaper")
+ss_wp:onTap(nil, { pos = { x = 20, y = 1430 } })
+assert_true(ss_wp.unlocked, "corner unlock sequence retained over wallpaper")
+package.preload["ui/widget/imagewidget"] = nil
+package.preload["ui/widget/overlapgroup"] = nil
+package.loaded["ui/widget/imagewidget"] = nil
+package.loaded["ui/widget/overlapgroup"] = nil
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")
