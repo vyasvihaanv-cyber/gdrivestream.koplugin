@@ -4795,6 +4795,19 @@ print("[TEST 38] Queue moveTrack")
     AudioMod._resetForTests()
 end)()
 
+-- TEST 39: v1.15.0-beta.5 KOReader UI polish & token consistency
+print("[TEST 39] KOReader UI polish & tokens")
+;(function()
+    local AudioUIMod = require("gds_audio_ui")
+    local BrowserMod = require("gds_browser")
+    local cfg39 = Config:new{ settings_path = test_root .. "/settings/t39.lua" }
+    local eng39 = require("gds_audio"):new{ config = cfg39, api = {}, kinamp_opts = false }
+    local ui39 = AudioUIMod:new{ config = cfg39, api = {}, engine = eng39 }
+    assert_true(ui39 ~= nil, "AudioUI initialized")
+    local browser39 = BrowserMod:new{ config = cfg39 }
+    assert_true(browser39 ~= nil, "Browser initialized")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")
