@@ -4662,6 +4662,7 @@ assert_eq(ASS.resolveWallpaper({ settings = rnd_settings }), rnd_dir .. "/a.png"
 assert_eq(rnd_map.screensaver_cycle_index, 1, "cycle mode advances the cycle index")
 assert_eq(ASS.resolveWallpaper({ settings = rnd_settings }), rnd_dir .. "/b.jpg", "cycle mode picks next image")
 local kr_dir = test_root .. "/koreader/plugins/gdrivestream.koplugin"
+os.execute("mkdir -p '" .. kr_dir .. "'")
 os.execute("mkdir -p '" .. test_root .. "/koreader/resources'")
 local kr_fh = assert(io.open(test_root .. "/koreader/resources/koreader.png", "wb"))
 kr_fh:write("fake-koreader-png")
