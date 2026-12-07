@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +67,9 @@ fun SettingsScreen(
     val clipboard = LocalClipboardManager.current
     val isSignedIn = ui.creds?.hasValidAuth() == true
     var webdavProfileInput by remember { mutableStateOf("") }
-    var showAdvancedOptions by remember(ui.webClientIdInput, ui.hasBuiltInPublisherClient) {
+    // Initialize once: keying this on the text field caused the panel to collapse
+    // mid-typing (every keystroke re-created the state as `false`).
+    var showAdvancedOptions by rememberSaveable {
         mutableStateOf(!ui.hasBuiltInPublisherClient && ui.webClientIdInput.isBlank())
     }
 

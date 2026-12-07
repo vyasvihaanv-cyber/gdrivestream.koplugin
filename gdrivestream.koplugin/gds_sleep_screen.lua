@@ -20,6 +20,11 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local logger = require("logger")
 local _ = require("gettext")
 
+-- Icons are optional: if the icon bundle or SVG renderer is unavailable we fall
+-- back to plain text so the screen is never blank.
+local ok_icons, Icons = pcall(require, "gds_icons")
+if not ok_icons then Icons = nil end
+
 local Screen = Device.screen
 
 local AudioSleepScreen = InputContainer:extend{
@@ -91,9 +96,32 @@ function AudioSleepScreen:_scale(n)
     return n
 end
 
+function AudioSleepScreen:_makeIcon(name, size, opts)
+    if not Icons then
+        return nil
+    end
+    local ok, widget = pcall(Icons.make, name, size, opts)
+    if ok and widget then
+        return widget
+    end
+    return nil
+end
+
+--- Corner unlock buttons: Material numbered icons (filter_1..filter_4) with a
+--- plain number fallback when icons are unavailable.
 function AudioSleepScreen:_makeCornerButton(label, size)
     local bs = (Size and Size.border and Size.border.window) or 2
     local inner = math.max(16, size - 2 * bs)
+    local icon = self:_makeIcon("filter_" .. tostring(label), math.floor(inner * 0.72), {
+        fallback = tostring(label),
+        fallback_face = "cfont",
+        fallback_size = 22,
+    })
+    local content = icon or TextWidget:new{
+        text = label,
+        face = Font:getFace("cfont", 22),
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
     return FrameContainer:new{
         width = inner,
         height = inner,
@@ -104,12 +132,27 @@ function AudioSleepScreen:_makeCornerButton(label, size)
         background = Blitbuffer.COLOR_WHITE,
         [1] = CenterContainer:new{
             dimen = Geom:new{ w = inner, h = inner },
-            [1] = TextWidget:new{
-                text = label,
-                face = Font:getFace("cfont", 22),
-                fgcolor = Blitbuffer.COLOR_BLACK,
-            },
+            [1] = content,
         },
+    }
+end
+
+--- Build a horizontal "icon + label" row, e.g. clock + 14:32.
+function AudioSleepScreen:_makeIconLabelRow(icon_name, text, icon_size, font_size)
+    local label = TextWidget:new{
+        text = tostring(text),
+        face = Font:getFace("smallinfofont", font_size or 18),
+        fgcolor = Blitbuffer.COLOR_BLACK,
+    }
+    local icon = self:_makeIcon(icon_name, icon_size or 20)
+    if not icon then
+        return label
+    end
+    return HorizontalGroup:new{
+        align = "center",
+        icon,
+        HorizontalSpan:new{ width = self:_scale(5) },
+        label,
     }
 end
 
@@ -134,6 +177,7 @@ function AudioSleepScreen:init()
         self:_pollPowerKeyTick()
     end
 
+    -- Text status (book / track name).
     local status_parts = {}
     if self.engine and self.engine.getStatus then
         local ok, st = pcall(function() return self.engine:getStatus() end)
@@ -147,11 +191,11 @@ function AudioSleepScreen:init()
             end
         end
     end
-    local clk_bat = {}
-    local clk = os.date("%H:%M")
-    if clk and clk ~= "" then
-        table.insert(clk_bat, clk)
-    end
+    local status_line = table.concat(status_parts, "\n")
+
+    -- Icon status (clock + battery) replaces the old "Bat 85%" text run.
+    local clock_text = os.date("%H:%M")
+    local battery_pct = nil
     local ok_bp, bp = pcall(function()
         local pd = self:_getPowerD()
         if pd and pd.getCapacity then
@@ -160,12 +204,8 @@ function AudioSleepScreen:init()
         return nil
     end)
     if ok_bp and type(bp) == "number" then
-        table.insert(clk_bat, string.format(_("Bat %d%%"), math.floor(bp)))
+        battery_pct = math.floor(bp)
     end
-    if #clk_bat > 0 then
-        table.insert(status_parts, table.concat(clk_bat, " · "))
-    end
-    local status_line = table.concat(status_parts, "\n")
 
     local text_w = math.floor(self.sw * 0.78)
     self.title_widget = TextWidget:new{
@@ -187,6 +227,36 @@ function AudioSleepScreen:init()
         alignment = "center",
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
+
+    -- Title row: headphone icon + "Playing audio" (title text stays for clarity).
+    local title_row = self.title_widget
+    local title_icon = self:_makeIcon("headphones", self:_scale(30))
+    if title_icon then
+        title_row = HorizontalGroup:new{
+            align = "center",
+            title_icon,
+            HorizontalSpan:new{ width = self:_scale(10) },
+            self.title_widget,
+        }
+    end
+
+    -- Meta row: clock + time, battery icon + percentage.
+    local meta_items = HorizontalGroup:new{ align = "center" }
+    local meta_added = false
+    local function add_meta(widget, gap)
+        if not widget then return end
+        if meta_added then
+            table.insert(meta_items, HorizontalSpan:new{ width = gap or self:_scale(18) })
+        end
+        table.insert(meta_items, widget)
+        meta_added = true
+    end
+    if clock_text and clock_text ~= "" then
+        add_meta(self:_makeIconLabelRow("schedule", clock_text, self:_scale(18), 18))
+    end
+    if battery_pct then
+        add_meta(self:_makeIconLabelRow("battery_full", string.format("%d%%", battery_pct), self:_scale(20), 18))
+    end
 
     local b1 = self:_makeCornerButton("1", self.btn_size)
     local b2 = self:_makeCornerButton("2", self.btn_size)
@@ -236,12 +306,22 @@ function AudioSleepScreen:init()
             end
         end
     end
-    table.insert(center_items, self.title_widget)
+    table.insert(center_items, title_row)
     if status_line ~= "" then
-        table.insert(center_items, VerticalSpan:new{ width = self:_scale(14) })
+        table.insert(center_items, VerticalSpan:new{ width = self:_scale(12) })
         table.insert(center_items, self.subtitle_widget)
     end
+    if meta_added then
+        table.insert(center_items, VerticalSpan:new{ width = self:_scale(14) })
+        table.insert(center_items, meta_items)
+    end
     table.insert(center_items, VerticalSpan:new{ width = self:_scale(22) })
+    -- Hint: lock icon above the instruction text.
+    local hint_icon = self:_makeIcon("lock", self:_scale(16))
+    if hint_icon then
+        table.insert(center_items, hint_icon)
+        table.insert(center_items, VerticalSpan:new{ width = self:_scale(6) })
+    end
     table.insert(center_items, self.hint_widget)
 
     local center_box = CenterContainer:new{

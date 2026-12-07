@@ -3,69 +3,168 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#111318">
+<meta name="theme-color" content="#0f1116">
+<meta name="description" content="Stream audiobooks and ebooks from Google Drive, Dropbox, OneDrive or WebDAV without downloading them to your device.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="./manifest.json">
-<title>GDriveStream Audio</title>
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<title>GDriveStream — Read &amp; Listen</title>
 <style>
 :root{
-  --bg:#0f1116;--card:#181c24;--card2:#212632;--border:#2b3242;
-  --text:#f3f4f6;--muted:#9aa3b2;--accent:#5b8cff;--accent2:#22c55e;--warn:#f59e0b;--danger:#ef4444;
+  /* Design tokens — see DESIGN.md. Material 3 colour roles + spacing/type scale. */
+  --md-primary:#5b8cff;--md-on-primary:#ffffff;--md-primary-container:#1b2a4a;
+  --md-surface:#0f1116;--md-surface-container:#181c24;--md-surface-container-high:#212632;
+  --md-outline:#2b3242;--md-on-surface:#f3f4f6;--md-on-surface-variant:#9aa3b2;
+  --md-success:#22c55e;--md-warning:#f59e0b;--md-error:#ef4444;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;
+  --radius-sm:8px;--radius-md:12px;--radius-lg:16px;--radius-full:999px;
+  --motion-fast:120ms ease-out;--motion-base:200ms ease-out;
+  --type-caption:.75rem;--type-label:.8125rem;--type-body:.9375rem;--type-title:1.0625rem;--type-headline:1.375rem;--type-display:1.75rem;
+  /* Legacy aliases (kept so existing markup keeps working). */
+  --bg:var(--md-surface);--card:var(--md-surface-container);--card2:var(--md-surface-container-high);--border:var(--md-outline);
+  --text:var(--md-on-surface);--muted:var(--md-on-surface-variant);--accent:var(--md-primary);--accent2:var(--md-success);--warn:var(--md-warning);--danger:var(--md-error);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.45}
-body{padding-bottom:76px}
-.wrap{max-width:680px;margin:0 auto;padding:12px 14px}
-header.top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0 12px;border-bottom:1px solid var(--border);margin-bottom:12px}
-.brand{font-weight:700;font-size:1.05rem;display:flex;align-items:center;gap:8px}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5;font-size:16px}
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+.wrap{max-width:680px;margin:0 auto;padding:var(--space-3) var(--space-4)}
+h1,h2,h3,h4{line-height:1.25;letter-spacing:-.01em}
+h3{font-size:var(--type-headline);font-weight:700}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+header.top{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-2) 0 var(--space-3);border-bottom:1px solid var(--border);margin-bottom:var(--space-3)}
+.brand{font-weight:700;font-size:var(--type-title);display:flex;align-items:center;gap:var(--space-2)}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:.76rem;font-weight:600;background:var(--card2);border:1px solid var(--border);color:var(--muted)}
 .pill.ok{color:#86efac;border-color:#1e4d2b;background:#10291a}
 .pill.warn{color:#fcd34d;border-color:#5c4312;background:#261d09}
-.banner{padding:10px 12px;border-radius:10px;margin-bottom:12px;font-size:.88rem;border:1px solid var(--border);background:var(--card2)}
+.banner{padding:var(--space-3);border-radius:var(--radius-md);margin-bottom:var(--space-3);font-size:var(--type-body);border:1px solid var(--border);background:var(--card2);animation:fade-in var(--motion-base)}
 .banner.ok{border-color:#1e4d2b;background:#10291a;color:#bbf7d0}
 .banner.err{border-color:#692323;background:#291214;color:#fecaca}
-.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:var(--space-4);margin-bottom:var(--space-3)}
+.empty{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);text-align:center;padding:var(--space-6) var(--space-4);color:var(--muted)}
+.empty svg{opacity:.5}
+.empty-title{font-weight:700;color:var(--text);font-size:var(--type-title)}
+.spinner{width:22px;height:22px;border:2.5px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;display:inline-block;vertical-align:middle}
+.btn.loading{pointer-events:none;opacity:.75}
+.btn.loading .spinner{width:15px;height:15px;border-width:2px;border-top-color:currentColor}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes fade-in{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .col{display:flex;flex-direction:column;gap:4px}
 .muted{color:var(--muted);font-size:.85rem}
 .small{font-size:.78rem}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 14px;border-radius:10px;border:1px solid var(--border);background:var(--card2);color:var(--text);font-size:.92rem;font-weight:600;cursor:pointer;min-height:42px;text-decoration:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 var(--space-4);border-radius:var(--radius-md);border:1px solid var(--border);background:var(--card2);color:var(--text);font-size:var(--type-label);font-weight:600;cursor:pointer;min-height:48px;text-decoration:none;transition:background var(--motion-fast),border-color var(--motion-fast),transform var(--motion-fast)}
+.btn:hover{background:var(--card);border-color:var(--border)}
 .btn:active{transform:scale(.98)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#4a7bf0;border-color:#4a7bf0}
 .btn.good{background:#16a34a;border-color:#16a34a;color:#fff}
 .btn.danger{background:#7f1d1d;border-color:#991b1b;color:#fee2e2}
-.btn.sm{padding:6px 10px;min-height:34px;font-size:.82rem;border-radius:8px}
+.btn.sm{padding:0 var(--space-3);min-height:44px;font-size:var(--type-label);border-radius:var(--radius-sm)}
 .btn.block{width:100%}
-.btn:disabled{opacity:.45;cursor:not-allowed}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
-.grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
-.art{width:74px;height:74px;border-radius:12px;background:linear-gradient(135deg,#1e293b,#3b5bdb);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.35rem;flex-shrink:0;border:1px solid var(--border)}
-input[type=range]{width:100%;accent-color:var(--accent);height:28px;cursor:pointer}
-input[type=text],input[type=password],input[type=url],select,textarea{width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);background:#0b0d12;color:var(--text);font-size:.92rem;font-family:inherit}
-textarea{min-height:74px;font-family:monospace;font-size:.8rem}
-label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1d5db}
-.list-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--card);margin-bottom:8px;cursor:pointer}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn.icon{padding:0;width:48px;min-width:48px}
+.btn.icon.sm{width:44px;min-width:44px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2)}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-2)}
+.grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:var(--space-1)}
+.art{width:74px;height:74px;border-radius:var(--radius-md);background:linear-gradient(135deg,#1e293b,#3b5bdb);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:var(--type-display);flex-shrink:0;border:1px solid var(--border)}
+input[type=range]{width:100%;accent-color:var(--accent);height:44px;cursor:pointer}
+input[type=text],input[type=password],input[type=url],select,textarea{width:100%;padding:0 var(--space-3);min-height:48px;border-radius:var(--radius-md);border:1px solid var(--border);background:var(--card2);color:var(--text);font-size:var(--type-body);font-family:inherit;transition:border-color var(--motion-fast)}
+input[type=text]:focus-visible,select:focus-visible,textarea:focus-visible{border-color:var(--accent)}
+input[aria-invalid=true]{border-color:var(--danger)}
+textarea{min-height:74px;padding:var(--space-2) var(--space-3);font-family:monospace;font-size:var(--type-caption)}
+label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--space-3) 0 var(--space-1);color:#d1d5db}
+.list-item{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);padding:var(--space-3);border-radius:var(--radius-md);border:1px solid var(--border);background:var(--card);margin-bottom:var(--space-2);cursor:pointer;transition:background var(--motion-fast),border-color var(--motion-fast)}
+.list-item:hover{background:var(--card2)}
 .list-item:active{background:var(--card2)}
 .list-item.active{border-color:var(--accent);background:#172136}
-.badge{display:inline-block;padding:2px 7px;border-radius:6px;font-size:.73rem;font-weight:700;background:var(--card2);color:var(--muted);border:1px solid var(--border)}
+.badge{display:inline-block;padding:2px 7px;border-radius:var(--radius-full);font-size:var(--type-caption);font-weight:700;background:var(--card2);color:var(--muted);border:1px solid var(--border)}
 .badge.done{background:#12301e;color:#86efac;border-color:#1e4d2b}
 .badge.dev{background:#1a2540;color:#93c5fd;border-color:#2c4272}
-.nav{position:fixed;bottom:0;left:0;right:0;background:rgba(17,19,24,.96);backdrop-filter:blur(10px);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);z-index:50;padding-bottom:env(safe-area-inset-bottom)}
-.nav button{background:none;border:none;color:var(--muted);padding:10px 4px;font-size:.78rem;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
-.nav button.active{color:var(--accent)}
+.nav{position:fixed;bottom:0;left:0;right:0;background:rgba(17,19,24,.96);backdrop-filter:blur(10px);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(5,1fr);z-index:50;padding-bottom:env(safe-area-inset-bottom)}
+.nav button{background:none;border:none;color:var(--muted);padding:var(--space-2) 4px;font-size:var(--type-caption);font-weight:600;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;min-height:56px;position:relative}
+.nav button svg{width:24px;height:24px;fill:currentColor}
+.nav button:hover{color:var(--text)}
+.nav button.active,.nav button[aria-current=page]{color:var(--accent)}
+.nav button[aria-current=page]::before{content:"";position:absolute;top:0;width:28px;height:3px;border-radius:0 0 3px 3px;background:var(--accent)}
 .hidden{display:none!important}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
-.tabbar{display:flex;gap:6px;margin-bottom:10px}
+.chips{display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.tabbar{display:flex;gap:var(--space-1);margin-bottom:var(--space-2)}
 .tabbar .btn{flex:1}
 .tabbar .btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (max-width:360px){.grid5{grid-template-columns:repeat(3,1fr)}.wrap{padding-left:var(--space-3);padding-right:var(--space-3)}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}.btn:active{transform:none}}
+
+/* ---------- Reader (desktop-first full-screen overlay) ---------- */
+#view_reader{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;background:var(--rd-bg);color:var(--rd-fg);
+  --rd-bg:#0f1116;--rd-fg:#eef1f6;--rd-muted:#9aa3b2;--rd-surface:#181c24;--rd-surface-2:#212632;--rd-border:#2b3242;--rd-accent:#8ab4ff}
+#view_reader.theme-light{--rd-bg:#fbfaf7;--rd-fg:#1f2430;--rd-muted:#5b6474;--rd-surface:#f2f1ec;--rd-surface-2:#e8e7e0;--rd-border:#d6d4cb;--rd-accent:#2456b8}
+#view_reader.theme-sepia{--rd-bg:#f4ecd8;--rd-fg:#3b2f24;--rd-muted:#7a6a55;--rd-surface:#ece1c8;--rd-surface-2:#e3d6b8;--rd-border:#d3c3a1;--rd-accent:#8a5a1e}
+.reader-bar{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);padding-top:calc(var(--space-2) + env(safe-area-inset-top));
+  background:var(--rd-surface);border-bottom:1px solid var(--rd-border);min-height:56px;flex-shrink:0}
+.reader-bar .rd-titles{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.2}
+.reader-bar #rd_title{font-weight:700;font-size:var(--type-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reader-bar #rd_chapter{font-size:var(--type-caption);color:var(--rd-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;min-width:44px;border-radius:var(--radius-md);
+  border:1px solid transparent;background:none;color:var(--rd-fg);cursor:pointer}
+.rd-icon-btn:hover{background:var(--rd-surface-2)}
+.rd-icon-btn:active{transform:scale(.96)}
+.rd-icon-btn svg{width:24px;height:24px;fill:currentColor}
+.reader-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--rd-bg)}
+.reader-stage foliate-view{display:block;width:100%;height:100%}
+.reader-text{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;padding:clamp(20px,5vw,56px) clamp(18px,7vw,80px) 12vh;
+  max-width:78ch;margin:0 auto;line-height:1.65;font-size:1rem}
+.reader-text h1,.reader-text h2,.reader-text h3{line-height:1.25;margin:1.6em 0 .6em}
+.reader-text p{margin:0 0 1em}
+.reader-text img{max-width:100%;height:auto;border-radius:var(--radius-sm)}
+.reader-text pre,.reader-text code{background:var(--rd-surface-2);border-radius:6px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.875em}
+.reader-text pre{padding:var(--space-3);overflow:auto}
+.reader-text code{padding:1px 5px}
+.reader-text blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--rd-accent);color:var(--rd-muted)}
+.reader-text a{color:var(--rd-accent)}
+.reader-loading,.reader-error{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-3);text-align:center;padding:var(--space-5);color:var(--rd-muted)}
+.reader-loading .bar{width:min(260px,70vw);height:6px;border-radius:99px;background:var(--rd-surface-2);overflow:hidden}
+.reader-loading .bar > i{display:block;height:100%;width:0%;background:var(--rd-accent);transition:width var(--motion-base)}
+.reader-error{color:var(--rd-fg)}
+.reader-error svg{opacity:.6}
+.reader-foot{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);padding-bottom:calc(var(--space-2) + env(safe-area-inset-bottom));
+  background:var(--rd-surface);border-top:1px solid var(--rd-border);flex-shrink:0;min-height:56px}
+.reader-foot input[type=range]{flex:1;height:40px}
+.reader-foot .rd-pct{font-size:var(--type-caption);font-weight:700;color:var(--rd-muted);min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
+.reader-progress{position:absolute;top:0;left:0;right:0;height:3px;background:transparent;z-index:5}
+.reader-progress > i{display:block;height:100%;width:0;background:var(--rd-accent);transition:width var(--motion-fast)}
+.reader-scrim{position:absolute;inset:0;background:rgba(0,0,0,.45);z-index:20}
+.reader-drawer{position:absolute;top:0;bottom:0;right:0;z-index:21;width:min(360px,88vw);display:flex;flex-direction:column;
+  background:var(--rd-surface);border-left:1px solid var(--rd-border);box-shadow:-12px 0 40px rgba(0,0,0,.35);
+  animation:drawer-in var(--motion-base)}
+@keyframes drawer-in{from{transform:translateX(16px);opacity:.4}to{transform:none;opacity:1}}
+.reader-drawer header{display:flex;align-items:center;justify-content:space-between;padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--rd-border)}
+.reader-drawer header strong{font-size:var(--type-title)}
+.reader-drawer .rd-drawer-body{flex:1;overflow-y:auto;padding:var(--space-3) var(--space-4) var(--space-5)}
+.rd-toc-item{display:block;width:100%;text-align:left;border:0;background:none;color:var(--rd-fg);padding:10px 8px;border-radius:var(--radius-sm);font-size:var(--type-body);cursor:pointer}
+.rd-toc-item:hover{background:var(--rd-surface-2)}
+.rd-toc-item.active{background:var(--rd-surface-2);font-weight:700;color:var(--rd-accent)}
+.rd-field{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin:var(--space-3) 0}
+.rd-field label{font-size:var(--type-label);font-weight:600;color:var(--rd-fg);margin:0}
+.rd-field output{font-size:var(--type-caption);color:var(--rd-muted);min-width:44px;text-align:right}
+.reader-drawer label{color:var(--rd-fg)}
+.reader-drawer input[type=range]{height:40px;width:100%;accent-color:var(--rd-accent)}
+.rd-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--rd-surface-2);padding:4px;border-radius:var(--radius-md)}
+.rd-seg button{border:0;background:none;color:var(--rd-muted);border-radius:var(--radius-sm);min-height:38px;font-weight:600;font-size:var(--type-caption);cursor:pointer}
+.rd-seg button.active{background:var(--rd-bg);color:var(--rd-fg);box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.rd-toggle{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);font-size:var(--type-label);font-weight:600}
+.rd-toggle input{width:auto;min-height:auto;accent-color:var(--rd-accent)}
+@media (min-width:900px){.reader-bar{padding-left:var(--space-4);padding-right:var(--space-4)}.reader-foot{padding-left:var(--space-4);padding-right:var(--space-4)}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
-    <div class="brand">GDriveStream Audio</div>
+    <div class="brand">GDriveStream</div>
     <div style="display:flex;gap:6px;align-items:center">
       <span id="conn_pill" class="pill">Not Connected</span>
       <button class="btn sm" id="sync_top_btn" onclick="syncAll(true)">Sync</button>
@@ -82,7 +181,7 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
     </div>
   </div>
 
-  <div id="msg_box" class="banner hidden"></div>
+  <div id="msg_box" class="banner hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <!-- TAB: PLAYER -->
   <section id="view_player">
@@ -112,7 +211,7 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
       <audio id="audio_el" preload="metadata" playsinline style="display:none"></audio>
 
       <div>
-        <input id="seek_bar" type="range" min="0" max="100" value="0" step="1">
+        <input id="seek_bar" type="range" min="0" max="100" value="0" step="1" aria-label="Playback position">
         <div class="row small muted" style="margin-top:2px">
           <span id="time_cur">0:00</span>
           <span id="time_eta">--</span>
@@ -121,11 +220,11 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
       </div>
 
       <div class="grid5" style="margin-top:14px">
-        <button class="btn" onclick="skipTrack(-1)" title="Previous Track">|&lt;</button>
-        <button class="btn" onclick="seekRelative(-getSkipSec())" id="btn_back">-30s</button>
+        <button class="btn icon" onclick="skipTrack(-1)" aria-label="Previous track" title="Previous track"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
+        <button class="btn" onclick="seekRelative(-getSkipSec())" id="btn_back" aria-label="Skip back">-30s</button>
         <button class="btn primary" onclick="togglePlay()" id="btn_play" style="font-size:1.05rem">Play</button>
-        <button class="btn" onclick="seekRelative(getSkipSec())" id="btn_fwd">+30s</button>
-        <button class="btn" onclick="skipTrack(1)" title="Next Track">&gt;|</button>
+        <button class="btn" onclick="seekRelative(getSkipSec())" id="btn_fwd" aria-label="Skip forward">+30s</button>
+        <button class="btn icon" onclick="skipTrack(1)" aria-label="Next track" title="Next track"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
       </div>
 
       <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
@@ -179,6 +278,21 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
     <div id="recent_list"></div>
   </section>
 
+  <!-- TAB: READ -->
+  <section id="view_read" class="hidden">
+    <div class="row" style="margin-bottom:10px">
+      <h3 style="margin:0">Continue Reading</h3>
+      <button class="btn sm" onclick="browseBooks()">Browse Books</button>
+    </div>
+    <div id="read_recent"></div>
+    <div id="read_empty" class="card empty hidden" style="padding:var(--space-5) var(--space-4)">
+      <svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></svg>
+      <div class="empty-title">No books in progress</div>
+      <div class="small">Open a book from your cloud library to start reading. Your place syncs across the web reader, your phone and the Kindle.</div>
+      <button class="btn primary" style="margin-top:var(--space-3)" onclick="browseBooks()">Browse Books</button>
+    </div>
+  </section>
+
   <!-- TAB: LIBRARY -->
   <section id="view_library" class="hidden">
     <div class="card" style="padding:10px 12px">
@@ -189,8 +303,13 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
         <button class="btn sm" onclick="libOpenQuick('root')">Root</button>
       </div>
       <div class="row">
-        <input type="text" id="lib_search" placeholder="Search audiobooks or folders…" onkeydown="if(event.key==='Enter')libRunSearch()">
+        <input type="text" id="lib_search" placeholder="Search audiobooks, books or folders…" onkeydown="if(event.key==='Enter')libRunSearch()">
         <button class="btn sm primary" onclick="libRunSearch()">Go</button>
+      </div>
+      <div class="chips" id="lib_filters" style="margin-top:8px" role="group" aria-label="Filter library">
+        <button class="btn sm" data-filter="all" onclick="libSetFilter('all')" aria-pressed="true">All</button>
+        <button class="btn sm" data-filter="books" onclick="libSetFilter('books')" aria-pressed="false">Books</button>
+        <button class="btn sm" data-filter="audio" onclick="libSetFilter('audio')" aria-pressed="false">Audiobooks</button>
       </div>
     </div>
     <div id="lib_play_folder_wrap" class="hidden" style="margin-bottom:10px">
@@ -276,20 +395,108 @@ label{display:block;font-size:.83rem;font-weight:600;margin:10px 0 4px;color:#d1
       </div>
     </div>
   </section>
+  <footer style="text-align:center;margin:12px 0 18px;font-size:.78rem;color:var(--muted)">
+    Google Drive Stream &middot; <a href="./privacy.html" style="color:var(--accent)">Privacy Policy</a>
+  </footer>
 </div>
 
-<nav class="nav">
-  <button id="nav_player" class="active" onclick="switchView('player')"><span>Player</span></button>
-  <button id="nav_continue" onclick="switchView('continue')"><span>Continue</span></button>
-  <button id="nav_library" onclick="switchView('library')"><span>Library</span></button>
-  <button id="nav_settings" onclick="switchView('settings')"><span>Sync / Pair</span></button>
+<!-- FULL-SCREEN READER -->
+<section id="view_reader" class="hidden" aria-label="Book reader" aria-hidden="true">
+  <header class="reader-bar">
+    <button class="rd-icon-btn" onclick="closeReader()" aria-label="Close reader" title="Close (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+    </button>
+    <div class="rd-titles">
+      <span id="rd_title">Book</span>
+      <span id="rd_chapter"></span>
+    </div>
+    <button class="rd-icon-btn" onclick="toggleReaderPanel('toc')" aria-label="Table of contents" title="Contents (t)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>
+    </button>
+    <button class="rd-icon-btn" onclick="toggleReaderPanel('settings')" aria-label="Reading settings" title="Reading settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+    </button>
+  </header>
+  <div class="reader-progress" aria-hidden="true"><i id="rd_progress_bar"></i></div>
+  <main class="reader-stage" id="rd_stage">
+    <div id="rd_loading" class="reader-loading" role="status" aria-live="polite">
+      <span class="spinner"></span>
+      <div><strong id="rd_loading_title">Opening book…</strong><div class="small" id="rd_loading_sub">Downloading from cloud</div></div>
+      <div class="bar"><i id="rd_loading_bar"></i></div>
+    </div>
+    <div id="rd_error" class="reader-error hidden">
+      <svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true"><path d="M11 15h2v2h-2zm0-8h2v6h-2zm.99-5C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></svg>
+      <div>
+        <div class="empty-title" id="rd_error_title">Could not open this book</div>
+        <div class="small" id="rd_error_msg" style="margin-top:6px"></div>
+      </div>
+      <div class="row" style="gap:8px">
+        <button class="btn" onclick="closeReader()">Back to library</button>
+        <button class="btn primary" onclick="retryOpenBook()">Retry</button>
+      </div>
+    </div>
+    <article id="rd_text" class="reader-text hidden" tabindex="0"></article>
+  </main>
+  <footer class="reader-foot">
+    <button class="rd-icon-btn" onclick="readerPrev()" aria-label="Previous page" title="Previous (←)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+    </button>
+    <input type="range" id="rd_slider" min="0" max="1000" value="0" step="1" aria-label="Reading position">
+    <span class="rd-pct" id="rd_pct">0%</span>
+    <button class="rd-icon-btn" onclick="readerNext()" aria-label="Next page" title="Next (→)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+    </button>
+  </footer>
+  <div id="rd_scrim" class="reader-scrim hidden" onclick="closeReaderPanel()"></div>
+  <aside id="rd_toc" class="reader-drawer hidden" aria-label="Table of contents">
+    <header><strong>Contents</strong><button class="rd-icon-btn" onclick="closeReaderPanel()" aria-label="Close contents">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+    </button></header>
+    <div class="rd-drawer-body" id="rd_toc_body"></div>
+  </aside>
+  <aside id="rd_settings" class="reader-drawer hidden" aria-label="Reading settings">
+    <header><strong>Reading</strong><button class="rd-icon-btn" onclick="closeReaderPanel()" aria-label="Close settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+    </button></header>
+    <div class="rd-drawer-body">
+      <div class="rd-field"><label for="rd_font_size">Text size</label><output id="rd_font_out">100%</output></div>
+      <input type="range" id="rd_font_size" min="80" max="160" step="5" value="100" aria-label="Text size" oninput="readerSettingChanged()">
+      <div class="rd-field"><label for="rd_line_height">Line spacing</label><output id="rd_lh_out">1.65</output></div>
+      <input type="range" id="rd_line_height" min="120" max="210" step="5" value="165" aria-label="Line spacing" oninput="readerSettingChanged()">
+      <div class="rd-field"><label>Theme</label></div>
+      <div class="rd-seg" id="rd_theme_seg" role="group" aria-label="Theme">
+        <button data-theme="dark" class="active" onclick="setReaderTheme('dark')">Dark</button>
+        <button data-theme="light" onclick="setReaderTheme('light')">Light</button>
+        <button data-theme="sepia" onclick="setReaderTheme('sepia')">Sepia</button>
+      </div>
+      <div class="rd-field" style="margin-top:var(--space-4)"><label>Columns</label></div>
+      <div class="rd-seg" role="group" aria-label="Page layout" style="grid-template-columns:1fr 1fr">
+        <button data-flow="paginated" class="active" onclick="setReaderFlow('paginated')">Paginated</button>
+        <button data-flow="scrolled" onclick="setReaderFlow('scrolled')">Scrolled</button>
+      </div>
+      <label class="rd-toggle" style="margin-top:var(--space-4)"><span>Justify text</span><input type="checkbox" id="rd_justify" checked onchange="readerSettingChanged()"></label>
+      <p class="small" style="color:var(--rd-muted);margin-top:var(--space-4)">PDF and comic pages ignore text settings. Your position syncs to your Kindle and phone automatically.</p>
+    </div>
+  </aside>
+</section>
+
+<nav class="nav" aria-label="Primary">
+  <button id="nav_player" class="active" aria-current="page" onclick="switchView('player')"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/></svg><span>Player</span></button>
+  <button id="nav_continue" onclick="switchView('continue')"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18z"/></svg><span>Continue</span></button>
+  <button id="nav_read" onclick="switchView('read')"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></svg><span>Read</span></button>
+  <button id="nav_library" onclick="switchView('library')"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg><span>Library</span></button>
+  <button id="nav_settings" onclick="switchView('settings')"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg><span>Sync</span></button>
 </nav>
 
 <script>
 const AUDIO_EXTS = new Set(['mp3','m4b','m4a','aac','ogg','oga','opus','flac','wav']);
+const BOOK_EXTS = new Set(['epub','pdf','mobi','azw','azw3','prc','fb2','fbz','cbz','cbr','txt','md','markdown','html','htm','xhtml']);
+const TEXT_BOOK_EXTS = new Set(['txt','md','markdown','html','htm','xhtml']);
 const STORE_CREDS = 'gds_phone_creds_v1';
 const STORE_STATE = 'gds_phone_state_v1';
 const STORE_PREFS = 'gds_phone_prefs_v1';
+const STORE_READING = 'gds_reading_v1';
+const STORE_READER_PREFS = 'gds_reader_prefs_v1';
 
 let app = {
   creds: null,
@@ -302,7 +509,13 @@ let app = {
     pausedAt: null, sleepAt: null, sleepEndOfTrack: false,
     dirty: false, lastSyncAt: 0, seeking: false,
   },
-  lib: { stack: [], items: [], searchQuery: '' },
+  lib: { stack: [], items: [], searchQuery: '', filter: 'all' },
+  reading: {}, // file id -> { name, ext, size, fraction, cfi, updated_at, engine }
+  reader: {
+    item: null, view: null, engine: null, fraction: 0, cfi: null,
+    toc: [], tocItems: [], saveTimer: null, closed: true, remoteDoc: null,
+    settings: { font: 100, line: 1.65, theme: 'dark', flow: 'paginated', justify: true },
+  },
   subTab: 'tracks',
   oauthVerifier: '',
 };
@@ -339,6 +552,22 @@ function fmtBytes(n) {
 
 function esc(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function itemExt(it) {
+  if (!it) return '';
+  const ext = String(it.ext || '').toLowerCase();
+  if (ext) return ext;
+  const m = String(it.name || '').match(/\.([A-Za-z0-9]{1,8})$/);
+  return m ? m[1].toLowerCase() : '';
+}
+
+function isBookItem(it) {
+  return !!it && !it.is_folder && BOOK_EXTS.has(itemExt(it));
+}
+
+function isTextBook(it) {
+  return isBookItem(it) && TEXT_BOOK_EXTS.has(itemExt(it));
 }
 
 function naturalCmp(a, b) {
@@ -961,7 +1190,10 @@ function snapshotCurrentPlayback() {
 }
 
 async function syncAll(interactive) {
-  if (!app.lan && !app.creds) return;
+  if (!app.lan && !app.creds) {
+    if (interactive) notify('Pair with your Kindle or sign in to a cloud provider first.', true);
+    return;
+  }
   snapshotCurrentPlayback();
   const payload = {
     updated_at: Math.floor(Date.now() / 1000),
@@ -1064,6 +1296,87 @@ async function resolveAudioUrl(track) {
     return './gdrive-stream/' + encodeURIComponent(track.id) + '/' + encodeURIComponent(track.name || 'audio.mp3');
   }
   throw new Error('Open the Hosted PWA or Kindle Wi-Fi URL so authenticated streaming headers can be attached.');
+}
+
+// ---------------- Book download (reader) ----------------
+
+async function driveAuthedFetch(url, opts = {}) {
+  const run = async (force) => {
+    const hdrs = new Headers(opts.headers || {});
+    let finalUrl = url;
+    if (app.creds.auth_mode === 'api_key') {
+      finalUrl += (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(app.creds.api_key || '');
+    } else {
+      hdrs.set('Authorization', 'Bearer ' + (await getAccessToken(force)));
+    }
+    return fetch(finalUrl, Object.assign({}, opts, { headers: hdrs }));
+  };
+  let r = await run(false);
+  if (r.status === 401 && app.creds && app.creds.auth_mode !== 'api_key') r = await run(true);
+  return r;
+}
+
+async function resolveFileRequest(item) {
+  if (app.lan) {
+    return {
+      url: app.lan.base + '/stream?id=' + encodeURIComponent(item.id) + '&pin=' + encodeURIComponent(app.lan.pin),
+      headers: {},
+    };
+  }
+  if (!app.creds) throw new Error('Connect Cloud Storage or Kindle first.');
+  const prov = activeProvider();
+  if (prov === 'dropbox') {
+    const d = await dropboxRpc('files/get_temporary_link', { path: item.id });
+    if (d && d.link) return { url: d.link, headers: {} };
+    throw new Error('Dropbox did not return a download link.');
+  }
+  if (prov === 'onedrive') {
+    const meta = await driveJson('https://graph.microsoft.com/v1.0/me/drive/items/' + encodeURIComponent(item.id) + '?$select=@microsoft.graph.downloadUrl');
+    if (meta && meta['@microsoft.graph.downloadUrl']) return { url: meta['@microsoft.graph.downloadUrl'], headers: {} };
+    throw new Error('OneDrive did not return a download URL.');
+  }
+  if (prov === 'webdav') {
+    const tgt = webdavResolveTarget(app.creds.webdav_url, item.id, false);
+    return { url: tgt.url, headers: webdavAuthHeaders() };
+  }
+  return {
+    url: 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(item.id) + '?alt=media&supportsAllDrives=true',
+    headers: {},
+    drive: true,
+  };
+}
+
+async function fetchBookFile(item, onProgress, signal) {
+  const req = await resolveFileRequest(item);
+  const doFetch = (force) => {
+    if (!req.drive) return fetch(req.url, { headers: req.headers, signal });
+    return driveAuthedFetch(req.url, { signal });
+  };
+  let res = await doFetch(false);
+  if (res.status === 401 && req.drive) res = await doFetch(true);
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(providerDisplayName() + ' download failed (' + res.status + ')' + (detail ? ': ' + detail.slice(0, 160) : ''));
+  }
+  const total = Number(res.headers.get('Content-Length')) || Number(item.size) || 0;
+  const type = res.headers.get('Content-Type') || 'application/octet-stream';
+  if (!res.body || !total) {
+    const blob = await res.blob();
+    if (onProgress) onProgress(1);
+    return new File([blob], item.name || 'book', { type });
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    if (onProgress) onProgress(Math.min(1, received / total));
+  }
+  if (onProgress) onProgress(1);
+  return new File(chunks, item.name || 'book', { type });
 }
 
 async function loadChaptersForTrack(track) {
@@ -1510,12 +1823,29 @@ function renderRecent() {
   document.getElementById('recent_list').innerHTML = arr.map((r) => {
     const done = !!app.state.finished_audio[r.key];
     const dev = r.device ? ('<span class="badge dev">' + esc(r.device) + '</span>') : '';
-    return '<div class="list-item" onclick=\'resumeRecent(' + JSON.stringify(r.key) + ')\'>'
+    return '<div class="list-item" role="button" tabindex="0" data-key="' + esc(r.key) + '">'
       + '<div style="min-width:0;flex:1"><div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.title || r.track_name) + '</div>'
       + '<div class="small muted">Track ' + (r.track_index || 1) + '/' + (r.track_count || 1) + ' · ' + fmtClock(r.pos_seconds || 0) + '</div></div>'
       + '<div style="display:flex;gap:4px;align-items:center">' + dev + (done ? '<span class="badge done">Done +</span>' : '') + '</div></div>';
-  }).join('') || '<div class="card muted small">No synced audiobooks yet. Start one from Library or tap Sync after playing on Kindle.</div>';
+  }).join('') || ('<div class="empty">'
+      + '<svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18z"/></svg>'
+      + '<div class="empty-title">Nothing to continue yet</div>'
+      + '<div class="small">Start an audiobook from the Library, or play something on your Kindle and tap Sync.</div></div>');
 }
+
+// Delegated, keyboard-accessible handlers for the Continue list (avoids inline onclick with raw keys).
+(function bindRecentList() {
+  const list = document.getElementById('recent_list');
+  const open = (e) => {
+    const el = e.target.closest('[data-key]');
+    if (!el) return;
+    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.type === 'keydown') e.preventDefault();
+    resumeRecent(el.getAttribute('data-key'));
+  };
+  list.addEventListener('click', open);
+  list.addEventListener('keydown', open);
+})();
 
 async function takeOverFromKindle() {
   const act = app.state.active;
@@ -1564,7 +1894,8 @@ async function resumeRecent(key) {
 
 async function libLoad(folderId, folderName, pushStack, searchQ) {
   const wrap = document.getElementById('lib_items');
-  wrap.innerHTML = '<div class="card muted">Loading Drive…</div>';
+  app.lib.lastReq = { folderId: folderId, folderName: folderName, pushStack: pushStack, searchQ: searchQ };
+  wrap.innerHTML = '<div class="card empty" style="flex-direction:row;justify-content:center;gap:10px"><span class="spinner" role="status" aria-label="Loading"></span><span class="muted">Loading Drive…</span></div>';
   try {
     const items = await listFolder(folderId, searchQ);
     if (pushStack) app.lib.stack.push({ id: folderId, name: folderName || 'Folder' });
@@ -1572,8 +1903,17 @@ async function libLoad(folderId, folderName, pushStack, searchQ) {
     app.lib.items = items;
     renderLibrary();
   } catch (e) {
-    wrap.innerHTML = '<div class="banner err">' + esc(e.message) + '</div>';
+    wrap.innerHTML = '<div class="card empty">'
+      + '<svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>'
+      + '<div class="empty-title">Could not load this folder</div>'
+      + '<div class="small">' + esc(e.message) + '</div>'
+      + '<button class="btn sm" onclick="retryLibLoad()">Retry</button></div>';
   }
+}
+
+function retryLibLoad() {
+  const r = app.lib.lastReq;
+  if (r) libLoad(r.folderId, r.folderName, false, r.searchQ);
 }
 
 function renderLibrary() {
@@ -1585,23 +1925,41 @@ function renderLibrary() {
   document.getElementById('lib_play_folder_wrap').classList.toggle('hidden', audioTracks.length === 0 || !!app.lib.searchQuery);
   document.getElementById('btn_play_folder').textContent = 'Play Folder as Audiobook (' + audioTracks.length + ' tracks)';
 
-  const shown = app.lib.items.filter((i) => i.is_folder || i.is_audio);
+  const shown = visibleLibItems();
   document.getElementById('lib_items').innerHTML = shown.map((it, idx) => {
     const done = !!app.state.finished_audio[it.id];
-    const sub = it.is_folder ? 'Folder' : (it.ext.toUpperCase() + (it.size ? ' · ' + fmtBytes(it.size) : ''));
-    return '<div class="list-item" onclick="libTap(' + idx + ')">'
-      + '<div style="min-width:0;flex:1"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (it.is_folder ? '[DIR] ' : '') + esc(it.name) + '</div>'
-      + '<div class="small muted">' + sub + '</div></div>'
+    const book = isBookItem(it);
+    const rec = book ? app.reading[it.id] : null;
+    const mark = book && rec ? Math.round(clamp01(rec.fraction) * 100) + '% read' : '';
+    const sub = it.is_folder ? 'Folder' : ((it.ext || '').toUpperCase() + (it.size ? ' · ' + fmtBytes(it.size) : '') + (mark ? ' · ' + mark : ''));
+    const icon = it.is_folder
+      ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true" style="flex-shrink:0;opacity:.7"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>'
+      : book
+        ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true" style="flex-shrink:0;opacity:.7"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></svg>'
+        : '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true" style="flex-shrink:0;opacity:.7"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>';
+    return '<div class="list-item" role="button" tabindex="0" onclick="libTap(' + idx + ')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();libTap(' + idx + ')}">'
+      + icon
+      + '<div style="min-width:0;flex:1"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(it.name) + '</div>'
+      + '<div class="small muted">' + esc(sub) + '</div></div>'
+      + (book && !rec ? '<span class="badge dev">Read</span>' : '')
       + (done ? '<span class="badge done">Done +</span>' : '') + '</div>';
-  }).join('') || '<div class="card muted small">No audiobook files or folders here.</div>';
+  }).join('') || ('<div class="empty">'
+      + '<svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>'
+      + '<div class="empty-title">' + (app.lib.filter === 'books' ? 'No books here' : app.lib.filter === 'audio' ? 'No audiobooks here' : 'Nothing here') + '</div>'
+      + '<div class="small">' + (app.lib.filter === 'books' ? 'This folder has no EPUB, PDF, MOBI, FB2, CBZ, TXT or HTML files. Try another folder or search.' : 'This folder has no supported files. Try another folder or search.') + '</div></div>');
+  libSyncFilterButtons();
 }
 
 function libTap(filteredIdx) {
-  const shown = app.lib.items.filter((i) => i.is_folder || i.is_audio);
+  const shown = visibleLibItems();
   const it = shown[filteredIdx];
   if (!it) return;
   if (it.is_folder) {
     libLoad(it.id, it.name, true, '');
+    return;
+  }
+  if (isBookItem(it)) {
+    openBook(it);
     return;
   }
   const top = app.lib.stack[app.lib.stack.length - 1];
@@ -1657,17 +2015,662 @@ function libRunSearch() {
   if (q) libLoad('', '', false, q);
 }
 
+// ---------------- Reading (web) ----------------
+
+function safeReadingKey(id) {
+  return String(id || 'unknown').replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+function clamp01(n) {
+  n = Number(n);
+  if (!isFinite(n)) return 0;
+  return Math.max(0, Math.min(1, n));
+}
+
+function persistReading() {
+  try { localStorage.setItem(STORE_READING, JSON.stringify(app.reading)); } catch (_) {}
+}
+
+function loadReaderPrefs() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_READER_PREFS) || 'null');
+    if (s) app.reader.settings = Object.assign(app.reader.settings, s);
+  } catch (_) {}
+}
+
+function saveReaderPrefs() {
+  try { localStorage.setItem(STORE_READER_PREFS, JSON.stringify(app.reader.settings)); } catch (_) {}
+}
+
+function langText(v) {
+  if (!v) return '';
+  if (typeof v === 'string') return v;
+  const keys = Object.keys(v);
+  return keys.length ? String(v[keys[0]] || '') : '';
+}
+
+function normalizeProgressSnapshot(raw, fallbackId) {
+  if (!raw || typeof raw !== 'object') return null;
+  const doc = (raw.doc_state && typeof raw.doc_state === 'object') ? raw.doc_state : {};
+  const direct = Number(raw.reader_fraction);
+  const fraction = clamp01(isFinite(direct) ? direct : (Number(doc.percent_finished) || 0));
+  return {
+    id: raw.file_id || fallbackId,
+    name: raw.file_name || '',
+    fraction,
+    cfi: typeof raw.reader_cfi === 'string' && raw.reader_cfi ? raw.reader_cfi : null,
+    updated_at: Number(raw.updated_at) || 0,
+    doc_state: doc,
+    engine: raw.reader_engine || (raw.reader === 'web' ? 'web' : ''),
+  };
+}
+
+async function loadReadingFor(item) {
+  const local = app.reading[item.id];
+  const localSnap = local ? {
+    name: local.name || '',
+    fraction: clamp01(local.fraction),
+    cfi: local.cfi || null,
+    updated_at: Number(local.updated_at) || 0,
+    doc_state: null,
+    engine: local.engine || '',
+  } : null;
+  let remoteSnap = null;
+  try {
+    const raw = await readAppDataJson('gdrivestream_progress_' + safeReadingKey(item.id) + '.json');
+    remoteSnap = normalizeProgressSnapshot(raw, item.id);
+  } catch (_) {}
+  let best = localSnap;
+  if (remoteSnap && (!best || remoteSnap.updated_at > best.updated_at)) best = remoteSnap;
+  if (!best) best = { name: item.name, fraction: 0, cfi: null, updated_at: 0, doc_state: null, engine: '' };
+  // Keep remote doc_state (bookmarks/annotations) so a web save does not wipe them.
+  best.doc_state = (remoteSnap && remoteSnap.doc_state) || null;
+  return best;
+}
+
+function buildReadingSnapshot(rec, mergeDoc) {
+  const now = Math.floor(Date.now() / 1000);
+  const fraction = clamp01(rec.fraction);
+  const doc = Object.assign({}, (mergeDoc && app.reader.remoteDoc) || {});
+  doc.percent_finished = fraction;
+  doc.summary = Object.assign({}, doc.summary || {}, {
+    status: fraction >= 0.995 ? 'complete' : 'reading',
+    modified: new Date().toISOString().slice(0, 10),
+  });
+  // `reader: web` tells the Kindle plugin to honour `reader_fraction` and
+  // ignore a stale crengine xpointer from an older snapshot.
+  return {
+    file_id: rec.id,
+    file_name: rec.name || '',
+    updated_at: now,
+    reader: 'web',
+    reader_engine: rec.engine || 'foliate',
+    reader_fraction: fraction,
+    reader_cfi: rec.cfi || undefined,
+    doc_state: doc,
+  };
+}
+
+async function pushReadingSnapshot(snap, merge) {
+  if (!app.creds) return false;
+  try {
+    const name = 'gdrivestream_progress_' + safeReadingKey(snap.file_id) + '.json';
+    if (merge) {
+      const current = await readAppDataJson(name).catch(() => null);
+      if (current && current.doc_state && typeof current.doc_state === 'object') {
+        snap.doc_state = Object.assign({}, current.doc_state, snap.doc_state);
+      }
+    }
+    return await writeAppDataJson(name, snap);
+  } catch (_) {
+    return false;
+  }
+}
+
+function saveReadingProgress(push) {
+  const r = app.reader;
+  if (!r.item || r.closed) return;
+  if (r.engine !== 'text' && !r.cfi && !r.fraction) return;
+  const rec = {
+    id: r.item.id, name: r.item.name, ext: itemExt(r.item), size: Number(r.item.size) || 0,
+    fraction: clamp01(r.fraction), cfi: r.cfi || null,
+    updated_at: Math.floor(Date.now() / 1000), engine: r.engine || 'foliate',
+  };
+  app.reading[r.item.id] = rec;
+  persistReading();
+  if (push) {
+    const snap = buildReadingSnapshot(rec, true);
+    pushReadingSnapshot(snap, true).catch(() => {});
+  }
+}
+
+function saveReadingSoon() {
+  if (app.reader.saveTimer) clearTimeout(app.reader.saveTimer);
+  app.reader.saveTimer = setTimeout(() => {
+    app.reader.saveTimer = null;
+    saveReadingProgress(false);
+  }, 4000);
+}
+
+function updateReaderProgressUi(frac) {
+  frac = clamp01(frac);
+  const slider = document.getElementById('rd_slider');
+  if (slider) slider.value = String(Math.round(frac * 1000));
+  const pct = document.getElementById('rd_pct');
+  if (pct) pct.textContent = Math.round(frac * 100) + '%';
+  const bar = document.getElementById('rd_progress_bar');
+  if (bar) bar.style.width = (frac * 100).toFixed(2) + '%';
+}
+
+function renderReadView() {
+  const list = Object.values(app.reading || {}).filter((r) => r && r.id).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+  app.readViewList = list;
+  const empty = document.getElementById('read_empty');
+  const host = document.getElementById('read_recent');
+  if (!host) return;
+  empty.classList.toggle('hidden', list.length > 0);
+  host.innerHTML = list.map((r, idx) => {
+    const frac = clamp01(r.fraction);
+    const ext = String(r.ext || '').toUpperCase();
+    const done = frac >= 0.995;
+    return '<div class="list-item" role="button" tabindex="0" onclick="openReadIndex(' + idx + ')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openReadIndex(' + idx + ')}">'
+      + '<div style="min-width:0;flex:1">'
+      + '<div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.name || 'Book') + '</div>'
+      + '<div class="small muted">' + (ext ? ext + ' · ' : '') + (done ? 'Finished' : Math.round(frac * 100) + '% read') + '</div>'
+      + '<div style="height:4px;border-radius:99px;background:var(--card2);margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:' + (frac * 100).toFixed(1) + '%;background:var(--accent)"></i></div>'
+      + '</div>'
+      + '<span class="badge ' + (done ? 'done' : 'dev') + '">' + (done ? 'Done' : 'Continue') + '</span>'
+      + '</div>';
+  }).join('');
+}
+
+function openReadIndex(idx) {
+  const rec = (app.readViewList || [])[idx];
+  if (!rec) return;
+  openBook({ id: rec.id, name: rec.name, ext: rec.ext, size: rec.size, is_folder: false, is_audio: false });
+}
+
+function browseBooks() {
+  app.lib.filter = 'books';
+  libSyncFilterButtons();
+  switchView('library');
+  if (!app.lib.stack.length) libOpenQuick('root');
+}
+
+function libSyncFilterButtons() {
+  document.querySelectorAll('#lib_filters [data-filter]').forEach((b) => {
+    const on = b.getAttribute('data-filter') === (app.lib.filter || 'all');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function libSetFilter(f) {
+  app.lib.filter = f;
+  libSyncFilterButtons();
+  renderLibrary();
+}
+
+function visibleLibItems() {
+  const f = app.lib.filter || 'all';
+  return app.lib.items.filter((i) => i.is_folder
+    || (f !== 'books' && i.is_audio)
+    || (f !== 'audio' && isBookItem(i)));
+}
+
+function showReaderLoading(title, sub) {
+  document.getElementById('rd_loading').classList.remove('hidden');
+  document.getElementById('rd_error').classList.add('hidden');
+  document.getElementById('rd_text').classList.add('hidden');
+  document.getElementById('rd_loading_title').textContent = title || 'Opening book…';
+  document.getElementById('rd_loading_sub').textContent = sub || '';
+  document.getElementById('rd_loading_bar').style.width = '0%';
+}
+
+function setReaderLoadingProgress(frac) {
+  const bar = document.getElementById('rd_loading_bar');
+  if (bar) bar.style.width = Math.round(clamp01(frac) * 100) + '%';
+  const sub = document.getElementById('rd_loading_sub');
+  if (sub && frac > 0 && frac < 1) sub.textContent = 'Downloading from cloud · ' + Math.round(frac * 100) + '%';
+}
+
+function showReaderError(err) {
+  const isUnsupported = err && /Unsupported|not supported|File type/i.test(String(err.message || err));
+  document.getElementById('rd_loading').classList.add('hidden');
+  document.getElementById('rd_text').classList.add('hidden');
+  document.getElementById('rd_error').classList.remove('hidden');
+  document.getElementById('rd_error_title').textContent = isUnsupported ? 'Format not supported' : 'Could not open this book';
+  document.getElementById('rd_error_msg').textContent = isUnsupported
+    ? 'This browser reader supports EPUB, PDF, MOBI/AZW3, FB2, CBZ, TXT, Markdown and HTML. Convert other formats (for example CBR to CBZ) and try again.'
+    : String(err && err.message ? err.message : err);
+}
+
+function retryOpenBook() {
+  const item = app.reader.item;
+  if (item) openBook(item);
+}
+
+function clearReaderPanels() {
+  document.getElementById('rd_toc').classList.add('hidden');
+  document.getElementById('rd_settings').classList.add('hidden');
+  document.getElementById('rd_scrim').classList.add('hidden');
+}
+
+function toggleReaderPanel(which) {
+  const id = which === 'toc' ? 'rd_toc' : 'rd_settings';
+  const panel = document.getElementById(id);
+  const isOpen = !panel.classList.contains('hidden');
+  clearReaderPanels();
+  if (!isOpen) {
+    panel.classList.remove('hidden');
+    document.getElementById('rd_scrim').classList.remove('hidden');
+  }
+}
+
+function closeReaderPanel() {
+  clearReaderPanels();
+}
+
+async function openBook(item) {
+  if (!item) return;
+  if (!app.reader.closed) closeReader();
+  const token = (app.reader.loadToken || 0) + 1;
+  app.reader.loadToken = token;
+  app.reader.item = Object.assign({}, item);
+  app.reader.closed = false;
+  app.reader.view = null;
+  app.reader.engine = null;
+  app.reader.fraction = 0;
+  app.reader.cfi = null;
+  app.reader.remoteDoc = null;
+  app.reader.tocItems = [];
+  const overlay = document.getElementById('view_reader');
+  overlay.className = 'theme-' + (app.reader.settings.theme || 'dark');
+  overlay.classList.remove('hidden');
+  overlay.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+  document.getElementById('rd_title').textContent = item.name || 'Book';
+  document.getElementById('rd_chapter').textContent = '';
+  document.getElementById('rd_text').innerHTML = '';
+  clearReaderPanels();
+  updateReaderProgressUi(0);
+  showReaderLoading('Opening book…', 'Reading your saved place');
+  try {
+    const rec = await loadReadingFor(item);
+    if (app.reader.closed || token !== app.reader.loadToken) return;
+    app.reader.fraction = rec.fraction;
+    app.reader.cfi = rec.cfi;
+    app.reader.remoteDoc = rec.doc_state;
+    updateReaderProgressUi(rec.fraction);
+    applyReaderSettings();
+    if (isTextBook(item)) {
+      await openTextBook(item, rec);
+    } else {
+      await openFoliateBook(item, rec);
+    }
+    if (app.reader.closed || token !== app.reader.loadToken) return;
+    document.getElementById('rd_loading').classList.add('hidden');
+    applyReaderSettings();
+  } catch (err) {
+    if (token !== app.reader.loadToken || app.reader.closed) return;
+    showReaderError(err);
+  }
+}
+
+async function openFoliateBook(item, rec) {
+  const ext = itemExt(item);
+  if (ext === 'cbr') throw new Error('CBR comics use the RAR format, which browsers cannot open. Convert it to CBZ and try again.');
+  document.getElementById('rd_loading_sub').textContent = 'Downloading from cloud';
+  await import('./vendor/foliate/view.js');
+  if (app.reader.closed) return;
+  document.getElementById('rd_loading_sub').textContent = 'Downloading from cloud';
+  const file = await fetchBookFile(item, setReaderLoadingProgress);
+  if (app.reader.closed) return;
+  document.getElementById('rd_loading_title').textContent = 'Preparing pages…';
+  document.getElementById('rd_loading_sub').textContent = 'Building layout';
+  const stage = document.getElementById('rd_stage');
+  const view = document.createElement('foliate-view');
+  stage.appendChild(view);
+  app.reader.view = view;
+  app.reader.engine = 'foliate';
+  view.addEventListener('relocate', (ev) => onFoliateRelocate(ev.detail));
+  await view.open(file);
+  if (app.reader.closed) { try { view.close(); } catch (_) {} return; }
+  const meta = (view.book && view.book.metadata) || {};
+  const title = langText(meta.title) || item.name;
+  const author = langText(meta.author);
+  document.getElementById('rd_title').textContent = title;
+  document.getElementById('rd_chapter').textContent = author ? 'by ' + author : '';
+  app.reader.meta = { title, author };
+  renderReaderToc((view.book && view.book.toc) || []);
+  if (view.renderer) view.renderer.setAttribute('flow', app.reader.settings.flow === 'scrolled' ? 'scrolled' : 'paginated');
+  applyReaderSettings();
+  await view.init({
+    lastLocation: rec.cfi || undefined,
+    showTextStart: !rec.cfi && !(rec.fraction > 0.005),
+  });
+  if (!rec.cfi && rec.fraction > 0.005) {
+    try { await view.goToFraction(rec.fraction); } catch (_) {}
+  }
+  updateReaderProgressUi(rec.fraction);
+}
+
+function flattenToc(toc, depth, out) {
+  for (const t of (toc || [])) {
+    if (t && t.href) out.push({ label: langText(t.label) || 'Section', href: t.href, depth: depth || 0 });
+    if (t && t.subitems && t.subitems.length) flattenToc(t.subitems, (depth || 0) + 1, out);
+  }
+  return out;
+}
+
+function renderReaderToc(toc) {
+  const items = flattenToc(toc, 0, []);
+  app.reader.tocItems = items;
+  const host = document.getElementById('rd_toc_body');
+  if (!items.length) {
+    host.innerHTML = '<p class="small" style="color:var(--rd-muted)">This book has no table of contents.</p>';
+    return;
+  }
+  host.innerHTML = items.map((it, i) =>
+    '<button class="rd-toc-item" data-toc-i="' + i + '" style="padding-left:' + (8 + it.depth * 14) + 'px" onclick="readerGoToToc(' + i + ')">' + esc(it.label) + '</button>'
+  ).join('');
+}
+
+function readerGoToToc(i) {
+  const it = (app.reader.tocItems || [])[i];
+  if (!it) return;
+  closeReaderPanel();
+  if (app.reader.view && app.reader.view.goTo) {
+    app.reader.view.goTo(it.href).catch((e) => notify('Could not open that chapter: ' + e.message, true));
+  }
+}
+
+function highlightToc(href) {
+  if (!href) return;
+  document.querySelectorAll('#rd_toc_body .rd-toc-item').forEach((b) => {
+    const it = (app.reader.tocItems || [])[Number(b.getAttribute('data-toc-i'))];
+    b.classList.toggle('active', !!(it && it.href === href));
+  });
+}
+
+function onFoliateRelocate(detail) {
+  if (app.reader.closed || !detail) return;
+  const frac = clamp01(detail.fraction);
+  app.reader.fraction = frac;
+  if (detail.cfi) app.reader.cfi = detail.cfi;
+  const label = detail.tocItem ? langText(detail.tocItem.label) : '';
+  if (label) document.getElementById('rd_chapter').textContent = label;
+  if (detail.tocItem && detail.tocItem.href) highlightToc(detail.tocItem.href);
+  updateReaderProgressUi(frac);
+  saveReadingSoon();
+}
+
+async function openTextBook(item, rec) {
+  document.getElementById('rd_loading_title').textContent = 'Preparing text…';
+  document.getElementById('rd_loading_sub').textContent = 'Downloading from cloud';
+  const file = await fetchBookFile(item, setReaderLoadingProgress);
+  if (app.reader.closed) return;
+  const raw = await file.text();
+  if (app.reader.closed) return;
+  const ext = itemExt(item);
+  let html;
+  let title = item.name;
+  if (ext === 'html' || ext === 'htm' || ext === 'xhtml') {
+    html = sanitizeBookHtml(raw);
+    try {
+      const doc = new DOMParser().parseFromString(raw, 'text/html');
+      title = (doc.querySelector('title') && doc.querySelector('title').textContent.trim())
+        || (doc.querySelector('h1') && doc.querySelector('h1').textContent.trim()) || title;
+    } catch (_) {}
+  } else if (ext === 'md' || ext === 'markdown') {
+    html = markdownToHtml(raw);
+  } else {
+    html = textToHtml(raw);
+  }
+  const el = document.getElementById('rd_text');
+  el.innerHTML = html;
+  el.classList.remove('hidden');
+  el.scrollTop = 0;
+  app.reader.engine = 'text';
+  document.getElementById('rd_title').textContent = title;
+  document.getElementById('rd_chapter').textContent = ext.toUpperCase();
+  renderReaderToc([]);
+  applyReaderSettings();
+  requestAnimationFrame(() => {
+    if (app.reader.closed) return;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTop = Math.round(max * clamp01(rec.fraction));
+    el.onscroll = () => {
+      if (app.reader.closed) return;
+      const m = Math.max(0, el.scrollHeight - el.clientHeight);
+      const frac = m > 0 ? clamp01(el.scrollTop / m) : 0;
+      app.reader.fraction = frac;
+      app.reader.cfi = null;
+      updateReaderProgressUi(frac);
+      saveReadingSoon();
+    };
+  });
+}
+
+function sanitizeBookHtml(raw) {
+  const doc = new DOMParser().parseFromString(String(raw || ''), 'text/html');
+  doc.querySelectorAll('script, iframe, object, embed, link, meta, base, form, input, button').forEach((n) => n.remove());
+  doc.querySelectorAll('*').forEach((n) => {
+    for (const attr of Array.from(n.attributes || [])) {
+      const name = attr.name.toLowerCase();
+      const val = String(attr.value || '');
+      if (name.startsWith('on') || (/^(href|src)$/i.test(name) && /^\s*javascript:/i.test(val))) {
+        n.removeAttribute(attr.name);
+      }
+    }
+  });
+  return doc.body ? doc.body.innerHTML : '';
+}
+
+function basicInlineMarkdown(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+
+function markdownToHtml(md) {
+  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inCode = false;
+  let list = null;
+  const flushList = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+  for (const line of lines) {
+    if (/^```/.test(line)) {
+      if (inCode) { out.push('</code></pre>'); inCode = false; }
+      else { flushList(); out.push('<pre><code>'); inCode = true; }
+      continue;
+    }
+    if (inCode) { out.push(esc(line) + '\n'); continue; }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { flushList(); out.push('<h' + h[1].length + '>' + basicInlineMarkdown(h[2]) + '</h' + h[1].length + '>'); continue; }
+    if (/^\s*([-*_])\s*\1\s*\1[\s-]*$/.test(line)) { flushList(); out.push('<hr>'); continue; }
+    const ul = line.match(/^\s*[-*+]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ul || ol) {
+      const kind = ul ? 'ul' : 'ol';
+      if (list !== kind) { flushList(); out.push('<' + kind + '>'); list = kind; }
+      out.push('<li>' + basicInlineMarkdown((ul || ol)[1]) + '</li>');
+      continue;
+    }
+    if (!line.trim()) { flushList(); continue; }
+    const q = line.match(/^>\s?(.*)$/);
+    flushList();
+    if (q) out.push('<blockquote>' + basicInlineMarkdown(q[1]) + '</blockquote>');
+    else out.push('<p>' + basicInlineMarkdown(line) + '</p>');
+  }
+  if (inCode) out.push('</code></pre>');
+  flushList();
+  return out.join('\n');
+}
+
+function textToHtml(txt) {
+  const blocks = String(txt || '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
+  return blocks.map((b) => '<p>' + esc(b).replace(/\n/g, '<br>') + '</p>').join('');
+}
+
+function readerThemeColors() {
+  const t = app.reader.settings.theme;
+  if (t === 'light') return { bg: '#fbfaf7', fg: '#1f2430', muted: '#5b6474' };
+  if (t === 'sepia') return { bg: '#f4ecd8', fg: '#3b2f24', muted: '#7a6a55' };
+  return { bg: '#0f1116', fg: '#eef1f6', muted: '#9aa3b2' };
+}
+
+function readerContentCss() {
+  const s = app.reader.settings;
+  const c = readerThemeColors();
+  const font = Number(s.font) || 100;
+  const line = Number(s.line) || 1.65;
+  return `
+    @namespace epub "http://www.idpf.org/2007/ops";
+    html { color-scheme: ${s.theme === 'dark' ? 'dark' : 'light'}; background: ${c.bg} !important; }
+    body { background: ${c.bg} !important; color: ${c.fg} !important; font-size: ${font}% !important; }
+    p, li, blockquote, dd { line-height: ${line}; text-align: ${s.justify ? 'justify' : 'start'}; -webkit-hyphens: auto; hyphens: auto; }
+    [align="left"] { text-align: left; }
+    [align="right"] { text-align: right; }
+    [align="center"] { text-align: center; }
+    [align="justify"] { text-align: justify; }
+    a:link, a:visited { color: ${s.theme === 'dark' ? '#8ab4ff' : '#2456b8'} !important; }
+    pre { white-space: pre-wrap !important; }
+    img, svg, video { max-width: 100% !important; height: auto !important; }
+    aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
+  `;
+}
+
+function applyReaderSettings() {
+  const s = app.reader.settings;
+  document.getElementById('rd_font_size').value = String(s.font);
+  document.getElementById('rd_line_height').value = String(Math.round((Number(s.line) || 1.65) * 100));
+  document.getElementById('rd_font_out').textContent = s.font + '%';
+  document.getElementById('rd_lh_out').textContent = Number(s.line).toFixed(2);
+  document.getElementById('rd_justify').checked = !!s.justify;
+  document.querySelectorAll('#rd_theme_seg [data-theme]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-theme') === s.theme));
+  document.querySelectorAll('#rd_settings [data-flow]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-flow') === s.flow));
+  const overlay = document.getElementById('view_reader');
+  if (overlay) overlay.className = 'theme-' + s.theme;
+  const textEl = document.getElementById('rd_text');
+  if (textEl) {
+    textEl.style.fontSize = (Number(s.font) / 100) + 'rem';
+    textEl.style.lineHeight = String(s.line);
+    textEl.style.textAlign = s.justify ? 'justify' : 'start';
+  }
+  const view = app.reader.view;
+  if (view && view.renderer) {
+    try { view.renderer.setAttribute('flow', s.flow === 'scrolled' ? 'scrolled' : 'paginated'); } catch (_) {}
+    try { if (view.renderer.setStyles) view.renderer.setStyles(readerContentCss()); } catch (_) {}
+  }
+}
+
+function setReaderTheme(theme) {
+  app.reader.settings.theme = theme;
+  saveReaderPrefs();
+  applyReaderSettings();
+}
+
+function setReaderFlow(flow) {
+  app.reader.settings.flow = flow;
+  saveReaderPrefs();
+  applyReaderSettings();
+}
+
+function readerSettingChanged() {
+  const s = app.reader.settings;
+  s.font = Math.max(80, Math.min(160, Number(document.getElementById('rd_font_size').value) || 100));
+  s.line = Math.max(1.2, Math.min(2.1, (Number(document.getElementById('rd_line_height').value) || 165) / 100));
+  s.justify = !!document.getElementById('rd_justify').checked;
+  saveReaderPrefs();
+  applyReaderSettings();
+}
+
+function readerPrev() {
+  if (app.reader.engine === 'text') {
+    const el = document.getElementById('rd_text');
+    el.scrollBy({ top: -Math.round(el.clientHeight * 0.9), behavior: 'smooth' });
+  } else if (app.reader.view) {
+    app.reader.view.goLeft();
+  }
+}
+
+function readerNext() {
+  if (app.reader.engine === 'text') {
+    const el = document.getElementById('rd_text');
+    el.scrollBy({ top: Math.round(el.clientHeight * 0.9), behavior: 'smooth' });
+  } else if (app.reader.view) {
+    app.reader.view.goRight();
+  }
+}
+
+function readerSeek(frac) {
+  frac = clamp01(frac);
+  app.reader.fraction = frac;
+  updateReaderProgressUi(frac);
+  if (app.reader.engine === 'text') {
+    const el = document.getElementById('rd_text');
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTop = Math.round(max * frac);
+  } else if (app.reader.view && app.reader.view.goToFraction) {
+    app.reader.view.goToFraction(frac).catch(() => {});
+  }
+  saveReadingSoon();
+}
+
+function closeReader() {
+  app.reader.loadToken = (app.reader.loadToken || 0) + 1;
+  if (app.reader.saveTimer) { clearTimeout(app.reader.saveTimer); app.reader.saveTimer = null; }
+  saveReadingProgress(true);
+  app.reader.closed = true;
+  if (app.reader.view) {
+    try { app.reader.view.close(); } catch (_) {}
+    try { app.reader.view.remove(); } catch (_) {}
+  }
+  app.reader.view = null;
+  const textEl = document.getElementById('rd_text');
+  if (textEl) { textEl.innerHTML = ''; textEl.onscroll = null; textEl.classList.add('hidden'); }
+  document.getElementById('rd_loading').classList.add('hidden');
+  document.getElementById('rd_error').classList.add('hidden');
+  clearReaderPanels();
+  const overlay = document.getElementById('view_reader');
+  overlay.classList.add('hidden');
+  overlay.setAttribute('aria-hidden', 'true');
+  document.body.style.overflow = '';
+  renderReadView();
+}
+
+function readerKeydown(ev) {
+  if (app.reader.closed) return;
+  const tag = (ev.target && ev.target.tagName) || '';
+  if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
+  if (ev.key === 'Escape') { ev.preventDefault(); closeReader(); }
+  else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') { ev.preventDefault(); readerPrev(); }
+  else if (ev.key === 'ArrowRight' || ev.key === 'PageDown' || ev.key === ' ') { ev.preventDefault(); readerNext(); }
+  else if (ev.key === 't' || ev.key === 'T') { ev.preventDefault(); toggleReaderPanel('toc'); }
+}
+
 // ---------------- Navigation & Pairing ----------------
 
 function switchView(name) {
-  for (const v of ['player', 'continue', 'library', 'settings']) {
-    document.getElementById('view_' + v).classList.toggle('hidden', v !== name);
-    document.getElementById('nav_' + v).classList.toggle('active', v === name);
+  for (const v of ['player', 'continue', 'read', 'library', 'settings']) {
+    const view = document.getElementById('view_' + v);
+    const nav = document.getElementById('nav_' + v);
+    view.classList.toggle('hidden', v !== name);
+    nav.classList.toggle('active', v === name);
+    if (v === name) { nav.setAttribute('aria-current', 'page'); } else { nav.removeAttribute('aria-current'); }
+    view.setAttribute('aria-hidden', v === name ? 'false' : 'true');
   }
+  window.scrollTo({ top: 0, behavior: 'auto' });
   if (name === 'library' && app.lib.stack.length === 0 && (app.creds || app.lan)) {
-    libOpenQuick(app.creds && app.creds.audio_folder_id ? 'audio' : 'root');
+    const preferAudio = (app.lib.filter || 'all') === 'audio' && app.creds && app.creds.audio_folder_id;
+    libOpenQuick(preferAudio ? 'audio' : 'root');
   }
   if (name === 'continue') renderRecent();
+  if (name === 'read') renderReadView();
 }
 
 function onProviderUiChange() {
@@ -1910,6 +2913,14 @@ function resetPairing() {
     if (st) app.state = Object.assign(app.state, st);
   } catch (_) {}
   try {
+    const rd = JSON.parse(localStorage.getItem(STORE_READING) || 'null');
+    if (rd && typeof rd === 'object') app.reading = rd;
+  } catch (_) {}
+  loadReaderPrefs();
+  const rdSlider = document.getElementById('rd_slider');
+  if (rdSlider) rdSlider.addEventListener('input', (e) => readerSeek(Number(e.target.value) / 1000));
+  document.addEventListener('keydown', readerKeydown);
+  try {
     const c = JSON.parse(localStorage.getItem(STORE_CREDS) || 'null');
     if (c) app.creds = c;
   } catch (_) {}
@@ -1947,6 +2958,7 @@ function resetPairing() {
 
   updateConnectionPill();
   renderRecent();
+  renderReadView();
   if (app.creds && app.creds.audio_folder_id) {
     document.getElementById('btn_lib_audio').classList.remove('hidden');
   } else {

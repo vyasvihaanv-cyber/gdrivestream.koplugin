@@ -417,6 +417,50 @@ function PhoneCompanion:_handleStream(qparams, headers, head_only)
     return "206 Partial Content", out_headers, head_only and "" or data, head_only
 end
 
+function PhoneCompanion:_serveWebAsset(route, head_only)
+    local rel = tostring(route or ""):gsub("^/+", "")
+    if rel == "" or rel:find("%.%.") or rel:find("\\", 1, true) then
+        return nil
+    end
+    local allowed = rel:match("^vendor/") or rel:match("^icons/")
+        or rel == "manifest.json" or rel == "sw.js" or rel == "privacy.html"
+    if not allowed then
+        return nil
+    end
+    if not self.plugin_dir or self.plugin_dir == "" then
+        return nil
+    end
+    local full = self.plugin_dir .. "/" .. rel
+    local fh = io.open(full, "rb")
+    if not fh then
+        return "404 Not Found", { ["Content-Type"] = "text/plain; charset=utf-8" }, "Not found"
+    end
+    local data = fh:read("*a") or ""
+    fh:close()
+    local ext = (rel:match("%.([A-Za-z0-9]+)$") or ""):lower()
+    local mimes = {
+        js = "text/javascript; charset=utf-8",
+        mjs = "text/javascript; charset=utf-8",
+        css = "text/css; charset=utf-8",
+        json = "application/json; charset=utf-8",
+        html = "text/html; charset=utf-8",
+        png = "image/png",
+        svg = "image/svg+xml",
+        woff = "font/woff",
+        woff2 = "font/woff2",
+        ttf = "font/ttf",
+        cmap = "application/octet-stream",
+        bcmap = "application/octet-stream",
+        pfb = "application/octet-stream",
+    }
+    local h = {
+        ["Content-Type"] = mimes[ext] or "application/octet-stream",
+        ["Content-Length"] = tostring(#data),
+        ["Cache-Control"] = "public, max-age=3600",
+    }
+    return "200 OK", h, head_only and "" or data, head_only
+end
+
 function PhoneCompanion:_handleRequest(method, path, headers, body)
     local route, qs = path:match("^([^%?]+)%??(.*)$")
     local qparams = parseQuery(qs)
@@ -431,6 +475,16 @@ function PhoneCompanion:_handleRequest(method, path, headers, body)
     end
     if method == "GET" and route == "/favicon.ico" then
         return "204 No Content", { ["Content-Type"] = "image/x-icon" }, ""
+    end
+
+    -- Reader engine, PWA icons and shell files are non-secret static assets.
+    -- Serve them without the PIN so module imports and the manifest work.
+    if method == "GET" or method == "HEAD" then
+        local sh, shdrs, sbody, shhead = self:_serveWebAsset(route, method == "HEAD")
+        if sh then
+            for k, v in pairs(cors) do shdrs[k] = v end
+            return sh, shdrs, sbody, shhead
+        end
     end
 
     if qparams.pin ~= self.pin and (headers["x-gds-pin"] or "") ~= self.pin then

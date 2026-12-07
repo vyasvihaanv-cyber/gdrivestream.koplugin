@@ -3,10 +3,10 @@
 // with OAuth Bearer tokens (and automatic token refresh) so <audio> streams smoothly
 // on mobile browsers without downloading the full audiobook to phone storage.
 
-const CACHE_SHELL = 'gds-shell-v1';
+const CACHE_SHELL = 'gds-shell-v2';
 const CACHE_AUTH = 'gds-auth-v1';
 const CREDS_KEY = '/_gds_creds';
-const SHELL_URLS = ['./', './index.html', './manifest.json'];
+const SHELL_URLS = ['./', './index.html', './manifest.json', './privacy.html', './icons/icon-192.png', './icons/icon-512.png'];
 
 let memCreds = null;
 

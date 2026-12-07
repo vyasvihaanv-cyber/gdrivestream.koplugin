@@ -16,6 +16,14 @@ EXTRA_RELEASE_FILES = [
     os.path.join("tools", "gdrive_auth.py"),
 ]
 
+# Web-reader assets are mirrored into the plugin so the Kindle LAN page can
+# serve the same reader engine and PWA shell as the hosted site.
+WEB_ASSET_DIRS = [
+    (os.path.join("docs", "vendor"), "vendor"),
+    (os.path.join("docs", "icons"), "icons"),
+]
+WEB_ASSET_FILES = ["manifest.json", "sw.js", "privacy.html"]
+
 
 def main():
     os.makedirs(DIST_DIR, exist_ok=True)
@@ -32,6 +40,30 @@ def main():
                 pzf.write(full_path, arcname=rel)
                 rzf.write(full_path, arcname=rel)
                 plugin_entries.append(rel)
+
+        for src_rel, dst_rel in WEB_ASSET_DIRS:
+            src_dir = os.path.join(PROJECT_ROOT, src_rel)
+            if not os.path.isdir(src_dir):
+                continue
+            for root, _, files in os.walk(src_dir):
+                for fname in sorted(files):
+                    if fname.endswith((".map", ".tmp", ".bak")) or fname.startswith("."):
+                        continue
+                    full_path = os.path.join(root, fname)
+                    inner = os.path.relpath(full_path, src_dir).replace("\\", "/")
+                    rel = f"gdrivestream.koplugin/{dst_rel}/{inner}"
+                    pzf.write(full_path, arcname=rel)
+                    rzf.write(full_path, arcname=rel)
+                    plugin_entries.append(rel)
+
+        for fname in WEB_ASSET_FILES:
+            full_path = os.path.join(PROJECT_ROOT, "docs", fname)
+            if not os.path.exists(full_path):
+                continue
+            rel = f"gdrivestream.koplugin/{fname}"
+            pzf.write(full_path, arcname=rel)
+            rzf.write(full_path, arcname=rel)
+            plugin_entries.append(rel)
 
         extras_written = 0
         for rel_extra in EXTRA_RELEASE_FILES:

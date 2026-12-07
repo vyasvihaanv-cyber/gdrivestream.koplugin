@@ -1094,7 +1094,22 @@ function Browser:streamAndOpen(item)
 
             local ReaderUI = require("apps/reader/readerui")
             logger.info("GDriveStream: Opening RAM-streamed book", session.ram_path, "bytes =", session.bytes)
-            ReaderUI:showReader(session.ram_path)
+            local pending_frac = self.progress and self.progress.getPendingFraction
+                and self.progress:getPendingFraction(item.id) or nil
+            local after_open
+            if pending_frac then
+                after_open = function()
+                    local ok_ev, Event = pcall(require, "ui/event")
+                    local ui = ReaderUI.instance
+                    if ok_ev and ui and ui.handleEvent then
+                        pcall(function()
+                            ui:handleEvent(Event:new("GotoPercent", pending_frac * 100))
+                        end)
+                    end
+                    self.progress:clearPendingFraction(item.id)
+                end
+            end
+            ReaderUI:showReader(session.ram_path, nil, nil, nil, after_open)
         end)
     end)
 end
@@ -2665,7 +2680,22 @@ function Browser:downloadBook(item, overwrite)
                 ok_callback = function()
                     self:close()
                     local ReaderUI = require("apps/reader/readerui")
-                    ReaderUI:showReader(dest_path)
+                    local pending_frac = self.progress and self.progress.getPendingFraction
+                        and self.progress:getPendingFraction(item.id) or nil
+                    local after_open
+                    if pending_frac then
+                        after_open = function()
+                            local ok_ev, Event = pcall(require, "ui/event")
+                            local ui = ReaderUI.instance
+                            if ok_ev and ui and ui.handleEvent then
+                                pcall(function()
+                                    ui:handleEvent(Event:new("GotoPercent", pending_frac * 100))
+                                end)
+                            end
+                            self.progress:clearPendingFraction(item.id)
+                        end
+                    end
+                    ReaderUI:showReader(dest_path, nil, nil, nil, after_open)
                 end,
             }
             self._last_download_confirm = open_dlg

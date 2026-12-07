@@ -1,10 +1,22 @@
 package com.gdrivestream.audio.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
+/**
+ * Design tokens live here (see DESIGN.md). Screens should prefer
+ * MaterialTheme.colorScheme / typography / shapes over raw values.
+ */
 object GdsColors {
     val Bg = Color(0xFF0B0E14)
     val SurfaceElevated = Color(0xFF111620)
@@ -37,8 +49,12 @@ object GdsColors {
 private val GdsDarkScheme = darkColorScheme(
     primary = GdsColors.Accent,
     onPrimary = Color.White,
+    primaryContainer = GdsColors.AccentSoft,
+    onPrimaryContainer = GdsColors.BlueBadgeText,
     secondary = GdsColors.Green,
     onSecondary = Color.White,
+    secondaryContainer = GdsColors.GreenBg,
+    onSecondaryContainer = GdsColors.GreenText,
     background = GdsColors.Bg,
     onBackground = GdsColors.TextPrimary,
     surface = GdsColors.Card,
@@ -46,13 +62,64 @@ private val GdsDarkScheme = darkColorScheme(
     surfaceVariant = GdsColors.CardAlt,
     onSurfaceVariant = GdsColors.TextMuted,
     outline = GdsColors.Border,
+    outlineVariant = GdsColors.BorderBright,
     error = Color(0xFFEF4444),
+    onError = Color.White,
+    errorContainer = GdsColors.DangerBg,
+    onErrorContainer = GdsColors.DangerText,
+)
+
+private val GdsLightScheme = lightColorScheme(
+    primary = Color(0xFF2F5FD0),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFDCE4FF),
+    onPrimaryContainer = Color(0xFF0B1B3B),
+    secondary = GdsColors.GreenStrong,
+    onSecondary = Color.White,
+    background = Color(0xFFF7F8FA),
+    onBackground = Color(0xFF14171C),
+    surface = Color.White,
+    onSurface = Color(0xFF14171C),
+    surfaceVariant = Color(0xFFEDEFF3),
+    onSurfaceVariant = Color(0xFF5A6273),
+    outline = Color(0xFFCBD1DB),
+    error = Color(0xFFB3261E),
+    onError = Color.White,
+)
+
+/** Material 3 type scale, tuned for a media app (larger titles, readable body). */
+private val GdsTypography = Typography(
+    displaySmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.5).sp),
+    headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 32.sp),
+    headlineSmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 25.sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
+    titleSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp),
+    bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 21.sp),
+    bodySmall = TextStyle(fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 17.sp),
+    labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp),
+)
+
+/** Rounded, Material 3 shape scale. */
+private val GdsShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(24.dp),
 )
 
 @Composable
-fun GdsTheme(content: @Composable () -> Unit) {
+fun GdsTheme(
+    darkTheme: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
-        colorScheme = GdsDarkScheme,
+        colorScheme = if (darkTheme) GdsDarkScheme else GdsLightScheme,
+        typography = GdsTypography,
+        shapes = GdsShapes,
         content = content,
     )
 }

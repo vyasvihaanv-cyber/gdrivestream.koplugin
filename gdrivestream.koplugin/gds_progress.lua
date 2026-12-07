@@ -99,6 +99,7 @@ function ProgressStore:new(config, api, opts)
         percent_cache = {},
         annotation_count_cache = {},
         _synced_cloud = {},
+        _pending_fraction = {},
     }
     setmetatable(o, self)
     self.__index = self
@@ -202,6 +203,22 @@ function ProgressStore:getPercentFinished(file_id)
     return pct
 end
 
+--- Fraction (0..1) from a newer web-reader snapshot that should be applied
+--- after ReaderUI has opened the document. Cleared once consumed.
+function ProgressStore:getPendingFraction(file_id)
+    local frac = file_id and self._pending_fraction[file_id]
+    if frac and frac > 0 then
+        return frac
+    end
+    return nil
+end
+
+function ProgressStore:clearPendingFraction(file_id)
+    if file_id then
+        self._pending_fraction[file_id] = nil
+    end
+end
+
 function ProgressStore:getAnnotationCount(file_id)
     if not self.config:get("save_progress") or not file_id or file_id == "" then
         return 0
@@ -280,15 +297,30 @@ function ProgressStore:restoreBeforeOpen(file_id, ram_path)
         return false
     end
 
+    local is_web = best_snap.reader == "web" or best_snap.reader_engine == "web"
+
     local ok, err = pcall(function()
         local ds = DocSettings:open(ram_path)
         for _, key in ipairs(PRESERVED_KEYS) do
-            if best_snap.doc_state[key] ~= nil then
+            -- A newer web-reader snapshot has no crengine xpointer; honouring an
+            -- old one here would jump the Kindle backwards. `reader_fraction`
+            -- is applied by the caller after the document has opened instead.
+            local skip_xpointer = is_web and (key == "last_xpointer" or key == "last_page")
+            if not skip_xpointer and best_snap.doc_state[key] ~= nil then
                 ds:saveSetting(key, deepCopy(best_snap.doc_state[key]))
             end
         end
         ds:flush()
     end)
+
+    if is_web then
+        local frac = tonumber(best_snap.reader_fraction) or tonumber(best_snap.doc_state.percent_finished)
+        if frac then
+            self._pending_fraction[file_id] = math.max(0, math.min(1, frac))
+        end
+    else
+        self._pending_fraction[file_id] = nil
+    end
 
     if not ok then
         logger.warn("GDriveStream: Failed to restore progress for", file_id, err)

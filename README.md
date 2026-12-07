@@ -22,6 +22,7 @@ Link your **Google Drive** (entire My Drive or a single folder) to **KOReader** 
 | **Library Tab** | Shows virtual **Books** and **Audiobooks** folders directly inside KOReader's Library / Home folder alongside your Kindle library folder (selected via an interactive Google Drive folder picker or long-press). |
 | **Setup** | Built-in **PIN-protected Wi-Fi Portal + QR Code** (`http://<ip>:8765/?pin=...`), **Quick Paste** / `--push` from computer, USB import of `gdrivestream_auth.json`, or on-device dialogs. |
 | **Ebooks** | Streams 21+ formats (`EPUB`, `PDF`, `CBZ`, `CBR`, `FB2`, `MOBI`, `AZW3`, `DJVU`, `TXT`, etc.) + exports native **Google Docs to EPUB** on the fly; preserves bookmarks/annotations per Drive File ID; **Recently Streamed Books** for 1-tap re-stream. |
+| **Web Reader** | The hosted PWA / LAN page doubles as a desktop-class reader for **EPUB, PDF, MOBI/AZW3, FB2, CBZ, TXT, Markdown & HTML** with TOC, themes, text controls, keyboard navigation and two-way position sync with the Kindle. |
 | **Audiobooks** | Auto-detects **KinAMP** (`MP3`, `OGG`, `FLAC`, `WAV`, `AAC` over loopback HTTP; small `M4B`/`M4A` in verified RAM `tmpfs`) or stdin CLI players (`mpg123`, `mplayer`, `sox`/`play`, `ffplay`, custom commands); folder playlists in natural track order; **Now Playing** controls (play/pause, ±30 s skip, next/prev track, track picker, KinAMP volume / CLI speed, sleep timer); resume with rewind; **Recent Audiobooks**; keeps playing while you read. |
 | **Gestures** | Registers actions in KOReader's **Dispatcher**: Browse, Open Library Books Folder, Open Library Audiobooks Folder, Purge RAM Buffer, Audiobook Play/Pause, Skip Back, Skip Forward, Now Playing, Sleep Screen. |
 
@@ -164,6 +165,30 @@ KOReader has no audio decoder or speaker driver, and Kindles have no internal sp
    - **At home on the same Wi-Fi:** Scan **Show QR: Listen on Same Wi-Fi** (or open `http://<kindle-ip>:8776/?pin=...`) on iPhone/Android to browse Drive folders, stream audio (`HTTP 206 Range`, zero Kindle flash writes), take over what's playing on Kindle, and 2-way sync listening positions, bookmarks, playback speed, and `Done +` finished badges.
    - **Away from home (anywhere via Google Drive):** Enable **GitHub Pages** (`Settings → Pages → Deploy from a branch: main /docs`) on your fork/repo, then scan **Show QR: Pair Phone for Anywhere (PWA)** (`https://<user>.github.io/<repo>/#pair=...`). The pairing payload lives only in the URL `#` fragment (never sent to GitHub), stores in your phone browser's `localStorage`, streams directly from Google Drive API via [`docs/sw.js`](docs/sw.js), supports lock-screen MediaSession controls, and syncs positions, bookmarks, and finished state through Google Drive's hidden `appDataFolder` (`gdrivestream_audio_index.json` + per-audiobook snapshots).
 
+### Reading Books in the Browser (Phone, Tablet & Desktop)
+
+The same PWA is a full ebook reader — no native app required. Open the hosted
+site (Cloudflare Pages, GitHub Pages, or the Kindle LAN URL), pair as above,
+then tap **Read → Browse Books** (or the **Books** filter in **Library**).
+
+- **Formats:** EPUB, PDF, MOBI/AZW3, FB2, CBZ, TXT, Markdown and HTML. CBR
+  (RAR) is detected but must be converted to CBZ because browsers cannot unpack
+  RAR. Book files are downloaded into memory only; nothing is persisted except
+  a tiny position snapshot.
+- **Reading UI:** table of contents, paginated or scrolled flow, dark/light/sepia
+  themes, text size, line spacing, justification, keyboard navigation
+  (`←`/`→`, `PageUp`/`PageDown`, `t` for contents, `Esc` to close) and a
+  draggable progress bar.
+- **Sync:** position is written to the same
+  `gdrivestream_progress_<fileId>.json` snapshot the Kindle plugin uses. When a
+  web snapshot is newer, KOReader jumps to that percentage on open; when you read
+  on the Kindle, its crengine position wins and the browser resumes there.
+  **Continue Reading** on the **Read** tab lists every book in progress.
+- **Hosting:** deploy `docs/` to **Cloudflare Pages** (recommended) with the
+  existing `tools/cloudflare-oauth-worker` token broker, or use GitHub Pages.
+  All reader assets are vendored under `docs/vendor/foliate/`, so the page works
+  offline after the first load.
+
 ---
 
 ### Step 5: Bind Touch Gestures (Optional)
@@ -215,6 +240,11 @@ In KOReader, go to **⚙ Settings → Taps and gestures → Gesture manager** (o
 python3 tests/run_tests.py       # compiles all Lua modules, runs LuaJIT tests 1-7 + Python tests + ZIP check
 python3 scripts/package_plugin.py
 ```
+
+UI conventions, design tokens, and the per-surface checklist live in
+[`DESIGN.md`](DESIGN.md). Icons come from
+[google/material-design-icons](https://github.com/google/material-design-icons)
+and are rendered through `gds_icons.lua` with text fallbacks.
 
 ## License
 
