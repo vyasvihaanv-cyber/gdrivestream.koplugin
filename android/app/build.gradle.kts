@@ -12,8 +12,8 @@ android {
         applicationId = "com.gdrivestream.audio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.14.0"
+        versionCode = 9
+        versionName = "1.15.0-beta.1"
 
         val webCid = (project.findProperty("GDS_WEB_CLIENT_ID") as String?) ?: System.getenv("GDS_WEB_CLIENT_ID") ?: ""
         val webSec = (project.findProperty("GDS_WEB_CLIENT_SECRET") as String?) ?: System.getenv("GDS_WEB_CLIENT_SECRET") ?: ""
@@ -104,5 +104,13 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit-ktx:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

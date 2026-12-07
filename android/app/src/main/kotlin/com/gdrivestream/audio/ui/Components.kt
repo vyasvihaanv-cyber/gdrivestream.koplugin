@@ -9,19 +9,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -270,37 +270,30 @@ fun ConnectionPill(lan: LanConfig?, creds: DriveCreds?) {
     }
 }
 
+/**
+ * Snackbar payload that carries severity, so [GdsSnackbarHost] can colour
+ * success and error messages differently while still using M3 semantics.
+ */
+class GdsSnackbarVisuals(
+    override val message: String,
+    val isError: Boolean = false,
+    override val actionLabel: String? = null,
+    override val withDismissAction: Boolean = false,
+    override val duration: SnackbarDuration = SnackbarDuration.Short,
+) : SnackbarVisuals
+
+/** M3 Snackbar host used for all transient status messages. */
 @Composable
-fun BannerBox(banner: BannerMessage, onDismiss: () -> Unit) {
-    val bg = if (banner.isError) GdsColors.DangerBg else GdsColors.GreenBg
-    val border = if (banner.isError) GdsColors.DangerBorder else GdsColors.GreenBorder
-    val fg = if (banner.isError) GdsColors.DangerText else Color(0xFFBBF7D0)
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = bg,
-        border = BorderStroke(1.dp, border),
-        onClick = onDismiss,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = if (banner.isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(9.dp))
-            Text(text = banner.text, color = fg, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Default.Close,
-                contentDescription = "Dismiss",
-                tint = fg.copy(alpha = 0.7f),
-                modifier = Modifier.size(16.dp),
-            )
-        }
+fun GdsSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(hostState = hostState, modifier = modifier) { data ->
+        val isError = (data.visuals as? GdsSnackbarVisuals)?.isError == true
+        Snackbar(
+            snackbarData = data,
+            shape = RoundedCornerShape(12.dp),
+            containerColor = if (isError) GdsColors.DangerBg else GdsColors.Card,
+            contentColor = if (isError) GdsColors.DangerText else GdsColors.TextPrimary,
+            actionColor = GdsColors.Accent,
+            dismissActionContentColor = if (isError) GdsColors.DangerText else GdsColors.TextMuted,
+        )
     }
 }

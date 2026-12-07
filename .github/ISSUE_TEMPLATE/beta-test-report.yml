@@ -1,0 +1,75 @@
+name: Beta test report
+description: Report results from a GDriveStream beta on your device
+title: "[Beta] <device model> — <version>"
+labels: ["beta", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Please fill in every field you can — it lets us fix
+        device-specific issues without owning that hardware.
+  - type: input
+    id: version
+    attributes:
+      label: GDriveStream version
+      placeholder: "v1.15.0-beta.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Kindle (KOReader plugin)
+        - Kobo (KOReader plugin)
+        - PocketBook (KOReader plugin)
+        - Android e-ink (KOReader plugin)
+        - Android phone app
+        - Desktop / other
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model and OS version
+      placeholder: "Kindle Paperwhite 4 (10th gen), KOReader v2024.11"
+    validations:
+      required: true
+  - type: dropdown
+    id: storage
+    attributes:
+      label: Where did you install from?
+      options:
+        - Release ZIP / APK
+        - Built from source
+        - Other
+  - type: textarea
+    id: passed
+    attributes:
+      label: What worked?
+      description: Checklist items, features, or flows that behaved correctly.
+  - type: textarea
+    id: failed
+    attributes:
+      label: What failed?
+      description: The exact step, what you expected, and what happened.
+      placeholder: |
+        1. Open audiobook X
+        2. Tap Next Track
+        3. Expected track 2 to play, instead the screen went blank
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots
+      description: |
+        Attach screenshots, `koreader/crash.log`, or `adb logcat -d` output.
+        Drag files into this box.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checks
+      options:
+        - label: I tried the latest beta for this device
+          required: true
+        - label: I included the version and device model above
+          required: true

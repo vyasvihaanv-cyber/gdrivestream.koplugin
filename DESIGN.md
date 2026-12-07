@@ -152,10 +152,10 @@ Legend: ✅ done · ◐ partial · ☐ todo
 | Tokens | Typography scale applied | ✅ | ✅ | ◐ |
 | Tokens | Color roles / grayscale ramp defined | ✅ | ✅ | ◐ |
 | Button | Default/hover/focus/pressed/disabled/loading | ✅ | ◐ | ◐ |
-| Button | ≥ 44 px touch target | ✅ | ◐ | ☐ |
+| Button | ≥ 44 px touch target | ✅ | ✅ | ☐ |
 | Icon | Semantic icons, labelled icon-only buttons | ✅ | ◐ | ◐ |
 | Input | Visible label, inline error, focus ring | ✅ | ◐ | ◐ |
-| Toast | Announced (`aria-live`), auto-dismiss, dismissible | ✅ | ◐ | ◐ |
+| Toast | Announced (`aria-live`), auto-dismiss, dismissible | ✅ | ✅ | ◐ |
 | Loading | Skeleton/spinner for > 300 ms work | ✅ | ◐ | ◐ |
 | Empty | Helpful empty state with next action | ✅ | ◐ | ◐ |
 | Error | Actionable message + recovery path | ✅ | ◐ | ◐ |
@@ -193,8 +193,8 @@ Legend: ✅ done · ◐ partial · ☐ todo
 
 ### Still to do
 
-- Android: replace ad-hoc banners with M3 `Snackbar`, audit touch targets and
-  content descriptions, consolidate remaining raw colours onto `MaterialTheme`.
+- Android: audit remaining content descriptions and consolidate raw colours
+  onto `MaterialTheme` (M3 `Snackbar` host and 48 dp transport targets are done).
 - KOReader: apply the icon/token system to the browser menu and
   settings dialogs (Now Playing buttons and both sleep screens are done);
   define a grayscale type ramp module shared by all screens.

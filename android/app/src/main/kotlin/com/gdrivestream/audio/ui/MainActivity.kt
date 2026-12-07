@@ -18,16 +18,11 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -91,6 +86,8 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -139,6 +136,7 @@ class MainActivity : ComponentActivity() {
             GdsTheme {
                 val ui by vm.uiState.collectAsState()
                 val drawerState = rememberDrawerState(DrawerValue.Closed)
+                val snackbarHostState = remember { SnackbarHostState() }
                 val scope = rememberCoroutineScope()
                 var showSignOutDialog by remember { mutableStateOf(false) }
                 var showStatsDialog by remember { mutableStateOf(false) }
@@ -255,6 +253,25 @@ class MainActivity : ComponentActivity() {
                         drawerState.isOpen -> scope.launch { drawerState.close() }
                         ui.isSettingsOpen -> vm.closeSettings()
                     }
+                }
+
+                // Transient status messages render as M3 Snackbars instead of
+                // taking up vertical space inline above the content.
+                LaunchedEffect(ui.banner) {
+                    val banner = ui.banner
+                    if (banner == null) {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        return@LaunchedEffect
+                    }
+                    snackbarHostState.showSnackbar(
+                        GdsSnackbarVisuals(
+                            message = banner.text,
+                            isError = banner.isError,
+                            withDismissAction = true,
+                            duration = if (banner.isError) SnackbarDuration.Long else SnackbarDuration.Short,
+                        )
+                    )
+                    vm.dismissBanner()
                 }
 
                 ModalNavigationDrawer(
@@ -511,7 +528,7 @@ class MainActivity : ComponentActivity() {
                                                 scope.launch { drawerState.close() }
                                                 showSignOutDialog = true
                                             },
-                                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                                            modifier = Modifier.fillMaxWidth().height(48.dp),
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(1.dp, GdsColors.DangerBorder),
                                             colors = ButtonDefaults.outlinedButtonColors(
@@ -536,6 +553,7 @@ class MainActivity : ComponentActivity() {
                     Scaffold(
                         containerColor = GdsColors.Bg,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        snackbarHost = { GdsSnackbarHost(snackbarHostState) },
                         topBar = {
                             Surface(color = GdsColors.SurfaceElevated) {
                                 Column(
@@ -684,16 +702,6 @@ class MainActivity : ComponentActivity() {
                                 .then(if (noBottomBar) Modifier.navigationBarsPadding() else Modifier)
                                 .padding(horizontal = 14.dp),
                         ) {
-                            AnimatedVisibility(
-                                visible = ui.banner != null,
-                                enter = fadeIn() + expandVertically(),
-                                exit = fadeOut() + shrinkVertically(),
-                            ) {
-                                ui.banner?.let { b ->
-                                    BannerBox(b, onDismiss = { vm.dismissBanner() })
-                                }
-                            }
-
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 when {
                                     ui.isSettingsOpen -> SettingsScreen(
@@ -898,7 +906,7 @@ private fun MiniPlayerBar(
                 color = GdsColors.Accent,
                 onClick = onTogglePlayPause,
             ) {
-                Box(modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = if (ui.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (ui.isPlaying) "Pause" else "Play",

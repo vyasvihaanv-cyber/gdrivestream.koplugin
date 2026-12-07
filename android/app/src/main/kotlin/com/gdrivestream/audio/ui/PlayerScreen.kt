@@ -312,7 +312,7 @@ fun PlayerScreen(
                         border = BorderStroke(1.dp, GdsColors.Border),
                         onClick = { vm.skipTrack(-1) },
                     ) {
-                        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                             Icon(Icons.Default.SkipPrevious, contentDescription = "Previous Track", tint = GdsColors.TextPrimary)
                         }
                     }
@@ -368,7 +368,7 @@ fun PlayerScreen(
                         border = BorderStroke(1.dp, GdsColors.Border),
                         onClick = { vm.skipTrack(1) },
                     ) {
-                        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                             Icon(Icons.Default.SkipNext, contentDescription = "Next Track", tint = GdsColors.TextPrimary)
                         }
                     }

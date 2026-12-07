@@ -241,6 +241,10 @@ python3 tests/run_tests.py       # compiles all Lua modules, runs LuaJIT tests 1
 python3 scripts/package_plugin.py
 ```
 
+No device lab? [`TESTING.md`](TESTING.md) covers the three-tier strategy:
+your own Kindle/phone, the emulator matrix in CI, and community beta reports
+(via the beta issue template).
+
 UI conventions, design tokens, and the per-surface checklist live in
 [`DESIGN.md`](DESIGN.md). Icons come from
 [google/material-design-icons](https://github.com/google/material-design-icons)
