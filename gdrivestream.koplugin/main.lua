@@ -443,7 +443,7 @@ function GDriveStream:onCloseDocument()
             if dl_rec.profile_id and dl_rec.profile_id ~= "" and self.browser then
                 self.progress.api = self.browser:getApiForProfile(dl_rec.profile_id)
             end
-            local pct = self.progress:captureOnClose(dl_rec.file_id, doc_file, dl_rec.file_name)
+            local pct = self.progress:captureOnClose(dl_rec.file_id, doc_file, dl_rec.file_name, { update_index = true })
             self.progress.api = orig_api
 
             if self.config:get("auto_delete_finished_books") == true and pct and pct >= 0.98 then
@@ -467,7 +467,7 @@ function GDriveStream:onCloseDocument()
     local file_name = (session and session.ram_path == doc_file and session.file_name) or ""
 
     if file_id then
-        self.progress:captureOnClose(file_id, doc_file, file_name)
+        self.progress:captureOnClose(file_id, doc_file, file_name, { update_index = true })
     end
 
     local should_reopen = self.config:get("reopen_browser_on_close") == true

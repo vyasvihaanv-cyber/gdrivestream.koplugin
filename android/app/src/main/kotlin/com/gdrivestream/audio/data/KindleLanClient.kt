@@ -147,6 +147,17 @@ class KindleLanClient(
         }
     }
 
+    suspend fun fetchCoverBytes(lan: LanConfig, trackId: String): ByteArray? = withContext(Dispatchers.IO) {
+        val url = "${lan.baseUrl}/api/cover?id=${DriveApiClient.urlEncode(trackId)}&pin=${DriveApiClient.urlEncode(lan.pin)}"
+        val req = Request.Builder().url(url).get().build()
+        runCatching {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body?.bytes()?.takeIf { it.size in 32..(4 * 1024 * 1024) }
+            }
+        }.getOrNull()
+    }
+
     private fun getJson(url: String): JSONObject {
         val req = Request.Builder().url(url).get().build()
         http.newCall(req).execute().use { resp ->

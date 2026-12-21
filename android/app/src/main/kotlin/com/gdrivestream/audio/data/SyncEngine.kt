@@ -109,6 +109,75 @@ class SyncEngine(
             }
         }
 
+        const val READING_INDEX_FILE = "gdrivestream_reading_index.json"
+
+        fun mergeReadingAndQueue(state: SyncState, remote: JSONObject): Boolean {
+            var changed = false
+            val rBooks = remote.optJSONObject("reading_books") ?: remote.optJSONObject("books")
+            if (rBooks != null) {
+                for (fid in rBooks.keys()) {
+                    val obj = rBooks.optJSONObject(fid) ?: continue
+                    val incoming = com.gdrivestream.audio.model.EbookProgressRecord.fromJson(fid, obj) ?: continue
+                    val existing = state.readingBooks[fid]
+                    if (existing == null || incoming.updatedAt > existing.updatedAt) {
+                        val mergedHighlights = if (incoming.highlights.isNotEmpty()) {
+                            incoming.highlights
+                        } else {
+                            existing?.highlights ?: emptyList()
+                        }
+                        state.readingBooks[fid] = incoming.copy(
+                            highlights = mergedHighlights,
+                            annotationCount = maxOf(incoming.annotationCount, mergedHighlights.size),
+                        )
+                        changed = true
+                    } else if (existing.highlights.size < incoming.highlights.size) {
+                        state.readingBooks[fid] = existing.copy(
+                            highlights = incoming.highlights,
+                            annotationCount = maxOf(existing.annotationCount, incoming.highlights.size),
+                        )
+                        changed = true
+                    }
+                }
+            }
+
+            val rQueue = remote.optJSONObject("reading_queue")
+            if (rQueue != null) {
+                for (qid in rQueue.keys()) {
+                    val qObj = rQueue.optJSONObject(qid) ?: continue
+                    val incoming = com.gdrivestream.audio.model.ReadingQueueItem.fromJson(qid, qObj) ?: continue
+                    val existing = state.readingQueue[qid]
+                    if (existing == null || incoming.updatedAt > existing.updatedAt) {
+                        state.readingQueue[qid] = incoming
+                        changed = true
+                    }
+                }
+            }
+            return changed
+        }
+
+        fun buildEbookHighlightsMarkdown(rec: com.gdrivestream.audio.model.EbookProgressRecord): String {
+            val cleanTitle = CoverArtManager.cleanSearchTitle(rec.fileName).ifBlank { rec.fileName }
+            val sb = StringBuilder("# ").append(cleanTitle).append("\n\n")
+            val pct = (rec.percentFinished * 100.0).toInt().coerceIn(0, 100)
+            sb.append("_Kindle progress: ").append(pct).append("% · ")
+                .append(rec.highlights.size).append(" highlights/notes_\n\n")
+            for (hl in rec.highlights) {
+                val loc = buildString {
+                    append(if (hl.page > 0) "Page ${hl.page}" else "Bookmark")
+                    if (hl.chapter.isNotBlank()) append(" · ${hl.chapter}")
+                }
+                if (hl.text.isNotBlank()) {
+                    sb.append("- **").append(loc).append("**: ").append(hl.text).append("\n")
+                } else {
+                    sb.append("- **").append(loc).append("**\n")
+                }
+                if (hl.note.isNotBlank()) {
+                    sb.append("  > Note: ").append(hl.note).append("\n")
+                }
+            }
+            return sb.toString()
+        }
+
         fun buildBookmarksMarkdown(state: SyncState): Pair<String, Int> {
             val sb = StringBuilder("# Google Drive Stream — Audiobook Bookmarks\n\n")
             var count = 0
@@ -143,6 +212,7 @@ class SyncEngine(
         if (lan != null) {
             val lanRes = kindleLan.postSync(lan, payload)
             mergeRemoteJson(state, lanRes.stateJson)
+            mergeReadingAndQueue(state, lanRes.stateJson)
             val viaCloud = creds?.providerDisplayName() ?: "Cloud"
             via.add(if (lanRes.cloudSynced) "Kindle + $viaCloud" else "Kindle Wi-Fi")
         } else if (creds != null && creds.syncProgressToDrive &&
@@ -157,6 +227,15 @@ class SyncEngine(
             if (!activeKey.isNullOrBlank()) {
                 buildPerBookSnapshot(state, activeKey)?.let { single ->
                     driveApi.writeAppDataJson("gdrivestream_audio_${NaturalSort.safeFileId(activeKey)}.json", single)
+                }
+            }
+            runCatching {
+                val remoteReading = driveApi.readAppDataJson(READING_INDEX_FILE)
+                if (remoteReading != null) {
+                    mergeReadingAndQueue(state, remoteReading)
+                }
+                if (state.readingBooks.isNotEmpty() || state.readingQueue.isNotEmpty()) {
+                    driveApi.writeAppDataJson(READING_INDEX_FILE, state.toReadingPayloadJson())
                 }
             }
             via.add(creds.providerDisplayName())

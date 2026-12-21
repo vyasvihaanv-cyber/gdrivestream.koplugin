@@ -23,8 +23,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlayArrow
@@ -250,6 +252,9 @@ fun LibraryScreen(
 
         if (audioTracks.isNotEmpty() && ui.libSearchQuery.isBlank() && ui.libStack.isNotEmpty()) {
             val totalSize = audioTracks.sumOf { it.size }
+            val folderKey = ui.libStack.last().id
+            val isFolderOffline = ui.offlineState.books.containsKey(folderKey)
+            val isFolderDl = ui.offlineState.activeDownload?.key == folderKey
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = GdsColors.GreenBg,
@@ -268,21 +273,54 @@ fun LibraryScreen(
                             fontSize = 14.sp,
                             color = GdsColors.GreenText,
                         )
-                        val meta = "${audioTracks.size} track" + (if (audioTracks.size == 1) "" else "s") +
-                            (if (totalSize > 0L) " · ${NaturalSort.formatBytes(totalSize)}" else "")
+                        val dlActive = ui.offlineState.activeDownload
+                        val meta = if (isFolderDl && dlActive != null) {
+                            "Downloading ${dlActive.completedTracks + 1}/${dlActive.totalTracks}..."
+                        } else {
+                            "${audioTracks.size} track" + (if (audioTracks.size == 1) "" else "s") +
+                                (if (totalSize > 0L) " · ${NaturalSort.formatBytes(totalSize)}" else "")
+                        }
                         Text(text = meta, fontSize = 12.sp, color = GdsColors.TextMuted)
                     }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = GdsColors.GreenStrong,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isFolderOffline) GdsColors.BlueBadgeBg else GdsColors.CardAlt,
+                            border = BorderStroke(1.dp, if (isFolderOffline) GdsColors.BlueBadgeBorder else GdsColors.Border),
+                            onClick = {
+                                if (isFolderDl) vm.cancelOfflineDownload(folderKey)
+                                else if (isFolderOffline) vm.removeOfflineBook(folderKey)
+                                else vm.downloadCurrentFolderAudiobook()
+                            },
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Play", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = when {
+                                        isFolderDl -> Icons.Default.Close
+                                        isFolderOffline -> Icons.Default.CheckCircle
+                                        else -> Icons.Default.Download
+                                    },
+                                    contentDescription = if (isFolderOffline) "Remove offline folder" else "Download folder offline",
+                                    tint = if (isFolderOffline) GdsColors.BlueBadgeText else GdsColors.TextPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = GdsColors.GreenStrong,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Play", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                            }
                         }
                     }
                 }
@@ -367,6 +405,8 @@ fun LibraryScreen(
                         val isDone = ui.finishedIds.contains(item.id)
                         val isNow = (!item.isFolder && item.id == activeTrackId) ||
                             (item.isFolder && item.id == ui.activeFolderId)
+                        val isItemOffline = ui.offlineState.books.containsKey(item.id)
+                        val isItemDl = ui.offlineState.activeDownload?.key == item.id
 
                         GdsCard(
                             borderColor = if (isNow) GdsColors.Accent else GdsColors.Border,
@@ -427,9 +467,10 @@ fun LibraryScreen(
                                                 Text(NaturalSort.formatBytes(item.size), fontSize = 12.sp, color = GdsColors.TextMuted)
                                             }
                                         }
+                                        if (isItemOffline) OfflineBadge()
                                     }
                                 }
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(4.dp))
                                 when {
                                     isDone -> DoneBadge()
                                     isNow -> StatusBadge(
@@ -438,7 +479,31 @@ fun LibraryScreen(
                                         bgColor = GdsColors.Accent,
                                         borderColor = GdsColors.Accent,
                                     )
-                                    item.isFolder -> Icon(
+                                }
+                                if (item.isFolder || item.isAudio) {
+                                    IconButton(
+                                        onClick = {
+                                            if (isItemDl) vm.cancelOfflineDownload(item.id)
+                                            else if (isItemOffline) vm.removeOfflineBook(item.id)
+                                            else if (item.isFolder) vm.downloadFolderItem(item)
+                                            else vm.downloadSingleItem(item)
+                                        },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = when {
+                                                isItemDl -> Icons.Default.Close
+                                                isItemOffline -> Icons.Default.CheckCircle
+                                                else -> Icons.Default.Download
+                                            },
+                                            contentDescription = "Download offline",
+                                            tint = if (isItemOffline) GdsColors.BlueBadgeText else GdsColors.TextMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                if (item.isFolder) {
+                                    Icon(
                                         imageVector = Icons.Default.ChevronRight,
                                         contentDescription = null,
                                         tint = GdsColors.TextMuted,

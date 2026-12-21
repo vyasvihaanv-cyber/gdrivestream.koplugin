@@ -236,10 +236,11 @@ function ProgressStore:getAnnotationCount(file_id)
     return count
 end
 
-function ProgressStore:markBookFinished(file_id, file_name)
+function ProgressStore:markBookFinished(file_id, file_name, opts)
     if not file_id or file_id == "" then
         return false
     end
+    opts = opts or {}
     local snap = self:loadLocal(file_id) or {
         file_id = file_id,
         file_name = file_name or "",
@@ -262,6 +263,9 @@ function ProgressStore:markBookFinished(file_id, file_name)
         local remote_name = "gdrivestream_progress_" .. skey .. ".json"
         if self.api:writeAppDataJson(remote_name, snap) then
             self._synced_cloud[skey] = true
+        end
+        if opts.update_index == true then
+            pcall(function() self:syncReadingIndex() end)
         end
     end
     return true
@@ -332,13 +336,14 @@ end
 
 --- Capture reading progress from KOReader's DocSettings for `ram_path` on close.
 -- Returns percent_finished (number or nil).
-function ProgressStore:captureOnClose(file_id, ram_path, file_name)
+function ProgressStore:captureOnClose(file_id, ram_path, file_name, opts)
     if not self.config:get("save_progress") then
         return nil
     end
     if not ok_docsettings or not DocSettings or not file_id or not ram_path then
         return nil
     end
+    opts = opts or {}
 
     local doc_state = {}
     local has_any = false
@@ -392,6 +397,9 @@ function ProgressStore:captureOnClose(file_id, ram_path, file_name)
             self._synced_cloud[skey] = true
         else
             logger.warn("GDriveStream: Could not sync progress to Drive appDataFolder:", serr)
+        end
+        if opts.update_index == true then
+            pcall(function() self:syncReadingIndex() end)
         end
     end
 
@@ -717,13 +725,16 @@ function ProgressStore:syncAllDownloadedBooks(config, api_resolver)
                 self.api = api_resolver(rec.profile_id)
             end
             self:restoreBeforeOpen(rec.file_id, path)
-            self:captureOnClose(rec.file_id, path, rec.file_name)
+            self:captureOnClose(rec.file_id, path, rec.file_name, { skip_index = true })
             self.api = orig_api
             synced = synced + 1
         elseif not exists then
             cfg:untrackDownloadedBook(path)
             missing = missing + 1
         end
+    end
+    if synced > 0 and self.config and self.config:get("sync_progress_to_drive") and self.api then
+        pcall(function() self:syncReadingIndex() end)
     end
     return { synced = synced, missing = missing }
 end
@@ -894,6 +905,201 @@ function ProgressStore:exportHighlights(file_id, doc_path, book_title, opts)
         drive_err = drive_err,
         markdown = md_text,
     }
+end
+
+local READING_INDEX_FILE = "gdrivestream_reading_index.json"
+local MAX_INDEX_HIGHLIGHTS = 40
+
+function ProgressStore:buildReadingSyncPayload()
+    local books = {}
+    local seen_ids = {}
+    local function addFileId(fid, fallback_rec)
+        fid = tostring(fid or "")
+        if fid == "" or seen_ids[fid] then
+            return
+        end
+        seen_ids[fid] = true
+        local snap = self:loadLocal(fid)
+        local ds = snap and type(snap.doc_state) == "table" and snap.doc_state or {}
+        local raw_hl = normalizeHighlightEntries(ds)
+        local hl = {}
+        local start_i = math.max(1, #raw_hl - MAX_INDEX_HIGHLIGHTS + 1)
+        for i = start_i, #raw_hl do
+            hl[#hl + 1] = raw_hl[i]
+        end
+        local pct = tonumber(ds.percent_finished) or (fallback_rec and tonumber(fallback_rec.percent_finished))
+        local summary_status = type(ds.summary) == "table" and tostring(ds.summary.status or "") or ""
+        local status = (summary_status ~= "" and summary_status) or ((pct and pct >= 0.98) and "complete" or "reading")
+        local fname = (snap and snap.file_name and snap.file_name ~= "" and snap.file_name)
+            or (fallback_rec and (fallback_rec.name or fallback_rec.file_name))
+            or fid
+        local ext = (fallback_rec and fallback_rec.ext) or (fname:match("%.([^%.]+)$") or "")
+        local in_q = (self.config and self.config.isInReadingQueue and self.config:isInReadingQueue(fid)) == true
+        local updated_at = (snap and tonumber(snap.updated_at))
+            or (fallback_rec and tonumber(fallback_rec.last_opened or fallback_rec.downloaded_at))
+            or 0
+        if snap or fallback_rec or in_q then
+            books[fid] = {
+                file_id = fid,
+                file_name = fname,
+                ext = tostring(ext or ""):lower(),
+                percent_finished = pct or 0,
+                last_page = tonumber(ds.last_page) or 0,
+                status = status,
+                updated_at = updated_at,
+                annotation_count = #raw_hl,
+                in_queue = in_q,
+                highlights = hl,
+            }
+        end
+    end
+
+    if self.config then
+        local recents = self.config:get("recent_books")
+        if type(recents) == "table" then
+            for _, r in ipairs(recents) do
+                if type(r) == "table" and r.id then
+                    addFileId(r.id, r)
+                end
+            end
+        end
+        local downloaded = self.config:get("downloaded_books")
+        if type(downloaded) == "table" then
+            for _, r in pairs(downloaded) do
+                if type(r) == "table" and r.file_id then
+                    addFileId(r.file_id, r)
+                end
+            end
+        end
+    end
+
+    if self.store_dir and lfs.attributes(self.store_dir, "mode") == "directory" then
+        local ok_dir, iter, dir_obj = pcall(lfs.dir, self.store_dir)
+        if ok_dir and iter then
+            for entry in iter, dir_obj do
+                if entry:sub(-4) == ".lua" then
+                    local ok_ls, ls = pcall(LuaSettings.open, LuaSettings, self.store_dir .. "/" .. entry)
+                    if ok_ls and ls and type(ls.data) == "table" and ls.data.file_id then
+                        addFileId(ls.data.file_id, nil)
+                    end
+                end
+            end
+        end
+    end
+
+    local raw_q = self.config and self.config:get("reading_queue")
+    local queue = {}
+    if type(raw_q) == "table" then
+        for id, rec in pairs(raw_q) do
+            if type(rec) == "table" then
+                queue[id] = deepCopy(rec)
+            end
+        end
+    end
+
+    return {
+        updated_at = os.time(),
+        books = books,
+        reading_queue = queue,
+    }
+end
+
+function ProgressStore:mergeRemoteReadingState(payload)
+    local stats = { books_updated = 0, queue_updated = 0 }
+    if not self.config or type(payload) ~= "table" then
+        return stats
+    end
+
+    local local_q = self.config:get("reading_queue")
+    if type(local_q) ~= "table" then local_q = {} end
+    local q_changed = false
+    if type(payload.reading_queue) == "table" then
+        for id, rrec in pairs(payload.reading_queue) do
+            if type(id) == "string" and id ~= "" and type(rrec) == "table" then
+                local lrec = type(local_q[id]) == "table" and local_q[id] or nil
+                local r_ts = tonumber(rrec.updated_at) or 0
+                local l_ts = lrec and (tonumber(lrec.updated_at) or 0) or -1
+                if r_ts > l_ts then
+                    local_q[id] = {
+                        id = tostring(rrec.id or id),
+                        title = tostring(rrec.title or (lrec and lrec.title) or ""),
+                        kind = tostring(rrec.kind or (lrec and lrec.kind) or "ebook"),
+                        ext = tostring(rrec.ext or (lrec and lrec.ext) or ""),
+                        queued = rrec.queued == true,
+                        updated_at = r_ts > 0 and r_ts or os.time(),
+                        device = tostring(rrec.device or "remote"),
+                    }
+                    q_changed = true
+                    stats.queue_updated = stats.queue_updated + 1
+                end
+            end
+        end
+    end
+    if q_changed then
+        self.config:set("reading_queue", local_q)
+    end
+
+    if type(payload.books) == "table" then
+        for fid, rbook in pairs(payload.books) do
+            if type(fid) == "string" and fid ~= "" and type(rbook) == "table" then
+                local r_ts = tonumber(rbook.updated_at) or 0
+                local lsnap = self:loadLocal(fid)
+                local l_ts = lsnap and (tonumber(lsnap.updated_at) or 0) or 0
+                local r_pct = tonumber(rbook.percent_finished)
+                if r_ts > l_ts and (r_pct or rbook.status == "complete") then
+                    local snap = lsnap or {
+                        file_id = fid,
+                        file_name = tostring(rbook.file_name or ""),
+                        doc_state = {},
+                    }
+                    if type(snap.doc_state) ~= "table" then snap.doc_state = {} end
+                    if r_pct then
+                        snap.doc_state.percent_finished = r_pct
+                    end
+                    if tonumber(rbook.last_page) and tonumber(rbook.last_page) > 0 then
+                        snap.doc_state.last_page = tonumber(rbook.last_page)
+                    end
+                    if rbook.status == "complete" then
+                        if type(snap.doc_state.summary) ~= "table" then snap.doc_state.summary = {} end
+                        snap.doc_state.summary.status = "complete"
+                    end
+                    snap.updated_at = r_ts
+                    self:saveLocal(fid, snap)
+                    if r_pct and self.config.updateRecentProgress then
+                        self.config:updateRecentProgress(fid, r_pct)
+                    end
+                    stats.books_updated = stats.books_updated + 1
+                end
+            end
+        end
+    end
+
+    return stats
+end
+
+function ProgressStore:pullReadingIndex()
+    if not self.config or not self.config:get("sync_progress_to_drive") or not self.api then
+        return nil, "Drive sync disabled"
+    end
+    local remote, err = self.api:readAppDataJson(READING_INDEX_FILE)
+    if type(remote) ~= "table" then
+        return nil, err
+    end
+    return self:mergeRemoteReadingState(remote)
+end
+
+function ProgressStore:syncReadingIndex()
+    if not self.config or not self.config:get("sync_progress_to_drive") or not self.api then
+        return false, "Drive sync disabled"
+    end
+    pcall(function() self:pullReadingIndex() end)
+    local payload = self:buildReadingSyncPayload()
+    local ok, err = self.api:writeAppDataJson(READING_INDEX_FILE, payload)
+    if not ok then
+        logger.warn("GDriveStream: Failed to sync reading index:", err)
+        return false, err
+    end
+    return true
 end
 
 return ProgressStore

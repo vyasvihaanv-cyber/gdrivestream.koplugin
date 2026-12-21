@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">GDriveStream Audio</string>
+    <string name="widget_description">Audiobook mini-player with quick skip, cover art, and play/pause controls</string>
 </resources>

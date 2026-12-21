@@ -982,6 +982,33 @@ function Browser:_onRowHold(row)
             },
         })
         local is_finished = (pct or 0) >= 0.98
+        if self.config and self.config.setReadingQueue then
+            local in_q = self.config.isInReadingQueue and self.config:isInReadingQueue(item.id)
+            table.insert(book_buttons, {
+                {
+                    text = in_q and _("Remove from Reading Queue ✓") or _("Add to Reading Queue"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        local now_q = self.config:setReadingQueue(item.id, {
+                            title = item.name,
+                            kind = "ebook",
+                            ext = item.ext or "",
+                            device = "kindle",
+                        })
+                        if self.config:get("sync_progress_to_drive") and self.progress and self.progress.syncReadingIndex then
+                            local orig_api = self.progress.api
+                            self.progress.api = self:getEffectiveApi()
+                            pcall(function() self.progress:syncReadingIndex() end)
+                            self.progress.api = orig_api
+                        end
+                        UIManager:show(InfoMessage:new{
+                            text = now_q and _("Added to Reading Queue") or _("Removed from Reading Queue"),
+                            timeout = 2,
+                        })
+                    end,
+                },
+            })
+        end
         if not is_finished and self.progress and self.progress.markBookFinished then
             table.insert(book_buttons, {
                 {
@@ -990,7 +1017,7 @@ function Browser:_onRowHold(row)
                         UIManager:close(dlg)
                         local orig_api = self.progress.api
                         self.progress.api = self:getEffectiveApi()
-                        self.progress:markBookFinished(item.id, item.name)
+                        self.progress:markBookFinished(item.id, item.name, { update_index = true })
                         self.progress.api = orig_api
                         self:_refreshMenuWidget()
                         UIManager:show(InfoMessage:new{
@@ -3012,6 +3039,10 @@ function Browser:syncOfflineProgressNow()
         local res = self.progress:syncAllDownloadedBooks(self.config, function(pid)
             return self:getApiForProfile(pid)
         end)
+        local reading_synced = tonumber(res.synced) or 0
+        if self.config:get("sync_progress_to_drive") and self.progress.syncReadingIndex then
+            pcall(function() self.progress:syncReadingIndex() end)
+        end
         local audio_synced = 0
         if self.config:get("sync_progress_to_drive") then
             if self.progress.pullAudioIndex then
@@ -3027,11 +3058,11 @@ function Browser:syncOfflineProgressNow()
                 self.progress:syncAudioIndex()
             end
         end
-        self._last_sync_result = { books = res.synced, audio = audio_synced }
+        self._last_sync_result = { books = reading_synced, audio = audio_synced }
         UIManager:show(InfoMessage:new{
             text = string.format(
-                _("Cross-device sync complete:\n• Downloaded ebooks synced: %d\n• Audiobooks synced: %d"),
-                tonumber(res.synced) or 0,
+                _("Cross-device sync complete:\n• Ebooks synced: %d\n• Audiobooks synced: %d"),
+                reading_synced,
                 audio_synced
             ),
             timeout = 3,

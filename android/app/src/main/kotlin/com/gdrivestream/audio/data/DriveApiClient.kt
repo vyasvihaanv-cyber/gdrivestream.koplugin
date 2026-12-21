@@ -172,6 +172,24 @@ class DriveApiClient(
     suspend fun listAudioInFolder(folderId: String): List<DriveItem> =
         listFolder(folderId).filter { it.isAudio }.sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
 
+    suspend fun findCoverImageInFolder(folderId: String): DriveItem? = runCatching {
+        val items = listFolder(folderId).filter { !it.isFolder && !it.isAudio }
+        val images = items.filter { item ->
+            val ext = item.ext.lowercase()
+            val mime = item.mimeType.lowercase()
+            (ext in setOf("jpg", "jpeg", "png", "webp") || mime.startsWith("image/")) &&
+                (item.size <= 0L || item.size <= 8L * 1024L * 1024L)
+        }
+        val preferredNames = listOf("cover", "folder", "front", "artwork", "albumart", "thumb")
+        for (pref in preferredNames) {
+            images.firstOrNull {
+                val base = it.name.substringBeforeLast('.').lowercase().trim()
+                base == pref || base.startsWith("$pref.") || base.startsWith("$pref ")
+            }?.let { return@runCatching it }
+        }
+        images.firstOrNull()
+    }.getOrNull()
+
     suspend fun readAppDataJson(filename: String): JSONObject? = withContext(Dispatchers.IO) {
         val creds = getCreds() ?: return@withContext null
         when (creds.cloudProvider()) {

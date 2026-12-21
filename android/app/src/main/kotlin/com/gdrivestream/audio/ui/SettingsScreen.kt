@@ -584,6 +584,122 @@ fun SettingsScreen(
                     onCheckedChange = { vm.setSmartRewind(it) },
                 )
             }
+            Spacer(Modifier.height(10.dp))
+            Text("Voice / Volume Boost", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 3, 6, 9, 12).forEach { db ->
+                    val selected = ui.prefs.boostDb == db
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) GdsColors.Accent else GdsColors.CardAlt,
+                        border = BorderStroke(1.dp, if (selected) GdsColors.Accent else GdsColors.Border),
+                        onClick = { vm.setBoostDb(db) },
+                    ) {
+                        Text(
+                            text = if (db == 0) "Off" else "+${db}dB",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else GdsColors.TextPrimary,
+                            modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Skip silent pauses", fontSize = 13.sp)
+                    Text("Trims long silences between sentences automatically", fontSize = 11.sp, color = GdsColors.TextMuted)
+                }
+                Switch(
+                    checked = ui.prefs.skipSilence,
+                    onCheckedChange = { vm.setSkipSilence(it) },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-fetch missing book covers", fontSize = 13.sp)
+                    Text("Uses free iTunes & Open Library lookups when no cover is embedded", fontSize = 11.sp, color = GdsColors.TextMuted)
+                }
+                Switch(
+                    checked = ui.prefs.autoFetchCovers,
+                    onCheckedChange = { vm.setAutoFetchCovers(it) },
+                )
+            }
+        }
+
+        GdsCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Offline Downloads & Covers", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    val count = ui.offlineState.books.size
+                    val bytesStr = com.gdrivestream.audio.data.NaturalSort.formatBytes(ui.offlineState.totalStorageBytes)
+                    Text(
+                        text = if (count == 0) "No offline audiobooks saved yet." else "$count book(s) · $bytesStr stored locally",
+                        fontSize = 12.sp,
+                        color = GdsColors.TextMuted,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Download on Wi-Fi only", fontSize = 13.sp)
+                Switch(
+                    checked = ui.prefs.offlineWifiOnly,
+                    onCheckedChange = { vm.setOfflineWifiOnly(it) },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Auto-delete offline files when marked Done", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = ui.prefs.autoDeleteOfflineOnFinish,
+                    onCheckedChange = { vm.setAutoDeleteOfflineOnFinish(it) },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { vm.clearAllOfflineBooks() },
+                    modifier = Modifier.weight(1f),
+                    enabled = ui.offlineState.books.isNotEmpty(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, GdsColors.Border),
+                ) {
+                    Text("Clear Downloads", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                }
+                OutlinedButton(
+                    onClick = { vm.clearCoverCache() },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, GdsColors.Border),
+                ) {
+                    Text("Clear Cover Cache", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                }
+            }
         }
 
         // Advanced / Own OAuth Client / Classic Setup (collapsed cleanly for normal end users)

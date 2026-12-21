@@ -121,6 +121,11 @@ class PrefsStore(context: Context) {
         skipSeconds = prefs.getInt(KEY_SKIP_SECONDS, 30),
         smartRewind = prefs.getBoolean(KEY_SMART_REWIND, true),
         dailyGoalMinutes = prefs.getInt(KEY_DAILY_GOAL_MIN, 30).coerceIn(5, 360),
+        boostDb = prefs.getInt(KEY_BOOST_DB, 0).coerceIn(0, 12),
+        skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
+        offlineWifiOnly = prefs.getBoolean(KEY_OFFLINE_WIFI_ONLY, true),
+        autoDeleteOfflineOnFinish = prefs.getBoolean(KEY_AUTO_DELETE_OFFLINE, false),
+        autoFetchCovers = prefs.getBoolean(KEY_AUTO_FETCH_COVERS, true),
     )
 
     fun saveUserPrefs(userPrefs: UserPrefs) {
@@ -128,7 +133,29 @@ class PrefsStore(context: Context) {
             .putInt(KEY_SKIP_SECONDS, userPrefs.skipSeconds)
             .putBoolean(KEY_SMART_REWIND, userPrefs.smartRewind)
             .putInt(KEY_DAILY_GOAL_MIN, userPrefs.dailyGoalMinutes)
+            .putInt(KEY_BOOST_DB, userPrefs.boostDb.coerceIn(0, 12))
+            .putBoolean(KEY_SKIP_SILENCE, userPrefs.skipSilence)
+            .putBoolean(KEY_OFFLINE_WIFI_ONLY, userPrefs.offlineWifiOnly)
+            .putBoolean(KEY_AUTO_DELETE_OFFLINE, userPrefs.autoDeleteOfflineOnFinish)
+            .putBoolean(KEY_AUTO_FETCH_COVERS, userPrefs.autoFetchCovers)
             .apply()
+    }
+
+    fun loadOfflineBooks(): Map<String, com.gdrivestream.audio.model.OfflineBookRecord> {
+        val raw = prefs.getString(KEY_OFFLINE_BOOKS, null) ?: return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val out = linkedMapOf<String, com.gdrivestream.audio.model.OfflineBookRecord>()
+        for (k in obj.keys()) {
+            val recObj = obj.optJSONObject(k) ?: continue
+            com.gdrivestream.audio.model.OfflineBookRecord.fromJson(k, recObj)?.let { out[k] = it }
+        }
+        return out
+    }
+
+    fun saveOfflineBooks(books: Map<String, com.gdrivestream.audio.model.OfflineBookRecord>) {
+        val root = JSONObject()
+        for ((k, rec) in books) root.put(k, rec.toJson())
+        prefs.edit().putString(KEY_OFFLINE_BOOKS, root.toString()).apply()
     }
 
     fun loadListeningStats(): ListeningStatsState {
@@ -173,6 +200,12 @@ class PrefsStore(context: Context) {
         private const val KEY_SKIP_SECONDS = "pref_skip_sec"
         private const val KEY_SMART_REWIND = "pref_smart_rewind"
         private const val KEY_DAILY_GOAL_MIN = "pref_daily_goal_min"
+        private const val KEY_BOOST_DB = "pref_boost_db"
+        private const val KEY_SKIP_SILENCE = "pref_skip_silence"
+        private const val KEY_OFFLINE_WIFI_ONLY = "pref_offline_wifi_only"
+        private const val KEY_AUTO_DELETE_OFFLINE = "pref_auto_delete_offline"
+        private const val KEY_AUTO_FETCH_COVERS = "pref_auto_fetch_covers"
+        private const val KEY_OFFLINE_BOOKS = "offline_books_v1"
         private const val KEY_LISTENING_STATS = "listening_stats_v1"
         private const val KEY_WEB_CID = "oauth_web_cid"
         private const val KEY_WEB_CSEC = "oauth_web_csec"

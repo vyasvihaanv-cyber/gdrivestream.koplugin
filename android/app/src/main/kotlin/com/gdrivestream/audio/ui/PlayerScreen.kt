@@ -116,7 +116,7 @@ fun PlayerScreen(
                         color = GdsColors.TextPrimary,
                     )
                     Text(
-                        text = "Resume an audiobook from Continue or pick a folder from your Google Drive library.",
+                        text = "Resume an audiobook from Continue, offline downloads, or pick a folder from your Cloud Library.",
                         fontSize = 13.sp,
                         color = GdsColors.TextMuted,
                         textAlign = TextAlign.Center,
@@ -191,6 +191,9 @@ fun PlayerScreen(
                     cornerRadius = 20.dp,
                     fontSize = 30.sp,
                     isActive = ui.isPlaying,
+                    coverKey = ui.activeKey,
+                    coverFolderId = ui.activeFolderId,
+                    coverSampleTrack = currentTrack,
                 )
 
                 Spacer(Modifier.height(14.dp))
@@ -433,7 +436,7 @@ fun PlayerScreen(
                     )
                 }
 
-                // Expandable Precision Speed Drawer
+                // Expandable Precision Speed & Audio FX Drawer
                 AnimatedVisibility(visible = showSpeedPanel) {
                     Column(
                         modifier = Modifier
@@ -500,6 +503,91 @@ fun PlayerScreen(
                                 inactiveTrackColor = GdsColors.Border,
                             ),
                         )
+                        Spacer(Modifier.height(6.dp))
+                        HorizontalDivider(color = GdsColors.Border)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Voice Boost & Silence Skip", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = GdsColors.TextPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            listOf(0, 3, 6, 9, 12).forEach { db ->
+                                val active = ui.prefs.boostDb == db
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (active) GdsColors.Accent else GdsColors.CardAlt,
+                                    border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
+                                    onClick = { vm.setBoostDb(db) },
+                                ) {
+                                    Text(
+                                        text = if (db == 0) "Off" else "+${db}dB",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) Color.White else GdsColors.TextPrimary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (ui.prefs.skipSilence) GdsColors.AccentSoft else GdsColors.CardAlt)
+                                    .border(
+                                        1.dp,
+                                        if (ui.prefs.skipSilence) GdsColors.Accent else GdsColors.Border,
+                                        RoundedCornerShape(8.dp),
+                                    )
+                                    .clickable { vm.setSkipSilence(!ui.prefs.skipSilence) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Skip Silence", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GdsColors.TextPrimary)
+                                Text(
+                                    text = if (ui.prefs.skipSilence) "ON" else "OFF",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (ui.prefs.skipSilence) GdsColors.BlueBadgeText else GdsColors.TextMuted,
+                                )
+                            }
+                            val bookKey = ui.activeKey
+                            if (bookKey != null) {
+                                Spacer(Modifier.width(8.dp))
+                                val isDl = ui.offlineState.activeDownload?.key == bookKey
+                                val isOffline = ui.offlineState.books.containsKey(bookKey)
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isDl) vm.cancelOfflineDownload(bookKey)
+                                        else if (isOffline) vm.removeOfflineBook(bookKey)
+                                        else vm.downloadActiveAudiobook()
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (isOffline) GdsColors.BlueBadgeBorder else GdsColors.Border),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isDl -> "Cancel DL"
+                                            isOffline -> "Offline ✓"
+                                            else -> "Save Offline"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (isOffline) GdsColors.BlueBadgeText else GdsColors.TextPrimary,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -610,7 +698,7 @@ fun PlayerScreen(
                 PlayerSubTab.CHAPTERS -> {
                     if (ui.chapters.isEmpty()) {
                         Text(
-                            text = "No embedded chapters loaded (available when paired via Kindle Wi-Fi).",
+                            text = "No embedded chapters found in this audio file.",
                             color = GdsColors.TextMuted,
                             fontSize = 13.sp,
                         )

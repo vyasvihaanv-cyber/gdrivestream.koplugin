@@ -2,10 +2,12 @@ package com.gdrivestream.audio
 
 import android.app.Application
 import com.gdrivestream.audio.data.CloudProviders
+import com.gdrivestream.audio.data.CoverArtManager
 import com.gdrivestream.audio.data.DriveApiClient
 import com.gdrivestream.audio.data.KindleLanClient
 import com.gdrivestream.audio.data.ListeningStatsManager
 import com.gdrivestream.audio.data.ListeningStatsState
+import com.gdrivestream.audio.data.OfflineDownloadManager
 import com.gdrivestream.audio.data.PrefsStore
 import com.gdrivestream.audio.data.SyncEngine
 import com.gdrivestream.audio.model.CloudProvider
@@ -51,6 +53,10 @@ class GdsApp : Application() {
         private set
     lateinit var sleepTimer: SleepTimerManager
         private set
+    lateinit var offlineDownloads: OfflineDownloadManager
+        private set
+    lateinit var coverArt: CoverArtManager
+        private set
 
     @Volatile
     var currentCreds: DriveCreds? = null
@@ -75,6 +81,9 @@ class GdsApp : Application() {
 
     @Volatile
     var activeSessionMeta: ActiveSessionMeta? = null
+
+    @Volatile
+    var currentTrackChapters: List<com.gdrivestream.audio.model.ChapterInfo> = emptyList()
 
     val serviceEvents = MutableSharedFlow<ServicePlaybackEvent>(extraBufferCapacity = 8)
 
@@ -108,6 +117,23 @@ class GdsApp : Application() {
             .readTimeout(60, TimeUnit.SECONDS)
             .addInterceptor(CloudAuthInterceptor(apiHttpClient, driveApi) { currentCreds })
             .build()
+
+        offlineDownloads = OfflineDownloadManager(
+            context = this,
+            prefsStore = prefsStore,
+            streamingHttp = streamingHttpClient,
+            driveApi = driveApi,
+            getCreds = { currentCreds },
+            getLan = { currentLan },
+        )
+        coverArt = CoverArtManager(
+            context = this,
+            publicHttp = apiHttpClient,
+            streamingHttp = streamingHttpClient,
+            driveApi = driveApi,
+            kindleLan = kindleLan,
+            offlineDownloads = offlineDownloads,
+        )
     }
 
     fun setCreds(creds: DriveCreds?) {

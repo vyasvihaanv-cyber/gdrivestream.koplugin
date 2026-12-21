@@ -71,7 +71,8 @@ header.top{display:flex;align-items:center;justify-content:space-between;gap:var
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2)}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-2)}
 .grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:var(--space-1)}
-.art{width:74px;height:74px;border-radius:var(--radius-md);background:linear-gradient(135deg,#1e293b,#3b5bdb);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:var(--type-display);flex-shrink:0;border:1px solid var(--border)}
+.art{width:74px;height:74px;border-radius:var(--radius-md);background:linear-gradient(135deg,#1e293b,#3b5bdb);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:var(--type-display);flex-shrink:0;border:1px solid var(--border);overflow:hidden}
+.art img{width:100%;height:100%;object-fit:cover;display:block}
 input[type=range]{width:100%;accent-color:var(--accent);height:44px;cursor:pointer}
 input[type=text],input[type=password],input[type=url],select,textarea{width:100%;padding:0 var(--space-3);min-height:48px;border-radius:var(--radius-md);border:1px solid var(--border);background:var(--card2);color:var(--text);font-size:var(--type-body);font-family:inherit;transition:border-color var(--motion-fast)}
 input[type=text]:focus-visible,select:focus-visible,textarea:focus-visible{border-color:var(--accent)}
@@ -507,8 +508,11 @@ let app = {
     key: null, kind: 'file', folder_id: null, title: '',
     tracks: [], index: 0, chapters: [], speed: 1.0,
     pausedAt: null, sleepAt: null, sleepEndOfTrack: false,
+    sleepEndOfChapter: false, sleepChapterAnchor: -1,
     dirty: false, lastSyncAt: 0, seeking: false,
   },
+  covers: {},
+  coverMisses: {},
   lib: { stack: [], items: [], searchQuery: '', filter: 'all' },
   reading: {}, // file id -> { name, ext, size, fraction, cfi, updated_at, engine }
   reader: {
@@ -523,6 +527,59 @@ let app = {
 const audioEl = document.getElementById('audio_el');
 let sleepTicker = null;
 let autoSyncTimer = null;
+
+function cleanCoverTitle(raw) {
+  return String(raw || '')
+    .replace(/\.(mp3|m4b|m4a|mp4|aac|ogg|oga|opus|flac|wav|epub|pdf)$/i, '')
+    .replace(/^\d{1,3}\s*[-._)]\s*/, '')
+    .replace(/\[[^\]]*\]|\([^)]*(unabridged|abridged|audiobook|part\s*\d+|disc\s*\d+|\d{4})[^)]*\)/gi, ' ')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function resolveCoverForKey(key, rawTitle, sampleTrack) {
+  if (!key || app.covers[key]) return app.covers[key] || null;
+  if (app.coverMisses[key]) return null;
+  let coverUrl = null;
+  if (app.lan && sampleTrack && sampleTrack.id) {
+    try {
+      const r = await fetch(app.lan.base + '/api/cover?id=' + encodeURIComponent(sampleTrack.id) + '&pin=' + encodeURIComponent(app.lan.pin));
+      if (r.ok) {
+        const blob = await r.blob();
+        if (blob && blob.size > 32) coverUrl = URL.createObjectURL(blob);
+      }
+    } catch (_) {}
+  }
+  const q = cleanCoverTitle(rawTitle);
+  if (!coverUrl && q.length >= 2) {
+    try {
+      const r = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&media=audiobook&limit=3');
+      if (r.ok) {
+        const d = await r.json();
+        const hit = (d.results || []).find((x) => x && (x.artworkUrl100 || x.artworkUrl60));
+        if (hit) coverUrl = String(hit.artworkUrl100 || hit.artworkUrl60).replace('100x100', '600x600');
+      }
+    } catch (_) {}
+  }
+  if (!coverUrl && q.length >= 2) {
+    try {
+      const mainQ = q.split(' - ')[0].trim();
+      const r = await fetch('https://openlibrary.org/search.json?title=' + encodeURIComponent(mainQ) + '&fields=cover_i&limit=3');
+      if (r.ok) {
+        const d = await r.json();
+        const hit = (d.docs || []).find((x) => x && x.cover_i > 0);
+        if (hit) coverUrl = 'https://covers.openlibrary.org/b/id/' + hit.cover_i + '-M.jpg?default=false';
+      }
+    } catch (_) {}
+  }
+  if (coverUrl) {
+    app.covers[key] = coverUrl;
+    return coverUrl;
+  }
+  app.coverMisses[key] = true;
+  return null;
+}
 
 function notify(msg, isErr) {
   const box = document.getElementById('msg_box');
@@ -1449,6 +1506,13 @@ async function loadTrackAtIndex(idx, seekSec, autoPlay) {
       audioEl.play().catch(() => {});
     }
     loadChaptersForTrack(track);
+    resolveCoverForKey(app.player.key, app.player.title || track.name, track).then((url) => {
+      if (url && app.player.key) {
+        renderPlayerUI();
+        renderRecent();
+        updateMediaSession();
+      }
+    });
   } catch (e) {
     notify(e.message, true);
   }
@@ -1501,10 +1565,23 @@ function setSpeed(sp) {
   snapshotCurrentPlayback();
 }
 
+function currentChapterIdxAt(sec) {
+  const chs = app.player.chapters || [];
+  if (!chs.length) return 0;
+  let idx = 0;
+  for (let i = 0; i < chs.length; i++) {
+    if (chs[i].start <= sec + 0.5) idx = i;
+    else break;
+  }
+  return idx;
+}
+
 function cycleSleepTimer() {
-  const opts = [0, 15, 30, 45, 60, 'track'];
+  const hasChapters = (app.player.chapters || []).length > 0;
+  const opts = hasChapters ? [0, 15, 30, 45, 60, 'track', 'chapter'] : [0, 15, 30, 45, 60, 'track'];
   let cur = 0;
-  if (app.player.sleepEndOfTrack) cur = 'track';
+  if (app.player.sleepEndOfChapter) cur = 'chapter';
+  else if (app.player.sleepEndOfTrack) cur = 'track';
   else if (app.player.sleepAt) cur = Math.ceil((app.player.sleepAt - Date.now()) / 60000);
   let idx = opts.findIndex((o) => o === cur);
   if (idx < 0 && typeof cur === 'number' && cur > 0) idx = opts.findIndex((o) => typeof o === 'number' && cur <= o);
@@ -1512,7 +1589,13 @@ function cycleSleepTimer() {
   clearInterval(sleepTicker);
   app.player.sleepAt = null;
   app.player.sleepEndOfTrack = false;
-  if (next === 'track') {
+  app.player.sleepEndOfChapter = false;
+  app.player.sleepChapterAnchor = -1;
+  if (next === 'chapter') {
+    app.player.sleepEndOfChapter = true;
+    app.player.sleepChapterAnchor = currentChapterIdxAt(audioEl.currentTime || 0);
+    notify('Sleep timer: stop at end of chapter');
+  } else if (next === 'track') {
     app.player.sleepEndOfTrack = true;
     notify('Sleep timer: stop at end of track');
   } else if (next > 0) {
@@ -1535,7 +1618,8 @@ function cycleSleepTimer() {
 
 function renderSleepButton() {
   const b = document.getElementById('btn_sleep');
-  if (app.player.sleepEndOfTrack) b.textContent = 'Sleep: Track End';
+  if (app.player.sleepEndOfChapter) b.textContent = 'Sleep: Ch End';
+  else if (app.player.sleepEndOfTrack) b.textContent = 'Sleep: Track End';
   else if (app.player.sleepAt) {
     const mins = Math.max(1, Math.ceil((app.player.sleepAt - Date.now()) / 60000));
     b.textContent = 'Sleep: ' + mins + 'm';
@@ -1600,11 +1684,13 @@ function exportAllBookmarks() {
 function updateMediaSession() {
   if (!('mediaSession' in navigator) || !app.player.tracks[app.player.index]) return;
   const tr = app.player.tracks[app.player.index];
+  const coverUrl = app.player.key ? app.covers[app.player.key] : null;
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: tr.name || app.player.title,
       artist: 'GDriveStream · ' + providerDisplayName(),
       album: app.player.title || 'Audiobook',
+      artwork: coverUrl ? [{ src: coverUrl, sizes: '600x600', type: 'image/jpeg' }] : [],
     });
     navigator.mediaSession.setActionHandler('play', () => togglePlay());
     navigator.mediaSession.setActionHandler('pause', () => togglePlay());
@@ -1626,6 +1712,16 @@ function updateMediaSession() {
 }
 
 audioEl.addEventListener('timeupdate', () => {
+  if (app.player.sleepEndOfChapter && (app.player.chapters || []).length) {
+    const curCh = currentChapterIdxAt(audioEl.currentTime || 0);
+    if (app.player.sleepChapterAnchor >= 0 && curCh > app.player.sleepChapterAnchor) {
+      app.player.sleepEndOfChapter = false;
+      app.player.sleepChapterAnchor = -1;
+      audioEl.pause();
+      renderSleepButton();
+      notify('Sleep timer: stopped at end of chapter.');
+    }
+  }
   if (!app.player.seeking) renderPlayerUI();
   const sec = Math.floor(audioEl.currentTime || 0);
   if (sec !== app.player._lastSec) {
@@ -1640,12 +1736,22 @@ audioEl.addEventListener('pause', () => {
   snapshotCurrentPlayback();
   syncAll(false);
 });
-audioEl.addEventListener('seeked', () => { renderPlayerUI(); updateMediaSession(); snapshotCurrentPlayback(); syncAll(false); });
+audioEl.addEventListener('seeked', () => {
+  if (app.player.sleepEndOfChapter) {
+    app.player.sleepChapterAnchor = currentChapterIdxAt(audioEl.currentTime || 0);
+  }
+  renderPlayerUI();
+  updateMediaSession();
+  snapshotCurrentPlayback();
+  syncAll(false);
+});
 audioEl.addEventListener('ended', () => {
   const tr = app.player.tracks[app.player.index];
   if (tr) app.state.finished_audio[tr.id] = Math.floor(Date.now() / 1000);
-  if (app.player.sleepEndOfTrack) {
+  if (app.player.sleepEndOfTrack || app.player.sleepEndOfChapter) {
     app.player.sleepEndOfTrack = false;
+    app.player.sleepEndOfChapter = false;
+    app.player.sleepChapterAnchor = -1;
     renderSleepButton();
     if (app.player.index + 1 < app.player.tracks.length) {
       app.player.index++;
@@ -1653,7 +1759,7 @@ audioEl.addEventListener('ended', () => {
     }
     saveLocalState();
     syncAll(false);
-    notify('Sleep timer: stopped at end of track.');
+    notify('Sleep timer: stopped at end.');
     return;
   }
   if (app.player.index + 1 < app.player.tracks.length) {
@@ -1712,7 +1818,13 @@ function renderPlayerUI() {
   const tr = p.tracks[p.index];
   document.getElementById('np_title').textContent = p.title || tr.name;
   document.getElementById('np_track').textContent = 'Track ' + (p.index + 1) + '/' + p.tracks.length + ': ' + tr.name;
-  document.getElementById('np_art').textContent = (p.title || 'AB').slice(0, 2).toUpperCase();
+  const artEl = document.getElementById('np_art');
+  const coverUrl = p.key ? app.covers[p.key] : null;
+  if (coverUrl) {
+    artEl.innerHTML = '<img src="' + esc(coverUrl) + '" alt="Cover">';
+  } else {
+    artEl.textContent = (p.title || 'AB').slice(0, 2).toUpperCase();
+  }
   const isDone = !!app.state.finished_audio[p.key];
   document.getElementById('np_done_badge').classList.toggle('hidden', !isDone);
   document.getElementById('btn_done').textContent = isDone ? 'Unmark Done' : 'Mark Done';
@@ -1842,14 +1954,23 @@ function renderRecent() {
     const pct = dur > 0 ? Math.round(frac * 100) + '%' : '';
     const left = dur > pos ? fmtClock(dur - pos) + ' left in track' : '';
     const ago = timeAgo(r.updated_at || r.updated);
+    const titleStr = r.title || r.track_name || 'Audiobook';
+    const coverUrl = app.covers[r.key];
+    if (!coverUrl && !app.coverMisses[r.key]) {
+      resolveCoverForKey(r.key, titleStr, null).then((u) => { if (u) renderRecent(); });
+    }
+    const artHtml = '<div class="art" style="width:46px;height:46px;font-size:1rem;border-radius:10px">'
+      + (coverUrl ? ('<img src="' + esc(coverUrl) + '" alt="Cover">') : esc(titleStr.slice(0, 2).toUpperCase()))
+      + '</div>';
     const meta = ['Track ' + (r.track_index || 1) + '/' + (r.track_count || 1), fmtClock(pos), dur > 0 ? '/ ' + fmtClock(dur) : '', left, ago]
       .filter(Boolean).join(' · ');
     const bar = dur > 0
       ? '<div style="height:4px;border-radius:99px;background:var(--card2);margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:' + (frac * 100).toFixed(1) + '%;background:var(--accent)"></i></div>'
       : '';
     return '<div class="list-item" role="button" tabindex="0" data-key="' + esc(r.key) + '">'
-      + '<div style="min-width:0;flex:1"><div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.title || r.track_name) + '</div>'
-      + '<div class="small muted">' + meta + '</div>' + bar + '</div>'
+      + '<div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">' + artHtml
+      + '<div style="min-width:0;flex:1"><div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(titleStr) + '</div>'
+      + '<div class="small muted">' + meta + '</div>' + bar + '</div></div>'
       + '<div style="display:flex;gap:4px;align-items:center">' + dev
       + (done ? '<span class="badge done">Done +</span>' : (pct ? '<span class="badge dev">' + pct + '</span>' : ''))
       + '</div></div>';

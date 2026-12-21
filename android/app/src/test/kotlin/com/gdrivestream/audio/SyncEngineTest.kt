@@ -116,4 +116,61 @@ class SyncEngineTest {
         assertEquals(5, state.items["book2"]!!.trackIndex)
         assertEquals(900L, state.items["book2"]!!.posSeconds)
     }
+
+    @Test
+    fun mergesSyncedReadingBooksHighlightsAndQueue() {
+        val state = SyncState()
+        val payload = JSONObject().apply {
+            put("reading_books", JSONObject().apply {
+                put("eb1", JSONObject().apply {
+                    put("file_id", "eb1")
+                    put("file_name", "Dune_Messiah.epub")
+                    put("ext", "epub")
+                    put("percent_finished", 0.64)
+                    put("last_page", 182)
+                    put("status", "reading")
+                    put("updated_at", 4000L)
+                    put("annotation_count", 2)
+                    put("highlights", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("page", 44)
+                            put("chapter", "Chapter 3")
+                            put("text", "History is written on Arrakis.")
+                            put("note", "Great motif")
+                            put("kind", "highlight")
+                        })
+                    })
+                })
+            })
+            put("reading_queue", JSONObject().apply {
+                put("eb2", JSONObject().apply {
+                    put("id", "eb2")
+                    put("title", "Children of Dune")
+                    put("kind", "ebook")
+                    put("ext", "epub")
+                    put("queued", true)
+                    put("updated_at", 4500L)
+                    put("device", "kindle")
+                })
+            })
+        }
+
+        assertTrue(SyncEngine.mergeReadingAndQueue(state, payload))
+        val eb = state.readingBooks["eb1"]
+        assertNotNull(eb)
+        assertEquals(0.64, eb!!.percentFinished, 0.001)
+        assertEquals(182, eb.lastPage)
+        assertEquals(1, eb.highlights.size)
+        assertEquals("Great motif", eb.highlights[0].note)
+
+        val qItem = state.readingQueue["eb2"]
+        assertNotNull(qItem)
+        assertTrue(qItem!!.queued)
+        assertEquals("Children of Dune", qItem.title)
+
+        val md = SyncEngine.buildEbookHighlightsMarkdown(eb)
+        assertTrue(md.contains("# Dune Messiah"))
+        assertTrue(md.contains("Page 44"))
+        assertTrue(md.contains("Note: Great motif"))
+    }
 }

@@ -2,8 +2,10 @@ package com.gdrivestream.audio.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Bundle
+import com.gdrivestream.audio.widget.PlayerWidgetProvider
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -127,14 +129,18 @@ class PlaybackService : MediaLibraryService() {
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                activeInstance = this@PlaybackService
+                applyAudioEffects(forceRecreate = false)
                 if (isPlaying) {
                     startStatsTracking(app)
                 } else {
                     flushAndStopStatsTracking(app)
                 }
+                PlayerWidgetProvider.updateAll(this@PlaybackService)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                activeInstance = this@PlaybackService
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     chapterEndMs = 0L
                     app.sleepTimer.clearEndOfChapter()
@@ -142,11 +148,38 @@ class PlaybackService : MediaLibraryService() {
                         exoPlayer.pause()
                     }
                 }
+                PlayerWidgetProvider.updateAll(this@PlaybackService)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    applyAudioEffects(forceRecreate = false)
+                } else if (playbackState == Player.STATE_ENDED) {
+                    app.sleepTimer.clearEndOfTrack()
+                    app.sleepTimer.clearEndOfChapter()
+                    PlayerWidgetProvider.updateAll(this@PlaybackService)
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                PlayerWidgetProvider.updateAll(this@PlaybackService)
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                applyAudioEffects(forceRecreate = true)
             }
         })
 
+        activeInstance = this
+        applyAudioEffects(forceRecreate = false)
+
         app.sleepTimer.setOnExpired {
             exoPlayer.pause()
+            PlayerWidgetProvider.updateAll(this@PlaybackService)
         }
 
         val callback = object : MediaLibrarySession.Callback {
@@ -571,7 +604,181 @@ class PlaybackService : MediaLibraryService() {
         return MediaSession.MediaItemsWithStartPosition(resolvedMediaItems, startIdx, startMs)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        activeInstance = this
+        return mediaSession
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = this
+        val res = super.onStartCommand(intent, flags, startId)
+        val act = intent?.action
+        if (act == PlayerWidgetProvider.ACTION_PLAY_PAUSE ||
+            act == PlayerWidgetProvider.ACTION_REWIND ||
+            act == PlayerWidgetProvider.ACTION_FORWARD
+        ) {
+            handleWidgetAction(act)
+        }
+        return res
+    }
+
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+
+    fun isCurrentlyPlaying(): Boolean = player?.isPlaying == true
+
+    fun currentTrackIndex(): Int = player?.currentMediaItemIndex ?: 0
+
+    fun currentPositionSeconds(): Long = ((player?.currentPosition ?: 0L) / 1000L).coerceAtLeast(0L)
+
+    fun currentDurationSeconds(): Long {
+        val d = player?.duration ?: C.TIME_UNSET
+        return if (d != C.TIME_UNSET && d > 0L) d / 1000L else 0L
+    }
+
+    fun applyAudioEffects(forceRecreate: Boolean = false) {
+        val exo = player ?: return
+        val app = application as GdsApp
+        val prefs = app.currentUserPrefs
+        runCatching { exo.skipSilenceEnabled = prefs.skipSilence }
+        val gainMb = prefs.boostDb.coerceIn(0, 12) * 100
+        if (forceRecreate) {
+            releaseAudioEffects()
+        }
+        val sessionId = exo.audioSessionId
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
+        if (gainMb > 0) {
+            runCatching {
+                val fx = loudnessEnhancer ?: LoudnessEnhancer(sessionId).also { loudnessEnhancer = it }
+                fx.setTargetGain(gainMb)
+                fx.enabled = true
+            }
+        } else {
+            runCatching { loudnessEnhancer?.enabled = false }
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
+    }
+
+    fun handleWidgetAction(action: String) {
+        val exo = player ?: return
+        val app = application as GdsApp
+        val skipMs = app.currentUserPrefs.skipSeconds.coerceAtLeast(5) * 1000L
+        when (action) {
+            PlayerWidgetProvider.ACTION_REWIND -> {
+                if (exo.mediaItemCount > 0) {
+                    exo.seekTo(maxOf(0L, exo.currentPosition - skipMs))
+                    PlayerWidgetProvider.updateAll(this)
+                }
+            }
+            PlayerWidgetProvider.ACTION_FORWARD -> {
+                if (exo.mediaItemCount > 0) {
+                    val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                    val target = exo.currentPosition + skipMs
+                    exo.seekTo(if (dur != null) minOf(dur - 500L, target).coerceAtLeast(0L) else target)
+                    PlayerWidgetProvider.updateAll(this)
+                }
+            }
+            PlayerWidgetProvider.ACTION_PLAY_PAUSE -> {
+                if (exo.mediaItemCount > 0) {
+                    if (exo.isPlaying) exo.pause() else exo.play()
+                    PlayerWidgetProvider.updateAll(this)
+                } else {
+                    resumeMostRecentForWidget()
+                }
+            }
+        }
+    }
+
+    private fun resumeMostRecentForWidget() {
+        val app = application as GdsApp
+        val recent = synchronized(app.syncStateLock) {
+            app.syncState.items.values.maxByOrNull { it.updatedAt }
+        } ?: return
+        serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val offlineBook = app.offlineDownloads.state.value.books[recent.key]
+            val tracks = when {
+                offlineBook != null && offlineBook.tracks.isNotEmpty() -> offlineBook.tracks.map { ot ->
+                    com.gdrivestream.audio.model.DriveItem(
+                        id = ot.id,
+                        name = ot.name,
+                        mimeType = ot.mimeType,
+                        size = ot.sizeBytes,
+                        isFolder = false,
+                        isAudio = true,
+                        ext = ot.ext,
+                    )
+                }
+                recent.kind == "folder" && !recent.folderId.isNullOrBlank() && app.currentCreds != null ->
+                    runCatching { app.driveApi.listAudioInFolder(recent.folderId) }.getOrDefault(emptyList())
+                recent.trackId != null -> listOf(
+                    com.gdrivestream.audio.model.DriveItem(
+                        id = recent.trackId,
+                        name = recent.trackName.ifBlank { recent.title },
+                        mimeType = "audio/mpeg",
+                        size = 0L,
+                        isFolder = false,
+                        isAudio = true,
+                        ext = recent.trackName.substringAfterLast('.', ""),
+                    )
+                )
+                else -> emptyList()
+            }
+            if (tracks.isEmpty()) return@launch
+            val coverBytes = app.coverArt.getCachedCoverBytes(recent.key)
+            val title = recent.title.ifBlank { tracks.first().name }
+            val startIdx = (recent.trackIndex - 1).coerceIn(0, tracks.lastIndex)
+            val startMs = maxOf(0L, recent.posSeconds) * 1000L
+            val creds = app.currentCreds
+            val lan = app.currentLan
+            val mediaItems = tracks.mapIndexed { idx, t ->
+                val uri = app.offlineDownloads.getOfflineTrackUri(recent.key, t.id)
+                    ?: if (creds != null) {
+                        app.driveApi.buildStreamUrl(t.id, creds)
+                    } else if (lan != null) {
+                        "${lan.baseUrl}/stream?id=${com.gdrivestream.audio.data.DriveApiClient.urlEncode(t.id)}&pin=${com.gdrivestream.audio.data.DriveApiClient.urlEncode(lan.pin)}"
+                    } else {
+                        ""
+                    }
+                val metaBuilder = MediaMetadata.Builder()
+                    .setTitle(t.name)
+                    .setAlbumTitle(title)
+                    .setArtist("GDriveStream")
+                    .setTrackNumber(idx + 1)
+                if (coverBytes != null) {
+                    metaBuilder.setArtworkData(coverBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
+                MediaItem.Builder()
+                    .setMediaId(t.id)
+                    .setUri(Uri.parse(uri))
+                    .setMediaMetadata(metaBuilder.build())
+                    .build()
+            }.filter { it.localConfiguration?.uri?.toString()?.isNotBlank() == true }
+            if (mediaItems.isEmpty()) return@launch
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val exo = player ?: return@withContext
+                val meta = com.gdrivestream.audio.ActiveSessionMeta(
+                    key = recent.key,
+                    kind = recent.kind,
+                    folderId = recent.folderId,
+                    title = title,
+                    tracks = tracks,
+                    speed = recent.speed,
+                )
+                app.activeSessionMeta = meta
+                app.currentTrackChapters = emptyList()
+                app.serviceEvents.tryEmit(com.gdrivestream.audio.ServicePlaybackEvent.SessionLoadedFromAuto(meta))
+                exo.setMediaItems(mediaItems, minOf(startIdx, mediaItems.lastIndex), startMs)
+                exo.playbackParameters = PlaybackParameters(recent.speed.toFloat().coerceIn(0.5f, 2.0f))
+                exo.prepare()
+                exo.play()
+                applyAudioEffects(forceRecreate = false)
+                PlayerWidgetProvider.updateAll(this@PlaybackService)
+            }
+        }
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val p = player
@@ -581,6 +788,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
+        releaseAudioEffects()
         flushAndStopStatsTracking(application as GdsApp)
         serviceScope.cancel()
         mediaSession?.run {
@@ -593,11 +802,16 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        @Volatile
+        var activeInstance: PlaybackService? = null
+            private set
+
         const val CMD_SKIP_BACK = "com.gdrivestream.audio.CMD_SKIP_BACK"
         const val CMD_SKIP_FWD = "com.gdrivestream.audio.CMD_SKIP_FWD"
         const val CMD_BOOKMARK = "com.gdrivestream.audio.CMD_BOOKMARK"
         const val CMD_REFRESH_LAYOUT = "com.gdrivestream.audio.CMD_REFRESH_LAYOUT"
         const val CMD_SET_CHAPTER_END = "com.gdrivestream.audio.CMD_SET_CHAPTER_END"
+        const val CMD_REFRESH_AUDIO_FX = "com.gdrivestream.audio.CMD_REFRESH_AUDIO_FX"
 
         private const val ID_ROOT = "gds_root"
         private const val ID_CONTINUE = "gds_continue"

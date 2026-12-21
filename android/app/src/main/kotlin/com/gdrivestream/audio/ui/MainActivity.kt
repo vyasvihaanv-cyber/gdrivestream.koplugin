@@ -868,6 +868,9 @@ private fun MiniPlayerBar(
                 cornerRadius = 10.dp,
                 fontSize = 13.sp,
                 isActive = ui.isPlaying,
+                coverKey = ui.activeKey,
+                coverFolderId = ui.activeFolderId,
+                coverSampleTrack = track,
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {

@@ -99,6 +99,9 @@ Config.DEFAULTS = {
     -- Multi-account / multi-source Cloud profiles
     profiles = {},                  -- Map of profile_id -> { id, name, provider, auth_mode, ... }
     active_profile_id = "default",  -- Active profile ID
+
+    -- Cross-device Reading Queue (keyed by Drive file/folder ID)
+    reading_queue = {},             -- Map of id -> { id, title, kind, ext, queued, updated_at, device }
 }
 
 local SETTINGS_FILENAME = "gdrivestream.lua"
@@ -1276,6 +1279,54 @@ function Config:clearAuth()
         self:set("profiles", profiles, true)
     end
     self:flush()
+end
+
+function Config:isInReadingQueue(item_id)
+    local id = Config.trim(item_id or "")
+    if id == "" then return false end
+    local q = self:get("reading_queue")
+    local rec = type(q) == "table" and q[id] or nil
+    return type(rec) == "table" and rec.queued == true
+end
+
+function Config:setReadingQueue(item_id, meta, queued)
+    local id = Config.trim(item_id or "")
+    if id == "" then return false end
+    local q = self:get("reading_queue")
+    if type(q) ~= "table" then q = {} end
+    local prev = type(q[id]) == "table" and q[id] or {}
+    local info = type(meta) == "table" and meta or {}
+    local is_q = (queued == nil) and not (prev.queued == true) or (queued == true)
+    q[id] = {
+        id = id,
+        title = Config.trim(info.title or prev.title or ""),
+        kind = Config.trim(info.kind or prev.kind or "ebook"),
+        ext = Config.trim(info.ext or prev.ext or ""),
+        queued = is_q,
+        updated_at = tonumber(info.updated_at) or os.time(),
+        device = Config.trim(info.device or prev.device or "kindle"),
+    }
+    self:set("reading_queue", q)
+    return is_q
+end
+
+function Config:listReadingQueue()
+    local q = self:get("reading_queue")
+    local out = {}
+    if type(q) == "table" then
+        for id, rec in pairs(q) do
+            if type(rec) == "table" and rec.queued == true then
+                local cp = {}
+                for k, v in pairs(rec) do cp[k] = v end
+                cp.id = cp.id or id
+                table.insert(out, cp)
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        return (tonumber(a.updated_at) or 0) > (tonumber(b.updated_at) or 0)
+    end)
+    return out
 end
 
 return Config

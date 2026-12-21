@@ -18,12 +18,16 @@ import androidx.media3.session.SessionToken
 import com.gdrivestream.audio.ActiveSessionMeta
 import com.gdrivestream.audio.GdsApp
 import com.gdrivestream.audio.ServicePlaybackEvent
+import com.gdrivestream.audio.data.AudioTagReader
 import com.gdrivestream.audio.data.CloudProviders
 import com.gdrivestream.audio.data.DriveApiClient
+import com.gdrivestream.audio.data.FileRangeFetcher
 import com.gdrivestream.audio.data.FolderCache
+import com.gdrivestream.audio.data.HttpRangeFetcher
 import com.gdrivestream.audio.data.ListeningStatsManager
 import com.gdrivestream.audio.data.ListeningStatsSummary
 import com.gdrivestream.audio.data.NaturalSort
+import com.gdrivestream.audio.data.OfflineDownloadsState
 import com.gdrivestream.audio.data.PairingParser
 import com.gdrivestream.audio.data.PlaylistOrder
 import com.gdrivestream.audio.data.ParsedQrOrUrl
@@ -35,10 +39,14 @@ import com.gdrivestream.audio.model.ChapterInfo
 import com.gdrivestream.audio.model.CloudProvider
 import com.gdrivestream.audio.model.DriveCreds
 import com.gdrivestream.audio.model.DriveItem
+import com.gdrivestream.audio.model.EbookProgressRecord
 import com.gdrivestream.audio.model.LanConfig
+import com.gdrivestream.audio.model.OfflineBookRecord
+import com.gdrivestream.audio.model.ReadingQueueItem
 import com.gdrivestream.audio.model.UserPrefs
 import com.gdrivestream.audio.player.PlaybackService
 import com.gdrivestream.audio.player.SleepTimerState
+import com.gdrivestream.audio.widget.PlayerWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -51,6 +59,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -91,9 +100,13 @@ data class MainUiState(
     val bookmarks: List<AudioBookmark> = emptyList(),
     val finishedIds: Set<String> = emptySet(),
     val sleepTimer: SleepTimerState = SleepTimerState(),
-    // Continue tab
+    // Continue tab & Offline & Synced Ebooks
     val kindleLive: ActiveKindleSession? = null,
     val recentBooks: List<AudiobookRecord> = emptyList(),
+    val offlineState: OfflineDownloadsState = OfflineDownloadsState(),
+    val readingBooks: List<EbookProgressRecord> = emptyList(),
+    val readingQueue: List<ReadingQueueItem> = emptyList(),
+    val queuedIds: Set<String> = emptySet(),
     // Library tab
     val libLoading: Boolean = false,
     val libError: String? = null,
@@ -151,6 +164,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 pausedAtMillis = null
             }
             refreshFromController()
+            PlayerWidgetProvider.updateAll(app)
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -167,6 +181,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             }
             snapshotCurrentPlayback()
             syncAll(interactive = false)
+            PlayerWidgetProvider.updateAll(app)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -180,6 +195,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 showBanner("Audiobook finished! Marked Done ✓.")
             }
             refreshFromController()
+            PlayerWidgetProvider.updateAll(app)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -210,6 +226,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 savedAccounts = app.savedAccounts,
                 lan = app.currentLan,
                 prefs = app.currentUserPrefs,
+                offlineState = app.offlineDownloads.state.value,
                 activeTab = startTab,
                 isSettingsOpen = false,
                 selectedLoginProvider = initialProvider,
@@ -238,6 +255,16 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         }
         connectController()
         startTicker()
+        viewModelScope.launch {
+            app.offlineDownloads.state.collect { dlState ->
+                _uiState.update { it.copy(offlineState = dlState) }
+            }
+        }
+        viewModelScope.launch {
+            app.coverArt.revisions.collect {
+                PlayerWidgetProvider.updateAll(app)
+            }
+        }
         viewModelScope.launch {
             app.sleepTimer.state.collect { st ->
                 _uiState.update { it.copy(sleepTimer = st) }
@@ -419,10 +446,25 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             val recent = s.items.entries
                 .map { it.value.copy(key = it.key) }
                 .sortedByDescending { it.updatedAt }
-            Triple(Triple(s.activeKindle, recent, bms), fin, Unit)
+            val ebooks = s.readingBooks.values.sortedByDescending { it.updatedAt }
+            val queue = s.readingQueue.values.filter { it.queued }.sortedByDescending { it.updatedAt }
+            val qIds = queue.map { it.id }.toSet()
+            listOf(s.activeKindle, recent, bms, fin, ebooks, queue, qIds)
         }
-        val (triple, fin, _) = stSnapshot
-        val (kl, recent, bms) = triple
+        @Suppress("UNCHECKED_CAST")
+        val kl = stSnapshot[0] as? ActiveKindleSession
+        @Suppress("UNCHECKED_CAST")
+        val recent = stSnapshot[1] as List<AudiobookRecord>
+        @Suppress("UNCHECKED_CAST")
+        val bms = stSnapshot[2] as List<AudioBookmark>
+        @Suppress("UNCHECKED_CAST")
+        val fin = stSnapshot[3] as Set<String>
+        @Suppress("UNCHECKED_CAST")
+        val ebooks = stSnapshot[4] as List<EbookProgressRecord>
+        @Suppress("UNCHECKED_CAST")
+        val queue = stSnapshot[5] as List<ReadingQueueItem>
+        @Suppress("UNCHECKED_CAST")
+        val qIds = stSnapshot[6] as Set<String>
         val lastMs = _uiState.value.lastSyncAtMillis
         val age = if (lastMs > 0L) "${((System.currentTimeMillis() - lastMs) / 1000L)}s ago" else "not yet this session"
         val statsSummary = computeCurrentStatsSummary()
@@ -442,10 +484,15 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 recentBooks = recent,
                 bookmarks = bms,
                 finishedIds = fin,
+                readingBooks = ebooks,
+                readingQueue = queue,
+                queuedIds = qIds,
+                offlineState = app.offlineDownloads.state.value,
                 syncStatusText = modeDesc,
                 listeningStats = statsSummary,
             )
         }
+        PlayerWidgetProvider.updateAll(app)
     }
 
     // ---------------- Pairing & Auth ----------------
@@ -584,6 +631,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 }
                 synchronized(app.syncStateLock) {
                     SyncEngine.mergeRemoteJson(app.syncState, stateJson)
+                    SyncEngine.mergeReadingAndQueue(app.syncState, stateJson)
                 }
                 app.persistSyncState()
                 rebuildStateLists()
@@ -1182,6 +1230,240 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    fun setBoostDb(db: Int) {
+        val clamped = db.coerceIn(0, 12)
+        val updated = app.currentUserPrefs.copy(boostDb = clamped)
+        app.setUserPrefs(updated)
+        _uiState.update { it.copy(prefs = updated) }
+        PlaybackService.activeInstance?.applyAudioEffects(forceRecreate = false)
+        showBanner(if (clamped == 0) "Voice Boost off" else "Voice Boost: +${clamped} dB")
+    }
+
+    fun setSkipSilence(enabled: Boolean) {
+        val updated = app.currentUserPrefs.copy(skipSilence = enabled)
+        app.setUserPrefs(updated)
+        _uiState.update { it.copy(prefs = updated) }
+        PlaybackService.activeInstance?.applyAudioEffects(forceRecreate = false)
+        showBanner(if (enabled) "Skip Silence enabled" else "Skip Silence disabled")
+    }
+
+    fun setOfflineWifiOnly(enabled: Boolean) {
+        val updated = app.currentUserPrefs.copy(offlineWifiOnly = enabled)
+        app.setUserPrefs(updated)
+        _uiState.update { it.copy(prefs = updated) }
+    }
+
+    fun setAutoDeleteOfflineOnFinish(enabled: Boolean) {
+        val updated = app.currentUserPrefs.copy(autoDeleteOfflineOnFinish = enabled)
+        app.setUserPrefs(updated)
+        _uiState.update { it.copy(prefs = updated) }
+    }
+
+    fun setAutoFetchCovers(enabled: Boolean) {
+        val updated = app.currentUserPrefs.copy(autoFetchCovers = enabled)
+        app.setUserPrefs(updated)
+        _uiState.update { it.copy(prefs = updated) }
+    }
+
+    fun clearCoverCache() {
+        val freed = app.coverArt.clearCache()
+        PlayerWidgetProvider.updateAll(app)
+        showBanner("Cleared cover cache (${NaturalSort.formatBytes(freed)} freed).")
+    }
+
+    fun downloadActiveAudiobook() {
+        val st = _uiState.value
+        val key = st.activeKey ?: return
+        if (st.playlist.isEmpty()) return
+        enqueueOfflineBook(
+            key = key,
+            title = st.activeTitle.ifBlank { st.playlist.first().name },
+            kind = st.activeKind,
+            folderId = st.activeFolderId,
+            tracks = st.playlist,
+        )
+    }
+
+    fun downloadCurrentFolderAudiobook() {
+        val st = _uiState.value
+        val top = st.libStack.lastOrNull() ?: return
+        val tracks = st.libItems.filter { it.isAudio }.sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+        if (tracks.isEmpty()) {
+            showBanner("No audio tracks in this folder.", isError = true)
+            return
+        }
+        enqueueOfflineBook(
+            key = top.id,
+            title = top.name,
+            kind = "folder",
+            folderId = top.id,
+            tracks = tracks,
+        )
+    }
+
+    fun downloadFolderItem(folder: DriveItem) {
+        viewModelScope.launch {
+            runCatching {
+                val lan = app.currentLan
+                val tracks = if (lan != null) {
+                    app.kindleLan.listFolder(lan, folder.id).filter { it.isAudio }
+                        .sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+                } else {
+                    app.driveApi.listAudioInFolder(folder.id)
+                }
+                if (tracks.isEmpty()) {
+                    showBanner("No audio files inside ${folder.name}.", isError = true)
+                    return@runCatching
+                }
+                enqueueOfflineBook(
+                    key = folder.id,
+                    title = folder.name,
+                    kind = "folder",
+                    folderId = folder.id,
+                    tracks = tracks,
+                )
+            }.onFailure { e ->
+                showBanner("Could not inspect folder: ${e.message}", isError = true)
+            }
+        }
+    }
+
+    fun downloadSingleItem(item: DriveItem) {
+        enqueueOfflineBook(
+            key = item.id,
+            title = item.name,
+            kind = "file",
+            folderId = null,
+            tracks = listOf(item),
+        )
+    }
+
+    fun downloadRecentBook(rec: AudiobookRecord) {
+        viewModelScope.launch {
+            runCatching {
+                val lan = app.currentLan
+                val tracks = if (rec.kind == "folder" && !rec.folderId.isNullOrBlank()) {
+                    if (lan != null) {
+                        app.kindleLan.listFolder(lan, rec.folderId).filter { it.isAudio }
+                            .sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+                    } else {
+                        app.driveApi.listAudioInFolder(rec.folderId)
+                    }
+                } else if (rec.trackId.isNotBlank()) {
+                    listOf(DriveItem(id = rec.trackId, name = rec.trackName.ifBlank { rec.title }, isAudio = true))
+                } else {
+                    emptyList()
+                }
+                if (tracks.isEmpty()) {
+                    showBanner("No tracks found to download.", isError = true)
+                    return@runCatching
+                }
+                enqueueOfflineBook(
+                    key = rec.key,
+                    title = rec.title.ifBlank { rec.trackName },
+                    kind = rec.kind,
+                    folderId = rec.folderId,
+                    tracks = tracks,
+                )
+            }.onFailure { e ->
+                showBanner("Download error: ${e.message}", isError = true)
+            }
+        }
+    }
+
+    private fun enqueueOfflineBook(
+        key: String,
+        title: String,
+        kind: String,
+        folderId: String?,
+        tracks: List<DriveItem>,
+    ) {
+        val enqueued = app.offlineDownloads.enqueueDownload(
+            key = key,
+            title = title,
+            kind = kind,
+            folderId = folderId,
+            tracks = tracks,
+            onError = { msg -> showBanner(msg, isError = true) },
+        )
+        if (enqueued) {
+            showBanner("Downloading \"$title\" (${tracks.size} track${if (tracks.size == 1) "" else "s"}) for offline use.")
+        }
+    }
+
+    fun cancelOfflineDownload(key: String) {
+        app.offlineDownloads.cancelDownload(key)
+        showBanner("Download cancelled.")
+    }
+
+    fun removeOfflineBook(key: String) {
+        val freed = app.offlineDownloads.removeBook(key)
+        showBanner("Removed offline files (${NaturalSort.formatBytes(freed)} freed).")
+    }
+
+    fun clearAllOfflineBooks() {
+        val freed = app.offlineDownloads.clearAll()
+        showBanner("Cleared all offline downloads (${NaturalSort.formatBytes(freed)} freed).")
+    }
+
+    fun resumeOfflineBook(book: OfflineBookRecord) {
+        val tracks = book.tracks.mapNotNull { ot ->
+            val file = File(ot.localPath)
+            if (!file.exists() || file.length() <= 0L) null
+            else DriveItem(
+                id = ot.id,
+                name = ot.name,
+                mimeType = ot.mimeType,
+                size = file.length(),
+                isFolder = false,
+                isAudio = true,
+                ext = ot.ext,
+                localUri = Uri.fromFile(file).toString(),
+            )
+        }
+        if (tracks.isEmpty()) {
+            showBanner("Offline files no longer exist on storage.", isError = true)
+            app.offlineDownloads.removeBook(book.key)
+            return
+        }
+        val saved = synchronized(app.syncStateLock) { app.syncState.items[book.key] }
+        startAudiobook(
+            key = book.key,
+            kind = book.kind,
+            folderId = book.folderId,
+            title = book.title,
+            tracks = tracks,
+            trackIndex0 = ((saved?.trackIndex ?: 1) - 1).coerceIn(0, tracks.lastIndex),
+            startSeconds = maxOf(0L, (saved?.posSeconds ?: 0L) - 5L),
+            speed = saved?.speed ?: 1.0,
+            askResume = false,
+        )
+    }
+
+    fun toggleReadingQueue(id: String, title: String, kind: String = "ebook", ext: String = "") {
+        val added = synchronized(app.syncStateLock) {
+            val prev = app.syncState.readingQueue[id]
+            val nowQueued = !(prev?.queued == true)
+            app.syncState.readingQueue[id] = ReadingQueueItem(
+                id = id,
+                title = title.ifBlank { prev?.title ?: id },
+                kind = kind,
+                ext = ext.ifBlank { prev?.ext ?: "" },
+                queued = nowQueued,
+                updatedAt = System.currentTimeMillis() / 1000L,
+                device = "android",
+            )
+            nowQueued
+        }
+        app.persistSyncState()
+        rebuildStateLists()
+        syncAll(interactive = false)
+        showBanner(if (added) "Added \"$title\" to Reading Queue" else "Removed \"$title\" from Reading Queue")
+    }
+
+    fun buildEbookHighlightsMarkdown(rec: EbookProgressRecord): String =
+        SyncEngine.buildEbookHighlightsMarkdown(rec)
+
     // ---------------- Sync ----------------
 
     fun syncAll(interactive: Boolean) {
@@ -1444,6 +1726,40 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     fun resumeRecent(record: AudiobookRecord) {
         viewModelScope.launch {
             runCatching {
+                val offlineBook = app.offlineDownloads.state.value.books[record.key]
+                if (offlineBook != null && offlineBook.tracks.isNotEmpty() &&
+                    app.currentLan == null && (app.currentCreds == null || offlineBook.tracks.all { File(it.localPath).exists() })
+                ) {
+                    val offlineTracks = offlineBook.tracks.mapNotNull { ot ->
+                        val f = File(ot.localPath)
+                        if (f.exists() && f.length() > 0L) {
+                            DriveItem(
+                                id = ot.id,
+                                name = ot.name,
+                                mimeType = ot.mimeType,
+                                size = f.length(),
+                                isFolder = false,
+                                isAudio = true,
+                                ext = ot.ext,
+                                localUri = Uri.fromFile(f).toString(),
+                            )
+                        } else null
+                    }
+                    if (offlineTracks.isNotEmpty()) {
+                        startAudiobook(
+                            key = record.key,
+                            kind = record.kind,
+                            folderId = record.folderId,
+                            title = record.title.ifBlank { offlineBook.title },
+                            tracks = offlineTracks,
+                            trackIndex0 = (record.trackIndex - 1).coerceIn(0, offlineTracks.lastIndex),
+                            startSeconds = record.posSeconds,
+                            speed = record.speed,
+                            askResume = false,
+                        )
+                        return@runCatching
+                    }
+                }
                 val lan = app.currentLan
                 val tracks = if (record.kind == "folder" && !record.folderId.isNullOrBlank()) {
                     if (lan != null) {
@@ -1521,8 +1837,11 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         )
     }
 
-    private fun resolveTrackUrl(track: DriveItem): String {
+    private fun resolveTrackUrl(track: DriveItem, bookKey: String = _uiState.value.activeKey.orEmpty()): String {
         if (!track.localUri.isNullOrBlank()) return track.localUri
+        if (bookKey.isNotBlank()) {
+            app.offlineDownloads.getOfflineTrackUri(bookKey, track.id)?.let { return it }
+        }
         val lan = app.currentLan
         if (lan != null) return app.kindleLan.buildStreamUrl(lan, track.id)
         return app.driveApi.buildStreamUrl(track.id, app.currentCreds)
@@ -1573,6 +1892,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 tracks = tracks,
                 speed = sp,
             )
+            app.currentTrackChapters = emptyList()
             _uiState.update {
                 it.copy(
                     activeTab = MainTab.PLAYER,
@@ -1593,38 +1913,75 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 return@launch
             }
 
+            val cachedCover = withContext(Dispatchers.IO) {
+                app.coverArt.getCachedCoverBytes(key) ?: app.coverArt.resolveCoverBytes(
+                    key = key,
+                    title = title,
+                    folderId = folderId,
+                    sampleTrack = tracks.firstOrNull(),
+                    lan = app.currentLan,
+                    creds = app.currentCreds,
+                    allowExternalLookup = app.currentUserPrefs.autoFetchCovers,
+                )
+            }
+
             val mediaItems = tracks.mapIndexed { i, tr ->
+                val metaBuilder = MediaMetadata.Builder()
+                    .setTitle(tr.name)
+                    .setSubtitle(title)
+                    .setAlbumTitle(title)
+                    .setArtist(app.currentCreds?.providerDisplayName()?.let { "GDriveStream · $it" } ?: "GDriveStream Audio")
+                    .setTrackNumber(i + 1)
+                    .setTotalTrackCount(tracks.size)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+                if (cachedCover != null) {
+                    metaBuilder.setArtworkData(cachedCover, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
                 MediaItem.Builder()
                     .setMediaId(tr.id)
-                    .setUri(resolveTrackUrl(tr))
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(tr.name)
-                            .setSubtitle(title)
-                            .setAlbumTitle(title)
-                            .setArtist(app.currentCreds?.providerDisplayName()?.let { "GDriveStream · $it" } ?: "GDriveStream Audio")
-                            .setTrackNumber(i + 1)
-                            .setTotalTrackCount(tracks.size)
-                            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
-                            .build()
-                    )
+                    .setUri(resolveTrackUrl(tr, key))
+                    .setMediaMetadata(metaBuilder.build())
                     .build()
             }
             ctrl.setMediaItems(mediaItems, idx, sec * 1000L)
             ctrl.playbackParameters = PlaybackParameters(sp.toFloat())
             ctrl.prepare()
             ctrl.play()
+            PlaybackService.activeInstance?.applyAudioEffects(forceRecreate = false)
+            PlayerWidgetProvider.updateAll(app)
 
             tracks.getOrNull(idx)?.let { loadChaptersForTrack(it) }
         }
     }
 
     private suspend fun loadChaptersForTrack(track: DriveItem) {
-        val lan = app.currentLan ?: run {
-            _uiState.update { it.copy(chapters = emptyList()) }
-            return
+        val bookKey = _uiState.value.activeKey.orEmpty()
+        app.currentTrackChapters = emptyList()
+        val chs = withContext(Dispatchers.IO) {
+            // 1. Offline local file embedded tags
+            val localFile = if (bookKey.isNotBlank()) app.offlineDownloads.getOfflineFile(bookKey, track.id) else null
+            if (localFile != null) {
+                val parsed = AudioTagReader.readTags(track.ext, FileRangeFetcher(localFile))
+                if (parsed.chapters.isNotEmpty()) return@withContext parsed.chapters
+            }
+            // 2. Direct cloud Range tag extraction across GDrive / Dropbox / OneDrive / WebDAV
+            val creds = app.currentCreds
+            if (creds != null && track.localUri.isNullOrBlank()) {
+                val url = app.driveApi.buildStreamUrl(track.id, creds)
+                val parsed = AudioTagReader.readTags(
+                    ext = track.ext,
+                    fetcher = HttpRangeFetcher(app.streamingHttpClient, url, track.size.takeIf { it > 0L }),
+                )
+                if (parsed.chapters.isNotEmpty()) return@withContext parsed.chapters
+            }
+            // 3. Fallback to Kindle Wi-Fi /api/chapters
+            val lan = app.currentLan
+            if (lan != null) {
+                return@withContext runCatching { app.kindleLan.fetchChapters(lan, track.id) }.getOrDefault(emptyList())
+            }
+            emptyList()
         }
-        val chs = runCatching { app.kindleLan.fetchChapters(lan, track.id) }.getOrDefault(emptyList())
+        app.currentTrackChapters = chs
         _uiState.update { it.copy(chapters = chs) }
     }
 
@@ -1705,11 +2062,13 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             val idx = chapterIndexForMs(mediaController?.currentPosition ?: _uiState.value.positionMs)
             if (idx == null) {
                 app.sleepTimer.clearEndOfChapter()
+                PlayerWidgetProvider.updateAll(app)
                 showBanner("No chapters in this track.", isError = true)
                 return
             }
             sendChapterSleepEnd(idx)
         }
+        PlayerWidgetProvider.updateAll(app)
         showBanner(st.label)
     }
 
@@ -1785,11 +2144,19 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
 
     fun toggleMarkFinished() {
         val key = _uiState.value.activeKey ?: return
+        var markedDone = false
         synchronized(app.syncStateLock) {
             if (app.syncState.finishedAudio.containsKey(key)) {
                 app.syncState.finishedAudio.remove(key)
             } else {
                 app.syncState.finishedAudio[key] = System.currentTimeMillis() / 1000L
+                markedDone = true
+            }
+        }
+        if (markedDone) {
+            val freed = app.offlineDownloads.onBookMarkedFinished(key)
+            if (freed > 0L) {
+                showBanner("Marked Done ✓ · Auto-cleaned ${NaturalSort.formatBytes(freed)} of offline files.")
             }
         }
         app.persistSyncState()
@@ -1801,6 +2168,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         synchronized(app.syncStateLock) {
             app.syncState.finishedAudio[id] = System.currentTimeMillis() / 1000L
         }
+        app.offlineDownloads.onBookMarkedFinished(id)
         app.persistSyncState()
         rebuildStateLists()
         if (sync) syncAll(interactive = false)

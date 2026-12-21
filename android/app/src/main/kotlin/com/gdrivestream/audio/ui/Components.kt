@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +27,10 @@ import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +39,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -95,9 +102,47 @@ fun BookCoverArt(
     cornerRadius: Dp = 12.dp,
     fontSize: TextUnit = 17.sp,
     isActive: Boolean = false,
+    coverKey: String? = null,
+    coverFolderId: String? = null,
+    coverSampleTrack: com.gdrivestream.audio.model.DriveItem? = null,
 ) {
     val palette = COVER_PALETTES[abs(title.hashCode()) % COVER_PALETTES.size]
     val border = if (isActive) GdsColors.Accent else Color.White.copy(alpha = 0.14f)
+    val app = remember { runCatching { com.gdrivestream.audio.GdsApp.instance }.getOrNull() }
+    val revMap = if (app != null) {
+        val st by app.coverArt.revisions.collectAsState()
+        st
+    } else emptyMap()
+    val rev = if (coverKey != null) revMap[coverKey] ?: 0 else 0
+
+    val coverBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = remember(coverKey, rev) {
+            if (coverKey != null && app != null) {
+                app.coverArt.getCachedCoverBytes(coverKey)?.let { decodeScaledBitmap(it) }
+            } else null
+        },
+        key1 = coverKey,
+        key2 = rev,
+        key3 = title,
+    ) {
+        if (value == null && coverKey != null && app != null && title.isNotBlank()) {
+            val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.coverArt.resolveCoverBytes(
+                    key = coverKey,
+                    title = title,
+                    folderId = coverFolderId,
+                    sampleTrack = coverSampleTrack,
+                    lan = app.currentLan,
+                    creds = app.currentCreds,
+                    allowExternalLookup = app.currentUserPrefs.autoFetchCovers,
+                )
+            }
+            if (bytes != null) {
+                value = decodeScaledBitmap(bytes)
+            }
+        }
+    }.value
+
     Box(
         modifier = modifier
             .size(size)
@@ -106,13 +151,22 @@ fun BookCoverArt(
             .border(if (isActive) 1.5.dp else 1.dp, border, RoundedCornerShape(cornerRadius)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = computeBookMonogram(title),
-            color = Color.White,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = fontSize,
-            letterSpacing = 0.5.sp,
-        )
+        if (coverBitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = coverBitmap,
+                contentDescription = title,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = computeBookMonogram(title),
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = fontSize,
+                letterSpacing = 0.5.sp,
+            )
+        }
         if (isActive) {
             Box(
                 modifier = Modifier
@@ -133,6 +187,15 @@ fun BookCoverArt(
         }
     }
 }
+
+private fun decodeScaledBitmap(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    var sample = 1
+    while (opts.outWidth / sample > 512 || opts.outHeight / sample > 512) sample *= 2
+    val dec = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, dec)?.asImageBitmap()
+}.getOrNull()
 
 @Composable
 fun GoogleGIcon(modifier: Modifier = Modifier) {
@@ -223,6 +286,26 @@ fun DoneBadge() {
         textColor = GdsColors.GreenText,
         bgColor = GdsColors.GreenBg,
         borderColor = GdsColors.GreenBorder,
+    )
+}
+
+@Composable
+fun OfflineBadge(text: String = "Offline ✓") {
+    StatusBadge(
+        text = text,
+        textColor = Color(0xFF93C5FD),
+        bgColor = Color(0xFF0F294A),
+        borderColor = Color(0xFF2563EB),
+    )
+}
+
+@Composable
+fun QueueBadge(text: String = "Queued") {
+    StatusBadge(
+        text = text,
+        textColor = Color(0xFFFDE68A),
+        bgColor = Color(0xFF3B2A09),
+        borderColor = Color(0xFFB45309),
     )
 }
 

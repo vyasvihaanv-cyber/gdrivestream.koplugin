@@ -177,6 +177,11 @@ data class UserPrefs(
     val skipSeconds: Int = 30,
     val smartRewind: Boolean = true,
     val dailyGoalMinutes: Int = 30,
+    val boostDb: Int = 0,
+    val skipSilence: Boolean = false,
+    val offlineWifiOnly: Boolean = true,
+    val autoDeleteOfflineOnFinish: Boolean = false,
+    val autoFetchCovers: Boolean = true,
 )
 
 data class DriveItem(
@@ -420,11 +425,220 @@ data class ActiveKindleSession(
     }
 }
 
+data class OfflineTrackRecord(
+    val id: String,
+    val name: String,
+    val ext: String = "",
+    val mimeType: String = "",
+    val sizeBytes: Long = 0L,
+    val localPath: String = "",
+    val downloadedAt: Long = 0L,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        if (ext.isNotBlank()) put("ext", ext)
+        if (mimeType.isNotBlank()) put("mime_type", mimeType)
+        if (sizeBytes > 0L) put("size_bytes", sizeBytes)
+        if (localPath.isNotBlank()) put("local_path", localPath)
+        if (downloadedAt > 0L) put("downloaded_at", downloadedAt)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): OfflineTrackRecord? {
+            if (obj == null) return null
+            val id = obj.optString("id", "").trim()
+            if (id.isBlank()) return null
+            return OfflineTrackRecord(
+                id = id,
+                name = obj.optString("name", id),
+                ext = obj.optString("ext", ""),
+                mimeType = obj.optString("mime_type", ""),
+                sizeBytes = obj.optLong("size_bytes", 0L),
+                localPath = obj.optString("local_path", ""),
+                downloadedAt = obj.optLong("downloaded_at", 0L),
+            )
+        }
+    }
+}
+
+data class OfflineBookRecord(
+    val key: String,
+    val title: String,
+    val kind: String = "folder",
+    val folderId: String? = null,
+    val tracks: List<OfflineTrackRecord> = emptyList(),
+    val totalBytes: Long = 0L,
+    val downloadedAt: Long = 0L,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("key", key)
+        put("title", title)
+        put("kind", kind)
+        if (!folderId.isNullOrBlank()) put("folder_id", folderId)
+        put("total_bytes", totalBytes)
+        put("downloaded_at", downloadedAt)
+        put("tracks", JSONArray().apply { tracks.forEach { put(it.toJson()) } })
+    }
+
+    companion object {
+        fun fromJson(key: String, obj: JSONObject?): OfflineBookRecord? {
+            if (obj == null || key.isBlank()) return null
+            val arr = obj.optJSONArray("tracks")
+            val tracks = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        OfflineTrackRecord.fromJson(arr.optJSONObject(i))?.let { add(it) }
+                    }
+                }
+            }
+            return OfflineBookRecord(
+                key = key,
+                title = obj.optString("title", key),
+                kind = obj.optString("kind", "folder"),
+                folderId = obj.optString("folder_id", "").ifBlank { null },
+                tracks = tracks,
+                totalBytes = obj.optLong("total_bytes", tracks.sumOf { it.sizeBytes }),
+                downloadedAt = obj.optLong("downloaded_at", 0L),
+            )
+        }
+    }
+}
+
+data class EbookHighlight(
+    val page: Int = 0,
+    val text: String = "",
+    val note: String = "",
+    val chapter: String = "",
+    val datetime: String = "",
+    val kind: String = "highlight",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("page", page)
+        if (text.isNotBlank()) put("text", text)
+        if (note.isNotBlank()) put("note", note)
+        if (chapter.isNotBlank()) put("chapter", chapter)
+        if (datetime.isNotBlank()) put("datetime", datetime)
+        if (kind.isNotBlank()) put("kind", kind)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): EbookHighlight? {
+            if (obj == null) return null
+            val text = obj.optString("text", "").trim()
+            val note = obj.optString("note", "").trim()
+            if (text.isBlank() && note.isBlank()) return null
+            return EbookHighlight(
+                page = obj.optInt("page", 0),
+                text = text,
+                note = note,
+                chapter = obj.optString("chapter", "").trim(),
+                datetime = obj.optString("datetime", "").trim(),
+                kind = obj.optString("kind", "highlight").trim().ifBlank { "highlight" },
+            )
+        }
+    }
+}
+
+data class EbookProgressRecord(
+    val fileId: String,
+    val fileName: String,
+    val ext: String = "",
+    val percentFinished: Double = 0.0,
+    val lastPage: Int = 0,
+    val status: String = "reading",
+    val updatedAt: Long = 0L,
+    val annotationCount: Int = 0,
+    val inQueue: Boolean = false,
+    val highlights: List<EbookHighlight> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("file_id", fileId)
+        put("file_name", fileName)
+        if (ext.isNotBlank()) put("ext", ext)
+        put("percent_finished", percentFinished)
+        put("last_page", lastPage)
+        put("status", status)
+        put("updated_at", updatedAt)
+        put("annotation_count", annotationCount)
+        put("in_queue", inQueue)
+        if (highlights.isNotEmpty()) {
+            put("highlights", JSONArray().apply { highlights.forEach { put(it.toJson()) } })
+        }
+    }
+
+    companion object {
+        fun fromJson(fileId: String, obj: JSONObject?): EbookProgressRecord? {
+            if (obj == null || fileId.isBlank()) return null
+            val rawName = obj.optString("file_name", "").ifBlank { obj.optString("title", fileId) }
+            val hlArr = obj.optJSONArray("highlights")
+            val highlights = buildList {
+                if (hlArr != null) {
+                    for (i in 0 until hlArr.length()) {
+                        EbookHighlight.fromJson(hlArr.optJSONObject(i))?.let { add(it) }
+                    }
+                }
+            }
+            val pct = obj.optDouble("percent_finished", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) }
+            val status = obj.optString("status", if (pct >= 0.98) "complete" else "reading")
+            return EbookProgressRecord(
+                fileId = fileId,
+                fileName = rawName,
+                ext = obj.optString("ext", ""),
+                percentFinished = pct,
+                lastPage = obj.optInt("last_page", 0),
+                status = status,
+                updatedAt = obj.optLong("updated_at", 0L),
+                annotationCount = maxOf(obj.optInt("annotation_count", 0), highlights.size),
+                inQueue = obj.optBoolean("in_queue", false),
+                highlights = highlights,
+            )
+        }
+    }
+}
+
+data class ReadingQueueItem(
+    val id: String,
+    val title: String = "",
+    val kind: String = "ebook",
+    val ext: String = "",
+    val queued: Boolean = true,
+    val updatedAt: Long = 0L,
+    val device: String = "android",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("kind", kind)
+        if (ext.isNotBlank()) put("ext", ext)
+        put("queued", queued)
+        put("updated_at", updatedAt)
+        if (device.isNotBlank()) put("device", device)
+    }
+
+    companion object {
+        fun fromJson(id: String, obj: JSONObject?): ReadingQueueItem? {
+            if (obj == null || id.isBlank()) return null
+            return ReadingQueueItem(
+                id = obj.optString("id", id).ifBlank { id },
+                title = obj.optString("title", ""),
+                kind = obj.optString("kind", "ebook").ifBlank { "ebook" },
+                ext = obj.optString("ext", ""),
+                queued = obj.optBoolean("queued", true),
+                updatedAt = obj.optLong("updated_at", 0L),
+                device = obj.optString("device", "remote"),
+            )
+        }
+    }
+}
+
 data class SyncState(
     val items: MutableMap<String, AudiobookRecord> = linkedMapOf(),
     val bookmarks: MutableMap<String, MutableList<AudioBookmark>> = linkedMapOf(),
     val finishedAudio: MutableMap<String, Long> = linkedMapOf(),
     var activeKindle: ActiveKindleSession? = null,
+    val readingBooks: MutableMap<String, EbookProgressRecord> = linkedMapOf(),
+    val readingQueue: MutableMap<String, ReadingQueueItem> = linkedMapOf(),
 ) {
     fun toPayloadJson(nowSeconds: Long = System.currentTimeMillis() / 1000L): JSONObject = JSONObject().apply {
         put("updated_at", nowSeconds)
@@ -440,6 +654,26 @@ data class SyncState(
         })
         put("finished_audio", JSONObject().apply {
             for ((k, ts) in finishedAudio) put(k, ts)
+        })
+        if (readingBooks.isNotEmpty()) {
+            put("reading_books", JSONObject().apply {
+                for ((k, rec) in readingBooks) put(k, rec.toJson())
+            })
+        }
+        if (readingQueue.isNotEmpty()) {
+            put("reading_queue", JSONObject().apply {
+                for ((k, rec) in readingQueue) put(k, rec.toJson())
+            })
+        }
+    }
+
+    fun toReadingPayloadJson(nowSeconds: Long = System.currentTimeMillis() / 1000L): JSONObject = JSONObject().apply {
+        put("updated_at", nowSeconds)
+        put("books", JSONObject().apply {
+            for ((k, rec) in readingBooks) put(k, rec.toJson())
+        })
+        put("reading_queue", JSONObject().apply {
+            for ((k, rec) in readingQueue) put(k, rec.toJson())
         })
     }
 
@@ -467,6 +701,19 @@ data class SyncState(
                 for (k in finObj.keys()) {
                     val ts = finObj.optLong(k, 0L)
                     if (ts > 0L) st.finishedAudio[k] = ts
+                }
+            }
+            val rBooks = obj.optJSONObject("reading_books") ?: obj.optJSONObject("books")
+            rBooks?.let { booksObj ->
+                for (k in booksObj.keys()) {
+                    val bObj = booksObj.optJSONObject(k) ?: continue
+                    EbookProgressRecord.fromJson(k, bObj)?.let { st.readingBooks[k] = it }
+                }
+            }
+            obj.optJSONObject("reading_queue")?.let { qObj ->
+                for (k in qObj.keys()) {
+                    val qRec = qObj.optJSONObject(k) ?: continue
+                    ReadingQueueItem.fromJson(k, qRec)?.let { st.readingQueue[k] = it }
                 }
             }
             return st

@@ -238,6 +238,10 @@ function PhoneCompanion:buildStatePayload()
         }
     end
 
+    local reading_payload = (self.progress and self.progress.buildReadingSyncPayload)
+        and self.progress:buildReadingSyncPayload()
+        or { books = {}, reading_queue = cfg:get("reading_queue") or {} }
+
     return {
         ok = true,
         updated_at = os.time(),
@@ -251,6 +255,8 @@ function PhoneCompanion:buildStatePayload()
         items = sync_payload.items or {},
         bookmarks = sync_payload.bookmarks or {},
         finished_audio = sync_payload.finished_audio or {},
+        reading_books = reading_payload.books or {},
+        reading_queue = reading_payload.reading_queue or (cfg:get("reading_queue") or {}),
     }
 end
 
@@ -499,8 +505,13 @@ function PhoneCompanion:_handleRequest(method, path, headers, body)
     end
 
     if method == "GET" and route == "/api/state" then
-        if qparams.cloud == "1" and self.progress and self.progress.pullAudioIndex then
-            pcall(function() self.progress:pullAudioIndex() end)
+        if qparams.cloud == "1" and self.progress then
+            if self.progress.pullAudioIndex then
+                pcall(function() self.progress:pullAudioIndex() end)
+            end
+            if self.progress.pullReadingIndex then
+                pcall(function() self.progress:pullReadingIndex() end)
+            end
         end
         local h = { ["Content-Type"] = "application/json; charset=utf-8" }
         for k, v in pairs(cors) do h[k] = v end
@@ -531,17 +542,26 @@ function PhoneCompanion:_handleRequest(method, path, headers, body)
         if self.progress and self.progress.mergeRemoteAudioState then
             stats = self.progress:mergeRemoteAudioState(payload)
         end
+        if self.progress and self.progress.mergeRemoteReadingState then
+            local rstats = self.progress:mergeRemoteReadingState(payload)
+            stats.books_updated = rstats.books_updated or 0
+            stats.queue_updated = rstats.queue_updated or 0
+        end
         if self.config and self.config.flush then
             self.config:flush()
         end
-        -- Optionally push merged state up to Google Drive AppData in the background/request
+        -- Optionally push merged state up to Cloud AppData in the background/request
         local cloud_synced = false
-        if payload.push_cloud ~= false and self.config and self.config:get("sync_progress_to_drive")
-            and self.progress and self.progress.syncAudioIndex then
-            local cs = pcall(function()
-                cloud_synced = self.progress:syncAudioIndex() == true
-            end)
-            if not cs then cloud_synced = false end
+        if payload.push_cloud ~= false and self.config and self.config:get("sync_progress_to_drive") then
+            if self.progress and self.progress.syncAudioIndex then
+                local cs = pcall(function()
+                    cloud_synced = self.progress:syncAudioIndex() == true
+                end)
+                if not cs then cloud_synced = false end
+            end
+            if self.progress and self.progress.syncReadingIndex then
+                pcall(function() self.progress:syncReadingIndex() end)
+            end
         end
         return "200 OK", h, json.encode({
             ok = true,
@@ -613,6 +633,51 @@ function PhoneCompanion:_handleRequest(method, path, headers, body)
             end
         end
         return "200 OK", h, json.encode({ ok = true, id = file_id, chapters = chapters })
+    end
+
+    if method == "GET" and route == "/api/cover" then
+        local file_id = Config.trim(qparams.id or "")
+        if file_id == "" then
+            local h = { ["Content-Type"] = "application/json; charset=utf-8" }
+            for k, v in pairs(cors) do h[k] = v end
+            return "400 Bad Request", h, '{"error":"Missing file id"}'
+        end
+        local _, api = self:_getAudioConfigAndApi()
+        if not api then
+            local h = { ["Content-Type"] = "application/json; charset=utf-8" }
+            for k, v in pairs(cors) do h[k] = v end
+            return "500 Internal Server Error", h, '{"error":"Drive API unavailable"}'
+        end
+        local meta = self._meta_cache[file_id] or api:getFileMetadata(file_id)
+        if not meta then
+            local h = { ["Content-Type"] = "text/plain; charset=utf-8" }
+            for k, v in pairs(cors) do h[k] = v end
+            return "404 Not Found", h, "File not found"
+        end
+        self._meta_cache[file_id] = meta
+        local ext = tostring(meta.ext or ""):lower()
+        local cover = nil
+        if Tags.CHAPTER_EXTS[ext] or ext == "aac" then
+            local head_res = (ext == "mp3") and api:fetchRange(meta, 0, 256 * 1024) or nil
+            local ok_t, parsed = pcall(Tags.load, ext, head_res and head_res.data or nil, meta.size, function(off, len)
+                local r = api:fetchRange(meta, off, len)
+                return r and r.data or nil
+            end)
+            if ok_t and type(parsed) == "table" and type(parsed.cover) == "table" and parsed.cover.data and #parsed.cover.data > 0 then
+                cover = parsed.cover
+            end
+        end
+        if not cover then
+            local h = { ["Content-Type"] = "text/plain; charset=utf-8" }
+            for k, v in pairs(cors) do h[k] = v end
+            return "404 Not Found", h, "No embedded cover"
+        end
+        local h = {
+            ["Content-Type"] = cover.mime or "image/jpeg",
+            ["Cache-Control"] = "public, max-age=86400",
+        }
+        for k, v in pairs(cors) do h[k] = v end
+        return "200 OK", h, cover.data
     end
 
     if (method == "GET" or method == "HEAD") and route == "/stream" then

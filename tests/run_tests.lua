@@ -4819,6 +4819,109 @@ print("[TEST 40] Cross-Device Highlights & AppData Sync")
     assert_true(cfg40:removeAudioBookmark("book40", 1), "highlight deletion supported")
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 41: Unified Reading Index, Reading Queue Sync & Companion /api/cover
+--------------------------------------------------------------------------------
+print("[TEST 41] Reading Index, Queue Sync & Companion Cover Endpoint")
+;(function()
+    local cfg41 = Config:new{ settings_path = test_root .. "/cfg41.lua" }
+    cfg41:set("sync_progress_to_drive", true)
+    local cloud_store = {}
+    local fake_api41 = {
+        files_meta = {},
+        blobs = {},
+        readAppDataJson = function(_, name)
+            return cloud_store[name]
+        end,
+        writeAppDataJson = function(_, name, payload)
+            cloud_store[name] = payload
+            return true
+        end,
+        getFileMetadata = function(self, fid)
+            return self.files_meta[fid]
+        end,
+        fetchRange = function(self, meta, offset, len)
+            local blob = self.blobs[meta and meta.id]
+            if not blob then return nil, "not found" end
+            local start1 = (tonumber(offset) or 0) + 1
+            local slice = blob:sub(start1, start1 + (tonumber(len) or #blob) - 1)
+            return { data = slice, total = #blob }
+        end,
+    }
+    local Progress = require("gds_progress")
+    local prog41 = Progress:new(cfg41, fake_api41, { store_dir = test_root .. "/prog41" })
+    cfg41:recordRecentBook({ id = "eb_dune", name = "Dune.epub", ext = "epub", size = 12345 })
+    cfg41:setReadingQueue("eb_dune", { title = "Dune", kind = "ebook", ext = "epub", device = "kindle" }, true)
+    assert_true(cfg41:isInReadingQueue("eb_dune"), "Config tracks queued book")
+
+    prog41:saveLocal("eb_dune", {
+        file_id = "eb_dune",
+        file_name = "Dune.epub",
+        updated_at = 2000,
+        doc_state = {
+            percent_finished = 0.72,
+            last_page = 148,
+            annotations = {
+                { pageno = 12, text = "Fear is the mind-killer.", note = "Litany", chapter = "Ch 1", datetime = "2026-12-01" },
+            },
+        },
+    })
+
+    assert_true(prog41:syncReadingIndex(), "syncReadingIndex uploads to cloud appData")
+    local idx_remote = cloud_store["gdrivestream_reading_index.json"]
+    assert_true(idx_remote ~= nil and idx_remote.books and idx_remote.books.eb_dune ~= nil, "reading index includes book snapshot")
+    assert_eq(idx_remote.books.eb_dune.last_page, 148, "reading index includes last_page")
+    assert_eq(idx_remote.books.eb_dune.in_queue, true, "reading index reflects queued flag")
+    assert_eq(#idx_remote.books.eb_dune.highlights, 1, "reading index includes highlights")
+    assert_eq(idx_remote.books.eb_dune.highlights[1].note, "Litany", "highlight note preserved")
+
+    -- Test merging remote Android Reading Queue + progress updates
+    local mstats = prog41:mergeRemoteReadingState({
+        reading_queue = {
+            ab_next = { id = "ab_next", title = "Children of Dune", kind = "audiobook", ext = "m4b", queued = true, updated_at = 5000, device = "android" },
+        },
+        books = {
+            eb_dune = { file_id = "eb_dune", file_name = "Dune.epub", percent_finished = 1.0, status = "complete", updated_at = 6000 },
+        },
+    })
+    assert_eq(mstats.queue_updated, 1, "merged remote queued item")
+    assert_eq(mstats.books_updated, 1, "merged newer remote book progress")
+    assert_true(cfg41:isInReadingQueue("ab_next"), "Android queued item visible on Kindle")
+    assert_eq(prog41:getPercentFinished("eb_dune"), 1.0, "remote completion merged")
+
+    -- Test PhoneCompanion /api/state (reading_books + reading_queue) & /api/cover (ID3v2 APIC)
+    local jpeg_fake = "\255\216\255\224" .. string.rep("J", 64)
+    local apic_payload = "\0image/jpeg\0\3\0" .. jpeg_fake
+    local function be32(n)
+        return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256)
+    end
+    local function ss32(n)
+        return string.char(math.floor(n / 2097152) % 128, math.floor(n / 16384) % 128, math.floor(n / 128) % 128, n % 128)
+    end
+    local frame_apic = "APIC" .. be32(#apic_payload) .. "\0\0" .. apic_payload
+    local id3_tag = "ID3\3\0\0" .. ss32(#frame_apic) .. frame_apic .. string.rep("\0", 512)
+    fake_api41.files_meta["aud_cover_1"] = { id = "aud_cover_1", name = "CoverBook.mp3", ext = "mp3", size = #id3_tag }
+    fake_api41.blobs["aud_cover_1"] = id3_tag
+    fake_api41.files_meta["aud_nocover"] = { id = "aud_nocover", name = "Plain.mp3", ext = "mp3", size = 128 }
+    fake_api41.blobs["aud_nocover"] = string.rep("X", 128)
+
+    local PhoneComp = require("gds_phone_companion")
+    local pc41 = PhoneComp:new{ config = cfg41, api = fake_api41, progress = prog41, pin = "4242" }
+    local st_code, _, st_body = pc41:_handleRequest("GET", "/api/state?pin=4242", {}, "")
+    assert_eq(st_code, "200 OK", "/api/state returns 200")
+    local st_json = MockJSON.decode(st_body)
+    assert_true(st_json.reading_books and st_json.reading_books.eb_dune ~= nil, "/api/state exposes reading_books")
+    assert_true(st_json.reading_queue and st_json.reading_queue.ab_next ~= nil, "/api/state exposes reading_queue")
+
+    local cov_code, cov_hdrs, cov_body = pc41:_handleRequest("GET", "/api/cover?id=aud_cover_1&pin=4242", {}, "")
+    assert_eq(cov_code, "200 OK", "/api/cover serves embedded cover")
+    assert_eq(cov_hdrs["Content-Type"], "image/jpeg", "/api/cover sets image/jpeg Content-Type")
+    assert_eq(cov_body, jpeg_fake, "/api/cover returns exact binary cover bytes")
+
+    local nocov_code = pc41:_handleRequest("GET", "/api/cover?id=aud_nocover&pin=4242", {}, "")
+    assert_eq(nocov_code, "404 Not Found", "/api/cover returns 404 when track has no embedded cover")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")
