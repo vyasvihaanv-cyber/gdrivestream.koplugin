@@ -82,7 +82,8 @@ class MainActivitySmokeTest {
         compose.onNodeWithText("Run Self-Check").performScrollTo().performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("checks ready", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("checks ready", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Copy Report").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Cloud Account Credentials").performScrollTo().assertIsDisplayed()
     }
 }
