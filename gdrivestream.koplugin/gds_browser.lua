@@ -21,6 +21,10 @@ local Config = require("gds_config")
 local DriveAPI = require("gds_api")
 local LibraryHook = require("gds_library_hook")
 local RamBuffer = require("gds_ram_buffer")
+local ok_theme, GdsTheme = pcall(require, "gds_theme")
+if not ok_theme then GdsTheme = nil end
+local ok_diag, Diagnostics = pcall(require, "gds_diagnostics")
+if not ok_diag then Diagnostics = nil end
 
 local Browser = {}
 
@@ -1200,11 +1204,27 @@ function Browser:showActionsMenu()
                     end,
                 },
                 {
+                    text = _("Reading Queue…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showReadingQueue()
+                    end,
+                },
+            },
+            {
+                {
                     text = _("Recent Audiobooks"),
                     enabled = self.audio_ui ~= nil,
                     callback = function()
                         UIManager:close(dlg)
                         self.audio_ui:showRecent()
+                    end,
+                },
+                {
+                    text = _("Self-Diagnostics…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showDiagnosticsDialog()
                     end,
                 },
             },
@@ -1418,6 +1438,150 @@ function Browser:showRecentBooks()
     UIManager:show(recent_menu)
 end
 
+function Browser:showReadingQueue()
+    local q = self.config and self.config.listReadingQueue and self.config:listReadingQueue() or {}
+    if #q == 0 then
+        UIManager:show(InfoMessage:new{
+            text = _("Reading Queue is empty.\nLong-press any book or audiobook to add it to your synced queue."),
+            timeout = 3,
+        })
+        return
+    end
+    local items = {}
+    for _, rec in ipairs(q) do
+        local parts = {}
+        if rec.kind == "audiobook" then
+            table.insert(parts, _("Audiobook"))
+        else
+            table.insert(parts, _("Ebook"))
+        end
+        if rec.ext and rec.ext ~= "" then
+            table.insert(parts, tostring(rec.ext):upper())
+        end
+        if rec.device and rec.device ~= "" then
+            table.insert(parts, tostring(rec.device))
+        end
+        table.insert(items, {
+            text = rec.title or rec.id,
+            mandatory = table.concat(parts, " · "),
+            _queue_item = rec,
+        })
+    end
+    local qmenu
+    qmenu = Menu:new{
+        title = _("Reading Queue"),
+        subtitle = _("Tap to open · Hold to remove"),
+        item_table = items,
+        is_borderless = true,
+        is_popout = false,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+        onMenuSelect = function(_, row)
+            local rec = row and row._queue_item
+            if not rec then return end
+            UIManager:close(qmenu)
+            if rec.kind == "audiobook" and self.audio_ui and self.audio_ui.showRecent then
+                self.audio_ui:showRecent()
+            else
+                self:streamAndOpen({ id = rec.id, name = rec.title or rec.id, ext = rec.ext })
+            end
+        end,
+        onMenuHold = function(_, row)
+            local rec = row and row._queue_item
+            if not rec then return end
+            self.config:setReadingQueue(rec.id, rec, false)
+            UIManager:close(qmenu)
+            UIManager:show(InfoMessage:new{
+                text = _("Removed from Reading Queue."),
+                timeout = 2,
+            })
+            self:showReadingQueue()
+        end,
+    }
+    UIManager:show(qmenu)
+end
+
+function Browser:showDiagnosticsDialog()
+    if not Diagnostics then
+        UIManager:show(InfoMessage:new{ text = _("Diagnostics helper unavailable.") })
+        return
+    end
+    local res = Diagnostics.collect({
+        config = self.config,
+        plugin_dir = self.plugin_dir,
+    })
+    local lines = {
+        string.format(_("Self-Diagnostics (%d / %d ready)"), res.ok_count, res.total),
+        "",
+    }
+    for _, c in ipairs(res.checks) do
+        lines[#lines + 1] = string.format("%s %s\n   %s", c.ok and "[OK]" or "[WARN]", c.label, c.detail)
+    end
+    local dlg
+    dlg = ButtonDialog:new{
+        title = table.concat(lines, "\n"),
+        buttons = {
+            {
+                {
+                    text = _("Save Report (.md)"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        local path, err = Diagnostics.saveReport(res.report_text)
+                        if path then
+                            UIManager:show(InfoMessage:new{
+                                text = _("Saved Tier 1 diagnostics report to:\n") .. tostring(path),
+                                timeout = 4,
+                            })
+                        else
+                            UIManager:show(InfoMessage:new{ text = tostring(err) })
+                        end
+                    end,
+                },
+                {
+                    text = _("Close"),
+                    callback = function()
+                        UIManager:close(dlg)
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+end
+
+function Browser:showWebDavPresetMenu()
+    local presets = Config.WEBDAV_PRESETS or {}
+    local buttons = {}
+    for _, p in ipairs(presets) do
+        local preset = p
+        table.insert(buttons, {
+            {
+                text = preset.name,
+                callback = function()
+                    UIManager:close(self._wd_preset_dlg)
+                    self:promptWebDavSetup(preset)
+                end,
+            },
+        })
+    end
+    table.insert(buttons, {
+        {
+            text = _("Cancel"),
+            callback = function()
+                UIManager:close(self._wd_preset_dlg)
+            end,
+        },
+    })
+    self._wd_preset_dlg = ButtonDialog:new{
+        title = GdsTheme and GdsTheme.dialogHeader(
+            _("Choose WebDAV / Cloud Preset"),
+            _("Pick a template or Custom WebDAV (includes Synology, Nextcloud, Koofr, pCloud).")
+        ) or _("Choose WebDAV / Cloud Preset"),
+        buttons = buttons,
+    }
+    UIManager:show(self._wd_preset_dlg)
+end
+
 function Browser:promptSearch()
     local dlg
     dlg = InputDialog:new{
@@ -1455,7 +1619,8 @@ function Browser:showSetupMenu()
     local ram_status = RamBuffer.getStatusLine(self.config)
     local dlg
     dlg = ButtonDialog:new{
-        title = _("Cloud Stream — Setup & Settings\n") .. status .. "\n" .. ram_status,
+        title = GdsTheme and GdsTheme.dialogHeader(_("Cloud Stream — Setup & Settings"), status .. "\n" .. ram_status)
+            or (_("Cloud Stream — Setup & Settings\n") .. status .. "\n" .. ram_status),
         buttons = {
             {
                 {
@@ -1468,10 +1633,10 @@ function Browser:showSetupMenu()
             },
             {
                 {
-                    text = _("WebDAV / Nextcloud Server Setup…"),
+                    text = _("WebDAV / NAS Server Presets…"),
                     callback = function()
                         UIManager:close(dlg)
-                        self:promptWebDavSetup()
+                        self:showWebDavPresetMenu()
                     end,
                 },
             },
@@ -1546,6 +1711,13 @@ function Browser:showSetupMenu()
                         self:showPreferencesMenu()
                     end,
                 },
+                {
+                    text = _("Self-Diagnostics (Tier 1)…"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:showDiagnosticsDialog()
+                    end,
+                },
             },
             {
                 {
@@ -1583,14 +1755,21 @@ function Browser:showSetupMenu()
     UIManager:show(dlg)
 end
 
-function Browser:promptWebDavSetup()
+function Browser:promptWebDavSetup(preset)
+    local cur_url = self.config:get("webdav_url") or ""
+    if (cur_url == "") and preset and preset.example_url then
+        cur_url = preset.example_url
+    end
+    local title_str = (preset and preset.name)
+        and (preset.name .. (preset.note and ("\n" .. preset.note) or ""))
+        or _("WebDAV / Nextcloud / NAS Setup")
     local dlg
     dlg = MultiInputDialog:new{
-        title = _("WebDAV / Nextcloud / NAS Setup"),
+        title = title_str,
         fields = {
             {
-                text = self.config:get("webdav_url") or "",
-                hint = _("Server URL (e.g. https://cloud.example.com/remote.php/dav/files/user)"),
+                text = cur_url,
+                hint = (preset and preset.example_url) or _("Server URL (e.g. https://cloud.example.com/remote.php/dav/files/user)"),
             },
             {
                 text = self.config:get("webdav_username") or "",
@@ -1602,7 +1781,7 @@ function Browser:promptWebDavSetup()
             },
             {
                 text = (self.config.getProvider and self.config:getProvider() == Config.PROVIDERS.WEBDAV)
-                    and (self.config:get("root_folder_id") or "/") or "/",
+                    and (self.config:get("root_folder_id") or "/") or (preset and preset.default_root or "/"),
                 hint = _("Subfolder path (default '/')"),
             },
         },

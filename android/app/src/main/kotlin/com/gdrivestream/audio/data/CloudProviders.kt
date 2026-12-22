@@ -29,6 +29,52 @@ object CloudProviders {
     const val ONEDRIVE_API_BASE = "https://graph.microsoft.com/v1.0"
     const val ONEDRIVE_TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 
+    data class WebDavPreset(
+        val id: String,
+        val label: String,
+        val exampleUrl: String,
+        val defaultRoot: String,
+        val note: String,
+    )
+
+    val WEBDAV_PRESETS = listOf(
+        WebDavPreset(
+            id = "nextcloud",
+            label = "Nextcloud",
+            exampleUrl = "https://cloud.example.com/remote.php/dav/files/USERNAME",
+            defaultRoot = "/",
+            note = "Use an App Password if 2FA is enabled.",
+        ),
+        WebDavPreset(
+            id = "synology",
+            label = "Synology",
+            exampleUrl = "https://nas.local:5006",
+            defaultRoot = "/",
+            note = "Enable the WebDAV Server package on port 5006 (HTTPS) or 5005 (HTTP).",
+        ),
+        WebDavPreset(
+            id = "koofr",
+            label = "Koofr",
+            exampleUrl = "https://app.koofr.net/dav/Koofr",
+            defaultRoot = "/",
+            note = "Generate a dedicated App Password under Koofr Preferences -> Password.",
+        ),
+        WebDavPreset(
+            id = "pcloud",
+            label = "pCloud",
+            exampleUrl = "https://webdav.pcloud.com",
+            defaultRoot = "/",
+            note = "Use https://ewebdav.pcloud.com for EU-region pCloud accounts.",
+        ),
+        WebDavPreset(
+            id = "custom",
+            label = "Custom / rclone",
+            exampleUrl = "https://host.example.com/dav",
+            defaultRoot = "/",
+            note = "Apple iCloud Drive has no third-party REST API; use Local Audio picker on phone or an rclone WebDAV bridge.",
+        ),
+    )
+
     private data class CachedTempLink(val url: String, val expiresAtSec: Long)
     private val dbxLinkCache = ConcurrentHashMap<String, CachedTempLink>()
 

@@ -3,9 +3,11 @@
 // with OAuth Bearer tokens (and automatic token refresh) so <audio> streams smoothly
 // on mobile browsers without downloading the full audiobook to phone storage.
 
-const CACHE_SHELL = 'gds-shell-v3';
+const CACHE_SHELL = 'gds-shell-v4';
 const CACHE_AUTH = 'gds-auth-v1';
+const CACHE_OFFLINE = 'gds-offline-audio-v1';
 const CREDS_KEY = '/_gds_creds';
+const OFFLINE_PREFIX = '/_gds_offline/';
 const SHELL_URLS = ['./', './index.html', './manifest.json', './privacy.html', './icons/icon-192.png', './icons/icon-512.png'];
 
 let memCreds = null;
@@ -18,8 +20,20 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys().then((names) =>
+      Promise.all(
+        names
+          .filter((n) => n !== CACHE_SHELL && n !== CACHE_AUTH && n !== CACHE_OFFLINE)
+          .map((n) => caches.delete(n).catch(() => {}))
+      )
+    ).then(() => self.clients.claim())
+  );
 });
+
+function offlineCacheKey(fileId) {
+  return OFFLINE_PREFIX + encodeURIComponent(String(fileId || ''));
+}
 
 async function loadCreds() {
   if (memCreds) return memCreds;
@@ -48,10 +62,80 @@ async function saveCreds(creds) {
   } catch (_) {}
 }
 
+function replyPort(event, payload) {
+  try {
+    if (event.ports && event.ports[0]) event.ports[0].postMessage(payload);
+  } catch (_) {}
+}
+
+async function listOfflineTracks() {
+  const cache = await caches.open(CACHE_OFFLINE);
+  const reqs = await cache.keys();
+  const ids = [];
+  const items = [];
+  let totalBytes = 0;
+  for (const req of reqs) {
+    const u = new URL(req.url);
+    const idx = u.pathname.indexOf(OFFLINE_PREFIX);
+    if (idx === -1) continue;
+    const id = decodeURIComponent(u.pathname.slice(idx + OFFLINE_PREFIX.length));
+    const resp = await cache.match(req);
+    const bytes = Number((resp && resp.headers.get('Content-Length')) || 0) || 0;
+    totalBytes += bytes;
+    ids.push(id);
+    items.push({ id, bytes });
+  }
+  return { ok: true, ids, items, totalBytes };
+}
+
 self.addEventListener('message', (event) => {
   const data = event.data || {};
   if (data.type === 'SET_CREDS') {
     event.waitUntil(saveCreds(data.creds));
+    return;
+  }
+  if (data.type === 'CACHE_OFFLINE_TRACK') {
+    event.waitUntil((async () => {
+      try {
+        const res = await cacheOfflineTrack(data);
+        replyPort(event, Object.assign({ ok: true }, res));
+      } catch (err) {
+        replyPort(event, { ok: false, fileId: data.fileId, error: String((err && err.message) || err) });
+      }
+    })());
+    return;
+  }
+  if (data.type === 'REMOVE_OFFLINE_TRACK') {
+    event.waitUntil((async () => {
+      try {
+        const cache = await caches.open(CACHE_OFFLINE);
+        await cache.delete(offlineCacheKey(data.fileId));
+        replyPort(event, { ok: true, fileId: data.fileId });
+      } catch (err) {
+        replyPort(event, { ok: false, error: String((err && err.message) || err) });
+      }
+    })());
+    return;
+  }
+  if (data.type === 'LIST_OFFLINE_TRACKS') {
+    event.waitUntil((async () => {
+      try {
+        replyPort(event, await listOfflineTracks());
+      } catch (err) {
+        replyPort(event, { ok: false, ids: [], items: [], totalBytes: 0, error: String((err && err.message) || err) });
+      }
+    })());
+    return;
+  }
+  if (data.type === 'CLEAR_OFFLINE_AUDIO') {
+    event.waitUntil((async () => {
+      try {
+        await caches.delete(CACHE_OFFLINE);
+        replyPort(event, { ok: true });
+      } catch (err) {
+        replyPort(event, { ok: false, error: String((err && err.message) || err) });
+      }
+    })());
   }
 });
 
@@ -128,13 +212,12 @@ async function getValidAccessToken(creds, forceRefresh) {
   return creds.access_token;
 }
 
-async function handleDriveStream(request, fileId) {
-  const creds = await loadCreds();
+async function fetchUpstreamTrack(fileId, rangeHdr, overrideCreds) {
+  const creds = overrideCreds || (await loadCreds());
   if (!creds) {
     return new Response('Phone player not paired yet.', { status: 401 });
   }
   const provider = normalizeProvider(creds.provider);
-  const rangeHdr = request.headers.get('Range');
 
   if (provider === 'webdav' || creds.auth_mode === 'webdav') {
     const url = webdavFileUrl(creds.webdav_url, fileId);
@@ -143,15 +226,7 @@ async function handleDriveStream(request, fileId) {
       hdrs.set('Authorization', 'Basic ' + btoa(unescape(encodeURIComponent((creds.webdav_username || '') + ':' + (creds.webdav_password || '')))));
     }
     if (rangeHdr) hdrs.set('Range', rangeHdr);
-    const upstream = await fetch(url, { headers: hdrs, mode: 'cors' });
-    const respHeaders = new Headers();
-    for (const h of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag']) {
-      const val = upstream.headers.get(h);
-      if (val) respHeaders.set(h, val);
-    }
-    if (!respHeaders.has('Accept-Ranges')) respHeaders.set('Accept-Ranges', 'bytes');
-    respHeaders.set('Cache-Control', 'no-store');
-    return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: respHeaders });
+    return fetch(url, { headers: hdrs, mode: 'cors' });
   }
 
   if (provider === 'gdrive' && creds.auth_mode === 'api_key') {
@@ -206,7 +281,92 @@ async function handleDriveStream(request, fileId) {
   if (upstream.status === 401 && creds.refresh_token) {
     upstream = await doFetch(true);
   }
+  return upstream;
+}
 
+async function cacheOfflineTrack(data) {
+  const fileId = data && data.fileId;
+  if (!fileId) throw new Error('Missing fileId');
+  const upstream = data.directUrl
+    ? await fetch(data.directUrl)
+    : await fetchUpstreamTrack(fileId, null, data.creds || null);
+  if (!upstream || !upstream.ok) {
+    throw new Error('HTTP ' + (upstream ? upstream.status : 'error') + ' downloading track');
+  }
+  const blob = await upstream.blob();
+  const contentType = data.mimeType || upstream.headers.get('Content-Type') || 'audio/mpeg';
+  const cache = await caches.open(CACHE_OFFLINE);
+  await cache.put(offlineCacheKey(fileId), new Response(blob, {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Content-Length': String(blob.size),
+      'Accept-Ranges': 'bytes',
+    },
+  }));
+  return { fileId, bytes: blob.size };
+}
+
+async function serveOfflineSlice(cached, rangeHdr) {
+  const blob = await cached.blob();
+  const total = blob.size;
+  const contentType = cached.headers.get('Content-Type') || 'audio/mpeg';
+  if (!rangeHdr) {
+    return new Response(blob, {
+      status: 200,
+      statusText: 'OK',
+      headers: {
+        'Content-Type': contentType,
+        'Content-Length': String(total),
+        'Accept-Ranges': 'bytes',
+        'X-Gds-Offline': '1',
+      },
+    });
+  }
+  const m = String(rangeHdr).match(/^bytes=(\d*)-(\d*)$/i);
+  if (!m) {
+    return new Response('Invalid Range', { status: 416, headers: { 'Content-Range': 'bytes */' + total } });
+  }
+  let start = 0;
+  let end = total - 1;
+  if (m[1] === '' && m[2] !== '') {
+    const suffix = Number(m[2]) || 0;
+    start = Math.max(0, total - suffix);
+  } else {
+    start = Number(m[1]) || 0;
+    if (m[2] !== '') end = Math.min(total - 1, Number(m[2]));
+  }
+  if (total === 0 || start >= total || start > end || start < 0) {
+    return new Response('Range Not Satisfiable', {
+      status: 416,
+      headers: { 'Content-Range': 'bytes */' + total },
+    });
+  }
+  const chunk = blob.slice(start, end + 1, contentType);
+  return new Response(chunk, {
+    status: 206,
+    statusText: 'Partial Content',
+    headers: {
+      'Content-Type': contentType,
+      'Content-Length': String(end - start + 1),
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
+      'Accept-Ranges': 'bytes',
+      'X-Gds-Offline': '1',
+    },
+  });
+}
+
+async function handleDriveStream(request, fileId) {
+  const rangeHdr = request.headers.get('Range');
+  try {
+    const offCache = await caches.open(CACHE_OFFLINE);
+    const cached = await offCache.match(offlineCacheKey(fileId));
+    if (cached) {
+      return serveOfflineSlice(cached, rangeHdr);
+    }
+  } catch (_) {}
+
+  const upstream = await fetchUpstreamTrack(fileId, rangeHdr, null);
   const respHeaders = new Headers();
   for (const h of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag']) {
     const val = upstream.headers.get(h);

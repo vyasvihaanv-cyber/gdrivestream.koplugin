@@ -51,8 +51,8 @@ fun ListeningStatsDialog(
             ) {
                 Icon(
                     imageVector = Icons.Default.LocalFireDepartment,
-                    contentDescription = null,
-                    tint = if (stats.currentStreakDays > 0) Color(0xFFF59E0B) else GdsColors.TextMuted,
+                    contentDescription = "Listening streak",
+                    tint = if (stats.currentStreakDays > 0) GdsColors.StreakAmber else GdsColors.TextMuted,
                     modifier = Modifier.size(22.dp),
                 )
                 Text("Listening Stats & Streaks", fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -69,7 +69,7 @@ fun ListeningStatsDialog(
                         modifier = Modifier.weight(1f),
                         label = "Current Streak",
                         value = "${stats.currentStreakDays}d",
-                        accent = if (stats.currentStreakDays > 0) Color(0xFFFBBF24) else GdsColors.TextPrimary,
+                        accent = if (stats.currentStreakDays > 0) GdsColors.StreakGold else GdsColors.TextPrimary,
                     )
                     StatTile(
                         modifier = Modifier.weight(1f),

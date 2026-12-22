@@ -1,11 +1,13 @@
 package com.gdrivestream.audio.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gdrivestream.audio.data.CloudProviders
 import com.gdrivestream.audio.model.CloudProvider
 
 @Composable
@@ -106,19 +110,19 @@ fun SettingsScreen(
                         val active = ui.creds?.effectiveAccountId() == acc.effectiveAccountId()
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (active) Color(0xFF152033) else GdsColors.CardAlt,
+                            color = if (active) GdsColors.ActiveAccountBg else GdsColors.CardAlt,
                             border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
                             onClick = { if (!active) vm.switchCloudAccount(acc.effectiveAccountId()) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
+                                    contentDescription = if (active) "Active account" else "Saved account",
                                     tint = if (active) GdsColors.GreenText else GdsColors.TextMuted.copy(alpha = 0.4f),
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -151,13 +155,13 @@ fun SettingsScreen(
                                 }
                                 IconButton(
                                     onClick = { vm.removeCloudAccount(acc.effectiveAccountId()) },
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DeleteOutline,
-                                        contentDescription = "Remove account",
+                                        contentDescription = "Remove ${acc.accountDisplayTitle()}",
                                         tint = GdsColors.TextMuted,
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
@@ -255,8 +259,8 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFF8FAFC),
-                            contentColor = Color(0xFF0F172A),
+                            containerColor = GdsColors.LightButtonBg,
+                            contentColor = GdsColors.LightButtonContent,
                         ),
                     ) {
                         GoogleGIcon(modifier = Modifier.size(20.dp))
@@ -373,11 +377,53 @@ fun SettingsScreen(
                 }
 
                 CloudProvider.WEBDAV -> {
+                    var selectedPresetId by rememberSaveable { mutableStateOf("") }
+                    val selectedPreset = CloudProviders.WEBDAV_PRESETS.firstOrNull { it.id == selectedPresetId }
                     Text(
-                        text = "Connect Nextcloud, ownCloud, Synology NAS, Koofr, or any WebDAV server with HTTP Range streaming.",
+                        text = "Connect Nextcloud, Synology NAS, Koofr, pCloud, or custom WebDAV / rclone servers (note: Apple iCloud Drive has no open API — use Open Local Audio or an rclone bridge).",
                         fontSize = 11.sp,
                         color = GdsColors.TextMuted,
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CloudProviders.WEBDAV_PRESETS.forEach { preset ->
+                            val active = selectedPresetId == preset.id
+                            Surface(
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (active) GdsColors.Accent else GdsColors.CardAlt,
+                                border = BorderStroke(1.dp, if (active) GdsColors.Accent else GdsColors.Border),
+                                onClick = {
+                                    selectedPresetId = preset.id
+                                    if (webdavProfileInput.isBlank() || CloudProviders.WEBDAV_PRESETS.any { it.label == webdavProfileInput }) {
+                                        webdavProfileInput = preset.label
+                                    }
+                                    vm.updateOAuthInputs(webdavUrl = preset.exampleUrl, folderUrl = preset.defaultRoot)
+                                },
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) Color.White else GdsColors.TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (selectedPreset != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = selectedPreset.note,
+                            fontSize = 11.sp,
+                            color = GdsColors.BlueBadgeText,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = webdavProfileInput,
@@ -424,7 +470,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = { vm.connectWebDav(profileName = webdavProfileInput) },
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text("Test & Connect WebDAV", fontWeight = FontWeight.Bold)
@@ -915,6 +961,79 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(10.dp),
                         ) {
                             Text("Connect Shared Folder", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // On-Device Self-Diagnostics (Tier 1 Companion)
+        var diagReport by remember { mutableStateOf<String?>(null) }
+        var diagChecks by remember { mutableStateOf(emptyList<PlayerControllerViewModel.DiagnosticCheck>()) }
+        var copiedDiag by remember { mutableStateOf(false) }
+        val diagClipboard = LocalClipboardManager.current
+        GdsCard {
+            Text("On-Device Self-Diagnostics (Tier 1)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(
+                text = "Runs software readiness checks (cloud auth, Kindle LAN link, offline storage, notification permission, audio effects & cover lookup). Reports never include tokens or keys.",
+                fontSize = 11.sp,
+                color = GdsColors.TextMuted,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val (report, checks) = vm.runSelfDiagnostics()
+                        diagReport = report
+                        diagChecks = checks
+                        copiedDiag = false
+                    },
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Run Self-Check", fontWeight = FontWeight.Bold)
+                }
+                if (diagReport != null) {
+                    OutlinedButton(
+                        onClick = {
+                            diagClipboard.setText(AnnotatedString(diagReport!!))
+                            copiedDiag = true
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GdsColors.Border),
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy diagnostics report", modifier = Modifier.size(16.dp), tint = GdsColors.TextPrimary)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (copiedDiag) "Copied!" else "Copy Report", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                    }
+                }
+            }
+            if (diagChecks.isNotEmpty()) {
+                val okCount = diagChecks.count { it.ok }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "$okCount / ${diagChecks.size} checks ready",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (okCount == diagChecks.size) GdsColors.Green else GdsColors.StreakGold,
+                )
+                Spacer(Modifier.height(6.dp))
+                diagChecks.forEach { check ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (check.ok) Icons.Default.CheckCircle else Icons.Default.Warning,
+                            contentDescription = if (check.ok) "Ready" else "Warning",
+                            tint = if (check.ok) GdsColors.Green else GdsColors.StreakGold,
+                            modifier = Modifier.size(16.dp).padding(top = 2.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(check.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GdsColors.TextPrimary)
+                            Text(check.detail, fontSize = 11.sp, color = GdsColors.TextMuted)
                         }
                     }
                 }

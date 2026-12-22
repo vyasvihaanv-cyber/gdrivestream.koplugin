@@ -1034,6 +1034,11 @@ function Audio:_saveProgress(sync_cloud)
         device = "kindle",
         updated_at = self.now_fn(),
     }
+    local stat_sec = math.floor(self._stat_acc or 0)
+    if stat_sec > 0 and self.config.recordListeningSeconds then
+        self._stat_acc = (self._stat_acc or 0) - stat_sec
+        pcall(function() self.config:recordListeningSeconds(stat_sec, nil, true) end)
+    end
     self.config:saveAudioProgress(self.key, rec)
     self._last_saved_sig = save_sig
     if sync_cloud and self.progress and self.progress.syncAudioProgress then
@@ -1474,6 +1479,17 @@ function Audio:_tick()
         return
     end
     local now = self.now_fn()
+    if self.state == "playing" then
+        if self._stat_tick_at and now > self._stat_tick_at then
+            local dt = now - self._stat_tick_at
+            if dt > 0 and dt <= 10 then
+                self._stat_acc = (self._stat_acc or 0) + dt
+            end
+        end
+        self._stat_tick_at = now
+    else
+        self._stat_tick_at = nil
+    end
 
     -- 1. Wait for the player to open its end of the FIFO / HTTP loopback
     if not self.connected then
@@ -2098,7 +2114,6 @@ function Audio:setSleepTimer(minutes)
     self.sleep_at = nil
     self.sleep_end_of_track = false
     self.sleep_end_of_chapter = false
-    self.sleep_end_of_chapter = false
     if minutes == "track" then
         self.sleep_end_of_track = true
         return
@@ -2112,6 +2127,29 @@ function Audio:setSleepTimer(minutes)
         self.sleep_at = self.now_fn() + minutes * 60
         self:_schedule(minutes * 60, self._sleep_fn)
     end
+end
+
+function Audio:cycleSleepTimer()
+    local chapters = self.getChapters and self:getChapters() or {}
+    local opts = (#chapters > 0) and { 0, 15, 30, 45, 60, "track", "chapter" } or { 0, 15, 30, 45, 60, "track" }
+    local cur = 0
+    if self.sleep_end_of_chapter then
+        cur = "chapter"
+    elseif self.sleep_end_of_track then
+        cur = "track"
+    elseif self.sleep_at then
+        cur = math.max(1, math.ceil((self.sleep_at - self.now_fn()) / 60))
+    end
+    local idx = 1
+    for i, v in ipairs(opts) do
+        if v == cur or (type(cur) == "number" and cur > 0 and type(v) == "number" and v > 0 and cur <= v) then
+            idx = i
+            break
+        end
+    end
+    local nxt = opts[(idx % #opts) + 1]
+    self:setSleepTimer(nxt)
+    return nxt
 end
 
 function Audio:_onSleepTimer()

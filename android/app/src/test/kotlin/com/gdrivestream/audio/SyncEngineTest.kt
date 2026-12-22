@@ -173,4 +173,48 @@ class SyncEngineTest {
         assertTrue(md.contains("Page 44"))
         assertTrue(md.contains("Note: Great motif"))
     }
+
+    @Test
+    fun mergesListeningStatsFromJsonPreservesMaxDailyAndStreak() {
+        val local = ListeningStatsState(
+            dailySeconds = mapOf("2026-12-20" to 120L, "2026-12-21" to 400L),
+            longestStreakDays = 3,
+        )
+        val remote = JSONObject().put(
+            "listening_stats",
+            JSONObject().apply {
+                put("longest_streak", 6)
+                put(
+                    "days",
+                    JSONObject().apply {
+                        put("2026-12-20", 350L)
+                        put("2026-12-21", 100L)
+                        put("2026-12-22", 600L)
+                    },
+                )
+            },
+        )
+        val merged = SyncEngine.mergeListeningStatsFromJson(local, remote)
+        assertNotNull(merged)
+        assertEquals(350L, merged!!.dailySeconds["2026-12-20"])
+        assertEquals(400L, merged.dailySeconds["2026-12-21"])
+        assertEquals(600L, merged.dailySeconds["2026-12-22"])
+        assertEquals(6, merged.longestStreakDays)
+    }
+
+    @Test
+    fun webDavPresetsIncludeStandardHostsAndNotes() {
+        val ids = CloudProviders.WEBDAV_PRESETS.map { it.id }.toSet()
+        assertTrue(ids.contains("nextcloud"))
+        assertTrue(ids.contains("synology"))
+        assertTrue(ids.contains("koofr"))
+        assertTrue(ids.contains("pcloud"))
+        assertTrue(ids.contains("custom"))
+        CloudProviders.WEBDAV_PRESETS.forEach { preset ->
+            assertTrue(preset.label.isNotBlank())
+            assertTrue(preset.exampleUrl.startsWith("https://"))
+            assertTrue(preset.defaultRoot.startsWith("/"))
+            assertTrue(preset.note.isNotBlank())
+        }
+    }
 }

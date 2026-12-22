@@ -44,6 +44,36 @@ object GdsColors {
     val BlueBadgeBorder = Color(0xFF2C4578)
     val BlueBadgeText = Color(0xFF93C5FD)
     val FolderAmber = Color(0xFFFBBF24)
+    val StreakAmber = Color(0xFFF59E0B)
+    val StreakGold = Color(0xFFFBBF24)
+    val DownloadBg = Color(0xFF10203A)
+    val ActiveCardBg = Color(0xFF151E30)
+    val ActiveAccountBg = Color(0xFF152033)
+    val LiveKindleBg = Color(0xFF141D2F)
+    val MiniPlayerBg = Color(0xFF141A28)
+    val HeroGradientTop = Color(0xFF192236)
+    val WelcomeIconStart = Color(0xFF1A294B)
+    val WelcomeIconEnd = Color(0xFF3963C8)
+    val FolderTintBg = Color(0xFF282010)
+    val LightButtonBg = Color(0xFFF8FAFC)
+    val LightButtonContent = Color(0xFF0F172A)
+    val OfflineBadgeBg = Color(0xFF0F294A)
+    val OfflineBadgeBorder = Color(0xFF2563EB)
+    val QueueBadgeText = Color(0xFFFDE68A)
+    val QueueBadgeBg = Color(0xFF3B2A09)
+    val QueueBadgeBorder = Color(0xFFB45309)
+    val GoogleRed = Color(0xFFEA4335)
+    val GoogleYellow = Color(0xFFFBBC05)
+    val GoogleGreen = Color(0xFF34A853)
+    val GoogleBlue = Color(0xFF4285F4)
+    val CoverPalettes = listOf(
+        listOf(Color(0xFF1D2B4F), Color(0xFF3963C8)),
+        listOf(Color(0xFF17362D), Color(0xFF1F8A5B)),
+        listOf(Color(0xFF341F48), Color(0xFF7B3FB5)),
+        listOf(Color(0xFF42231B), Color(0xFFB4532A)),
+        listOf(Color(0xFF183344), Color(0xFF217A9B)),
+        listOf(Color(0xFF3B1B2E), Color(0xFFA23363)),
+    )
 }
 
 private val GdsDarkScheme = darkColorScheme(

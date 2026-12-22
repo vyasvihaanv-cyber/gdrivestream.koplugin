@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -179,7 +180,7 @@ fun PlayerScreen(
                 modifier = Modifier
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xFF192236), GdsColors.Card)
+                            listOf(GdsColors.HeroGradientTop, GdsColors.Card)
                         )
                     )
                     .padding(16.dp),
@@ -659,7 +660,7 @@ fun PlayerScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (isCurrent) {
-                                            Icon(Icons.Default.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Default.GraphicEq, contentDescription = "Playing", tint = Color.White, modifier = Modifier.size(16.dp))
                                         } else {
                                             Text("${idx + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GdsColors.TextMuted)
                                         }
@@ -895,7 +896,7 @@ private fun QuickActionPill(
     onClick: () -> Unit,
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.defaultMinSize(minHeight = 48.dp),
         shape = RoundedCornerShape(11.dp),
         color = if (isHighlighted) highlightBg else GdsColors.CardAlt,
         border = BorderStroke(1.dp, if (isHighlighted) highlightBorder else GdsColors.Border),

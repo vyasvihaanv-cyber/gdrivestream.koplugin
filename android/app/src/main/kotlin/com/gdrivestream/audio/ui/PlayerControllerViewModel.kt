@@ -633,6 +633,9 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     SyncEngine.mergeRemoteJson(app.syncState, stateJson)
                     SyncEngine.mergeReadingAndQueue(app.syncState, stateJson)
                 }
+                SyncEngine.mergeListeningStatsFromJson(app.listeningStats, stateJson)?.let {
+                    app.mergeListeningStats(it)
+                }
                 app.persistSyncState()
                 rebuildStateLists()
                 _uiState.update {
@@ -1464,6 +1467,82 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     fun buildEbookHighlightsMarkdown(rec: EbookProgressRecord): String =
         SyncEngine.buildEbookHighlightsMarkdown(rec)
 
+    data class DiagnosticCheck(
+        val label: String,
+        val ok: Boolean,
+        val detail: String,
+    )
+
+    fun runSelfDiagnostics(): Pair<String, List<DiagnosticCheck>> {
+        val creds = app.currentCreds
+        val lan = app.currentLan
+        val off = _uiState.value.offlineState
+        val prefs = _uiState.value.prefs
+        val freeBytes = runCatching { app.filesDir.usableSpace }.getOrDefault(0L)
+        val hasNotifPerm = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                app,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        } else true
+        val enhancerSupported = runCatching {
+            android.media.audiofx.LoudnessEnhancer(0).also { it.release() }
+            true
+        }.getOrElse {
+            // Audio session 0 may fail on some HALs even when real ExoPlayer session works
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+        }
+
+        val checks = listOf(
+            DiagnosticCheck(
+                label = "Cloud Account Credentials",
+                ok = creds?.hasValidAuth() == true,
+                detail = if (creds?.hasValidAuth() == true) {
+                    "${creds.providerDisplayName()} (${creds.authMode}) · Root: ${creds.rootFolderName}"
+                } else "No cloud credentials configured.",
+            ),
+            DiagnosticCheck(
+                label = "Kindle Wi-Fi Companion Link",
+                ok = lan != null,
+                detail = lan?.baseUrl ?: "Not linked on LAN (Cloud AppData sync still works).",
+            ),
+            DiagnosticCheck(
+                label = "Offline Storage & Cache",
+                ok = freeBytes > 50L * 1024L * 1024L,
+                detail = "${off.books.size} offline book(s) (${com.gdrivestream.audio.data.NaturalSort.formatBytes(off.totalStorageBytes)}) · Free: ${com.gdrivestream.audio.data.NaturalSort.formatBytes(freeBytes)}",
+            ),
+            DiagnosticCheck(
+                label = "Media Notification Permission",
+                ok = hasNotifPerm,
+                detail = if (hasNotifPerm) "Granted (lock-screen & widget controls active)" else "Denied — grant notification permission in Android Settings.",
+            ),
+            DiagnosticCheck(
+                label = "Audio Effects (Boost & Silence Skip)",
+                ok = enhancerSupported,
+                detail = "Boost: +${prefs.boostDb}dB · Skip silence: ${if (prefs.skipSilence) "ON" else "OFF"}",
+            ),
+            DiagnosticCheck(
+                label = "Auto Cover Lookup",
+                ok = true,
+                detail = if (prefs.autoFetchCovers) "Enabled (embedded -> folder -> LAN -> iTunes -> Open Library)" else "Local/embedded only",
+            ),
+        )
+        val okCount = checks.count { it.ok }
+        val report = buildString {
+            append("# GDriveStream Android Self-Diagnostics (Redacted)\n")
+            append("Version: ").append(com.gdrivestream.audio.BuildConfig.VERSION_NAME)
+                .append(" (").append(com.gdrivestream.audio.BuildConfig.VERSION_CODE).append(")\n")
+            append("Score: ").append(okCount).append(" / ").append(checks.size).append(" checks ready\n\n")
+            checks.forEach { c ->
+                append(if (c.ok) "- [OK] " else "- [WARN] ")
+                    .append("**").append(c.label).append("** — ")
+                    .append(c.detail).append("\n")
+            }
+            append("\n_No OAuth tokens, API keys, or passwords are included._")
+        }
+        return report to checks
+    }
+
     // ---------------- Sync ----------------
 
     fun syncAll(interactive: Boolean) {
@@ -1479,7 +1558,10 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                     lan = app.currentLan,
                     creds = app.currentCreds,
                     activeKey = _uiState.value.activeKey,
+                    listeningStats = app.listeningStats,
+                    dailyGoalMinutes = app.currentUserPrefs.dailyGoalMinutes,
                 )
+                res.mergedListeningStats?.let { app.mergeListeningStats(it) }
                 app.persistSyncState()
                 _uiState.update { it.copy(lastSyncAtMillis = res.syncedAtMillis, isSyncing = false) }
                 rebuildStateLists()

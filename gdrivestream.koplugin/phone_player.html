@@ -159,6 +159,19 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
 .rd-seg button.active{background:var(--rd-bg);color:var(--rd-fg);box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .rd-toggle{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);font-size:var(--type-label);font-weight:600}
 .rd-toggle input{width:auto;min-height:auto;accent-color:var(--rd-accent)}
+.field-error{display:block;color:#fca5a5;font-size:var(--type-caption);margin-top:4px}
+.badge.warn{background:#261d09;color:#fcd34d;border-color:#5c4312}
+.filter-bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:var(--space-3)}
+.filter-bar .btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.stats-card{background:linear-gradient(135deg,#192136,#161b26);border-color:#2c4272}
+.stat-bars{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;align-items:end;height:94px;margin:var(--space-3) 0 var(--space-1)}
+.stat-bar-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%}
+.stat-bar-fill{width:100%;max-width:30px;border-radius:6px 6px 2px 2px;background:var(--accent);min-height:4px;transition:height var(--motion-base)}
+.hl-card{border:1px solid var(--border);background:var(--card2);border-radius:var(--radius-md);padding:var(--space-3);margin-bottom:var(--space-2)}
+.modal-backdrop{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.68);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:var(--space-4)}
+.modal-dialog{width:min(560px,100%);max-height:84vh;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.modal-dialog header{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border)}
+.modal-dialog .modal-body{padding:var(--space-4);overflow-y:auto;flex:1}
 @media (min-width:900px){.reader-bar{padding-left:var(--space-4);padding-right:var(--space-4)}.reader-foot{padding-left:var(--space-4);padding-right:var(--space-4)}}
 </style>
 </head>
@@ -246,6 +259,10 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
         <button class="btn sm" onclick="cycleSleepTimer()" id="btn_sleep">Sleep: Off</button>
         <button class="btn sm" onclick="toggleMarkFinished()" id="btn_done">Mark Done</button>
       </div>
+      <div class="grid2" style="margin-top:8px">
+        <button class="btn sm" id="btn_offline_book" onclick="toggleCurrentBookOffline()">Save Offline</button>
+        <button class="btn sm" id="btn_player_local" onclick="openLocalMediaPicker()">Open Local / iCloud</button>
+      </div>
     </div>
 
     <div id="sub_lists_card" class="card hidden">
@@ -272,6 +289,16 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
       <button class="btn primary block" onclick="takeOverFromKindle()">Take Over on Phone</button>
     </div>
 
+    <div id="stats_summary_card" class="card stats-card">
+      <div class="row">
+        <div class="col" style="min-width:0;flex:1">
+          <div style="font-weight:700;font-size:.95rem" id="stats_summary_headline">Listening Goal &amp; Streak</div>
+          <div class="small muted" id="stats_summary_text">Today: 0m / 20m · Total: 0m</div>
+        </div>
+        <button class="btn sm" onclick="openStatsModal()">7-Day Stats</button>
+      </div>
+    </div>
+
     <div class="row" style="margin-bottom:10px">
       <h3 style="margin:0">Continue Listening</h3>
       <button class="btn sm" onclick="syncAll(true)">Pull Latest</button>
@@ -281,16 +308,29 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
 
   <!-- TAB: READ -->
   <section id="view_read" class="hidden">
-    <div class="row" style="margin-bottom:10px">
+    <div class="row" style="margin-bottom:10px;flex-wrap:wrap">
       <h3 style="margin:0">Continue Reading</h3>
-      <button class="btn sm" onclick="browseBooks()">Browse Books</button>
+      <div class="chips">
+        <button class="btn sm" onclick="openLocalMediaPicker()">Local / iCloud</button>
+        <button class="btn sm primary" onclick="browseBooks()">Browse Books</button>
+      </div>
+    </div>
+    <div class="filter-bar" id="read_filters" role="group" aria-label="Filter books">
+      <button class="btn sm active" data-read-filter="all" onclick="setReadFilter('all')" aria-pressed="true">All</button>
+      <button class="btn sm" data-read-filter="reading" onclick="setReadFilter('reading')" aria-pressed="false">Reading</button>
+      <button class="btn sm" data-read-filter="queue" onclick="setReadFilter('queue')" aria-pressed="false">Queue</button>
+      <button class="btn sm" data-read-filter="completed" onclick="setReadFilter('completed')" aria-pressed="false">Completed</button>
+      <button class="btn sm" data-read-filter="notes" onclick="setReadFilter('notes')" aria-pressed="false">Notes</button>
     </div>
     <div id="read_recent"></div>
     <div id="read_empty" class="card empty hidden" style="padding:var(--space-5) var(--space-4)">
       <svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></svg>
-      <div class="empty-title">No books in progress</div>
-      <div class="small">Open a book from your cloud library to start reading. Your place syncs across the web reader, your phone and the Kindle.</div>
-      <button class="btn primary" style="margin-top:var(--space-3)" onclick="browseBooks()">Browse Books</button>
+      <div class="empty-title" id="read_empty_title">No books in progress</div>
+      <div class="small" id="read_empty_sub">Open a book from your cloud library or local/iCloud Files to start reading. Your place syncs across devices.</div>
+      <div class="chips" style="margin-top:var(--space-3)">
+        <button class="btn primary" onclick="browseBooks()">Browse Books</button>
+        <button class="btn" onclick="openLocalMediaPicker()">Open Local / iCloud</button>
+      </div>
     </div>
   </section>
 
@@ -335,10 +375,28 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
         <option value="45">45 seconds</option>
         <option value="60">60 seconds</option>
       </select>
+      <label for="pref_daily_goal">Daily Listening Goal</label>
+      <select id="pref_daily_goal" onchange="savePrefs()">
+        <option value="10">10 minutes / day</option>
+        <option value="15">15 minutes / day</option>
+        <option value="20" selected>20 minutes / day</option>
+        <option value="30">30 minutes / day</option>
+        <option value="45">45 minutes / day</option>
+        <option value="60">60 minutes / day</option>
+      </select>
       <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
         <input type="checkbox" id="pref_smart_rewind" checked onchange="savePrefs()" style="width:auto">
         Smart rewind after pauses (&ge; 30s)
       </label>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+        <div class="row">
+          <div class="col" style="min-width:0;flex:1">
+            <strong style="font-size:.9rem">Offline Audiobook Cache</strong>
+            <span class="muted small" id="offline_cache_meta">0 tracks cached locally</span>
+          </div>
+          <button class="btn sm danger" id="btn_clear_offline" onclick="clearAllOfflineAudio()">Clear Cache</button>
+        </div>
+      </div>
     </div>
 
     <div class="card">
@@ -347,9 +405,10 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
 
       <label for="kindle_url_in">Or Enter Kindle Companion URL (on same Wi-Fi)</label>
       <div class="row">
-        <input type="url" id="kindle_url_in" placeholder="http://192.168.1.42:8776/?pin=123456">
+        <input type="url" id="kindle_url_in" placeholder="http://192.168.1.42:8776/?pin=123456" aria-describedby="kindle_url_err" oninput="clearFieldError('kindle_url_in','kindle_url_err')">
         <button class="btn primary sm" onclick="pairFromKindleUrl()">Pair</button>
       </div>
+      <span id="kindle_url_err" class="field-error hidden" role="alert"></span>
 
       <label for="auth_file_in">Or Load <code>gdrivestream_auth.json</code> / <code>client_secret_*.json</code></label>
       <input type="file" id="auth_file_in" accept=".json,application/json" onchange="handleAuthFile(this)">
@@ -360,12 +419,13 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
           <option value="gdrive">Google Drive</option>
           <option value="dropbox">Dropbox</option>
           <option value="onedrive">OneDrive</option>
-          <option value="webdav">WebDAV / Nextcloud</option>
+          <option value="webdav">WebDAV / Nextcloud / Synology / Koofr / pCloud</option>
         </select>
 
         <div id="oauth_pkce_box">
           <label for="cid_in" id="cid_lbl">Google OAuth Client ID</label>
-          <input type="text" id="cid_in" placeholder="xxxx.apps.googleusercontent.com">
+          <input type="text" id="cid_in" placeholder="xxxx.apps.googleusercontent.com" aria-describedby="cid_in_err" oninput="clearFieldError('cid_in','cid_in_err')">
+          <span id="cid_in_err" class="field-error hidden" role="alert"></span>
           <div id="csec_wrap">
             <label for="csec_in">OAuth Client Secret (if any)</label>
             <input type="password" id="csec_in" placeholder="GOCSPX-...">
@@ -375,12 +435,24 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
             <button class="btn sm" onclick="finishPhoneOAuth()">2. Complete Sign-In</button>
           </div>
           <label for="cb_url_in">Redirected URL (if step 1 opened 127.0.0.1 error)</label>
-          <input type="text" id="cb_url_in" placeholder="http://127.0.0.1:1/callback?code=...">
+          <input type="text" id="cb_url_in" placeholder="http://127.0.0.1:1/callback?code=..." aria-describedby="cb_url_err" oninput="clearFieldError('cb_url_in','cb_url_err')">
+          <span id="cb_url_err" class="field-error hidden" role="alert"></span>
         </div>
 
         <div id="webdav_box" class="hidden">
+          <label for="wd_preset_sel">Quick Server Preset</label>
+          <select id="wd_preset_sel" onchange="onWebDavPresetChange()">
+            <option value="">Choose a preset (optional)…</option>
+            <option value="nextcloud">Nextcloud</option>
+            <option value="synology">Synology NAS</option>
+            <option value="koofr">Koofr</option>
+            <option value="pcloud">pCloud</option>
+            <option value="custom">Custom / rclone WebDAV</option>
+          </select>
+          <div id="wd_preset_note" class="small muted" style="margin-top:4px"></div>
           <label for="wd_url_in">WebDAV Server URL</label>
-          <input type="url" id="wd_url_in" placeholder="https://cloud.example.com/remote.php/dav/files/user">
+          <input type="url" id="wd_url_in" placeholder="https://cloud.example.com/remote.php/dav/files/user" aria-describedby="wd_url_err" oninput="clearFieldError('wd_url_in','wd_url_err')">
+          <span id="wd_url_err" class="field-error hidden" role="alert"></span>
           <label for="wd_user_in">Username</label>
           <input type="text" id="wd_user_in" placeholder="username">
           <label for="wd_pass_in">Password / App Password</label>
@@ -392,13 +464,45 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
       </div>
 
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
-        <button class="btn danger sm" onclick="resetPairing()">Clear Phone Credentials</button>
+        <div class="small muted" style="margin-bottom:8px">Apple iCloud Drive has no third-party REST API. Open audiobooks or ebooks stored in iCloud Drive / Files directly via <b>Open Local / iCloud</b>.</div>
+        <div class="grid2">
+          <button class="btn sm" onclick="openLocalMediaPicker()">Open Local / iCloud File</button>
+          <button class="btn danger sm" onclick="resetPairing()">Clear Credentials</button>
+        </div>
       </div>
     </div>
   </section>
   <footer style="text-align:center;margin:12px 0 18px;font-size:.78rem;color:var(--muted)">
     Google Drive Stream &middot; <a href="./privacy.html" style="color:var(--accent)">Privacy Policy</a>
   </footer>
+</div>
+
+<input type="file" id="local_media_in" class="hidden" accept="audio/*,.mp3,.m4b,.m4a,.aac,.ogg,.oga,.opus,.flac,.wav,.epub,.pdf,.mobi,.azw,.azw3,.prc,.fb2,.cbz,.txt,.md,.html,.htm" multiple onchange="handleLocalMediaFiles(this)">
+
+<div id="stats_modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stats_modal_title">
+  <div class="modal-dialog">
+    <header>
+      <strong id="stats_modal_title">Listening Stats &amp; Streak</strong>
+      <button class="btn icon sm" onclick="closeStatsModal()" aria-label="Close stats">✕</button>
+    </header>
+    <div class="modal-body" id="stats_modal_body"></div>
+  </div>
+</div>
+
+<div id="highlights_modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hl_modal_title">
+  <div class="modal-dialog">
+    <header>
+      <strong id="hl_modal_title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Highlights &amp; Notes</strong>
+      <button class="btn icon sm" onclick="closeHighlightsModal()" aria-label="Close highlights">✕</button>
+    </header>
+    <div class="modal-body">
+      <div class="row" style="margin-bottom:var(--space-3)">
+        <input type="text" id="hl_search_in" placeholder="Filter highlights or notes…" oninput="renderHighlightsModalBody()" style="flex:1">
+        <button class="btn primary sm" onclick="exportCurrentBookHighlights()">Export .md</button>
+      </div>
+      <div id="hl_modal_list"></div>
+    </div>
+  </div>
 </div>
 
 <!-- FULL-SCREEN READER -->
@@ -498,12 +602,28 @@ const STORE_STATE = 'gds_phone_state_v1';
 const STORE_PREFS = 'gds_phone_prefs_v1';
 const STORE_READING = 'gds_reading_v1';
 const STORE_READER_PREFS = 'gds_reader_prefs_v1';
+const STORE_STATS = 'gds_listening_stats_v1';
+const WEBDAV_PRESETS = {
+  nextcloud: { label: 'Nextcloud', url: 'https://cloud.example.com/remote.php/dav/files/USERNAME', root: '/', note: 'Use an App Password from Nextcloud Security settings if 2FA is enabled.' },
+  synology: { label: 'Synology NAS', url: 'https://nas.local:5006', root: '/', note: 'Enable the Synology WebDAV Server package on port 5006 (HTTPS) or 5005 (HTTP).' },
+  koofr: { label: 'Koofr', url: 'https://app.koofr.net/dav/Koofr', root: '/', note: 'Generate a dedicated App Password under Koofr Preferences -> Password.' },
+  pcloud: { label: 'pCloud', url: 'https://webdav.pcloud.com', root: '/', note: 'Use https://ewebdav.pcloud.com for EU-region accounts.' },
+  custom: { label: 'Custom / rclone', url: 'https://host.example.com/dav', root: '/', note: 'Apple iCloud Drive has no open API; use Local / iCloud File picker or an rclone WebDAV bridge.' },
+};
 
 let app = {
   creds: null,
   lan: null, // { base, pin }
-  state: { items: {}, bookmarks: {}, finished_audio: {}, active: null },
-  prefs: { skip_seconds: 30, smart_rewind: true },
+  state: { items: {}, bookmarks: {}, finished_audio: {}, reading_queue: {}, reading_books: {}, listening_stats: null, active: null },
+  prefs: { skip_seconds: 30, smart_rewind: true, daily_goal_minutes: 20 },
+  stats: { days: {}, longest_streak: 0 },
+  offlineIds: new Set(),
+  offlineBytes: 0,
+  offlineBusy: false,
+  localBlobs: {},
+  localFiles: {},
+  readFilter: 'all',
+  highlightsModal: null,
   player: {
     key: null, kind: 'file', folder_id: null, title: '',
     tracks: [], index: 0, chapters: [], speed: 1.0,
@@ -514,7 +634,7 @@ let app = {
   covers: {},
   coverMisses: {},
   lib: { stack: [], items: [], searchQuery: '', filter: 'all' },
-  reading: {}, // file id -> { name, ext, size, fraction, cfi, updated_at, engine }
+  reading: {}, // file id -> { name, ext, size, fraction, cfi, updated_at, engine, highlights_count }
   reader: {
     item: null, view: null, engine: null, fraction: 0, cfi: null,
     toc: [], tocItems: [], saveTimer: null, closed: true, remoteDoc: null,
@@ -667,10 +787,115 @@ function saveLocalCreds() {
 }
 function savePrefs() {
   app.prefs.skip_seconds = Number(document.getElementById('pref_skip').value) || 30;
+  const goalEl = document.getElementById('pref_daily_goal');
+  if (goalEl) app.prefs.daily_goal_minutes = Number(goalEl.value) || 20;
   app.prefs.smart_rewind = !!document.getElementById('pref_smart_rewind').checked;
   try { localStorage.setItem(STORE_PREFS, JSON.stringify(app.prefs)); } catch (_) {}
   document.getElementById('btn_back').textContent = '-' + app.prefs.skip_seconds + 's';
   document.getElementById('btn_fwd').textContent = '+' + app.prefs.skip_seconds + 's';
+  renderStatsSummary();
+}
+
+function setFieldError(inputId, errId, msg) {
+  const inp = document.getElementById(inputId);
+  const err = document.getElementById(errId);
+  if (inp) inp.setAttribute('aria-invalid', 'true');
+  if (err) {
+    err.textContent = msg || 'Invalid value';
+    err.classList.remove('hidden');
+  }
+}
+
+function clearFieldError(inputId, errId) {
+  const inp = document.getElementById(inputId);
+  const err = document.getElementById(errId);
+  if (inp) inp.removeAttribute('aria-invalid');
+  if (err) {
+    err.textContent = '';
+    err.classList.add('hidden');
+  }
+}
+
+function localDateKey(d) {
+  const dt = d || new Date();
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + day;
+}
+
+function saveStats() {
+  app.state.listening_stats = Object.assign({ days: {}, longest_streak: 0 }, app.stats, {
+    daily_goal_minutes: Number(app.prefs.daily_goal_minutes) || 20,
+  });
+  try { localStorage.setItem(STORE_STATS, JSON.stringify(app.stats)); } catch (_) {}
+}
+
+function recordListeningSeconds(sec) {
+  const add = Math.floor(Number(sec) || 0);
+  if (add <= 0) return;
+  const key = localDateKey();
+  if (!app.stats.days || typeof app.stats.days !== 'object') app.stats.days = {};
+  app.stats.days[key] = (Number(app.stats.days[key]) || 0) + add;
+  const curStreak = statsSummary().streak;
+  if (curStreak > (Number(app.stats.longest_streak) || 0)) app.stats.longest_streak = curStreak;
+  saveStats();
+  renderStatsSummary();
+}
+
+function mergeListeningStats(remote) {
+  if (!remote || typeof remote !== 'object') return;
+  if (!app.stats.days || typeof app.stats.days !== 'object') app.stats.days = {};
+  if (app.stats.daily_seconds && typeof app.stats.daily_seconds === 'object') {
+    for (const [d, val] of Object.entries(app.stats.daily_seconds)) {
+      const n = Math.max(0, Math.floor(Number(val) || 0));
+      if (n > (Number(app.stats.days[d]) || 0)) app.stats.days[d] = n;
+    }
+    delete app.stats.daily_seconds;
+  }
+  const rDays = remote.days || remote.daily_seconds || {};
+  for (const [day, val] of Object.entries(rDays)) {
+    const num = Math.max(0, Math.floor(Number(val) || 0));
+    const cur = Math.max(0, Math.floor(Number(app.stats.days[day]) || 0));
+    if (num > cur) app.stats.days[day] = num;
+  }
+  const rStreak = Math.max(0, Math.floor(Number(remote.longest_streak) || 0));
+  if (rStreak > (Number(app.stats.longest_streak) || 0)) app.stats.longest_streak = rStreak;
+  saveStats();
+  renderStatsSummary();
+}
+
+function statsSummary() {
+  const daily = (app.stats && (app.stats.days || app.stats.daily_seconds)) || {};
+  const goalMin = Math.max(1, Number(app.prefs.daily_goal_minutes) || 20);
+  const streakFloor = 60;
+  const todaySec = Number(daily[localDateKey()]) || 0;
+  let streak = 0;
+  const d0 = new Date();
+  const startOffset = todaySec >= streakFloor ? 0 : 1;
+  for (let i = startOffset; i < 365; i++) {
+    const dt = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() - i);
+    if ((Number(daily[localDateKey(dt)]) || 0) >= streakFloor) streak++;
+    else break;
+  }
+  let totalSec = 0;
+  for (const v of Object.values(daily)) totalSec += Math.max(0, Math.floor(Number(v) || 0));
+  return {
+    todayMin: Math.floor(todaySec / 60),
+    goalMin,
+    totalMin: Math.floor(totalSec / 60),
+    streak,
+    todaySec,
+  };
+}
+
+function renderStatsSummary() {
+  const h = document.getElementById('stats_summary_headline');
+  const txt = document.getElementById('stats_summary_text');
+  if (!h || !txt) return;
+  const s = statsSummary();
+  h.textContent = s.streak > 0 ? ('🔥 ' + s.streak + '-day streak · Listening Stats') : 'Listening Goal & Streak';
+  txt.textContent = 'Today: ' + s.todayMin + 'm / ' + s.goalMin + 'm · Total: ' + s.totalMin + 'm';
 }
 
 function b64UrlDecodeUtf8(str) {
@@ -680,6 +905,59 @@ function b64UrlDecodeUtf8(str) {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new TextDecoder().decode(bytes);
+}
+
+async function swCall(msg, timeoutMs = 120000) {
+  if (!('serviceWorker' in navigator)) throw new Error('Service Worker unsupported');
+  const reg = await navigator.serviceWorker.ready;
+  const sw = navigator.serviceWorker.controller || reg.active;
+  if (!sw) throw new Error('Service Worker not active yet');
+  return new Promise((resolve, reject) => {
+    const ch = new MessageChannel();
+    const timer = setTimeout(() => reject(new Error('SW timeout')), timeoutMs);
+    ch.port1.onmessage = (ev) => {
+      clearTimeout(timer);
+      const d = ev.data || {};
+      if (d.ok === false) reject(new Error(d.error || 'SW cache operation failed'));
+      else resolve(d);
+    };
+    sw.postMessage(msg, [ch.port2]);
+  });
+}
+
+async function refreshOfflineStatus() {
+  const meta = document.getElementById('offline_cache_meta');
+  if ('serviceWorker' in navigator) {
+    try {
+      const res = await swCall({ type: 'LIST_OFFLINE_TRACKS' }, 8000);
+      app.offlineIds = new Set(res.ids || []);
+      app.offlineBytes = Number(res.totalBytes) || 0;
+    } catch (_) {}
+  }
+  if (meta) {
+    meta.textContent = app.offlineIds.size
+      ? (app.offlineIds.size + ' track(s) cached (' + fmtBytes(app.offlineBytes) + ')')
+      : '0 tracks cached locally';
+  }
+  renderOfflineButton();
+}
+
+function renderOfflineButton() {
+  const btn = document.getElementById('btn_offline_book');
+  if (!btn) return;
+  const tracks = app.player.tracks || [];
+  if (!tracks.length) { btn.textContent = 'Save Offline'; btn.disabled = true; return; }
+  const allLocal = tracks.every((t) => !!app.localBlobs[t.id]);
+  if (allLocal) {
+    btn.textContent = 'Local File';
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = !!app.offlineBusy;
+  if (app.offlineBusy) return;
+  const allCached = tracks.every((t) => app.offlineIds.has(t.id));
+  const someCached = tracks.some((t) => app.offlineIds.has(t.id));
+  btn.textContent = allCached ? 'Offline Saved ✓' : (someCached ? 'Finish Offline Save' : 'Save Offline');
 }
 
 async function pushCredsToSW() {
@@ -694,7 +972,7 @@ async function pushCredsToSW() {
 function initServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   if (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
-  navigator.serviceWorker.register('./sw.js').then(() => pushCredsToSW()).catch(() => {});
+  navigator.serviceWorker.register('./sw.js').then(() => pushCredsToSW()).then(() => refreshOfflineStatus()).catch(() => {});
   navigator.serviceWorker.addEventListener('message', (ev) => {
     if (ev.data && ev.data.type === 'TOKEN_REFRESHED' && app.creds) {
       app.creds.access_token = ev.data.access_token;
@@ -1217,7 +1495,77 @@ function mergeRemoteState(remote) {
   for (const [id, ts] of Object.entries(rFin)) {
     if (ts && !app.state.finished_audio[id]) app.state.finished_audio[id] = Number(ts) || Math.floor(Date.now() / 1000);
   }
+  if (!app.state.reading_queue) app.state.reading_queue = {};
+  const rQueue = remote.reading_queue || {};
+  for (const [k, q] of Object.entries(rQueue)) {
+    if (!q || typeof q !== 'object') continue;
+    const locQ = app.state.reading_queue[k];
+    const rTs = Number(q.updated_at || q.added_at || 0);
+    const lTs = locQ ? Number(locQ.updated_at || locQ.added_at || 0) : -1;
+    const isQueued = q.queued !== undefined ? !!q.queued : !q.removed;
+    if (!locQ || rTs >= lTs) {
+      app.state.reading_queue[k] = Object.assign({}, q, {
+        id: q.id || q.key || k,
+        key: q.key || q.id || k,
+        queued: isQueued,
+        removed: !isQueued,
+      });
+    }
+  }
+  if (!app.state.reading_books) app.state.reading_books = {};
+  const rBooks = remote.reading_books || remote.books || {};
+  let readingChanged = false;
+  for (const [k, rb] of Object.entries(rBooks)) {
+    if (!rb || typeof rb !== 'object') continue;
+    const fid = rb.file_id || rb.id || k;
+    const rTs = Number(rb.updated_at || 0);
+    const curBook = app.state.reading_books[fid];
+    if (!curBook || rTs > Number(curBook.updated_at || 0)) {
+      app.state.reading_books[fid] = Object.assign({}, rb, { file_id: fid });
+    }
+    const locRd = app.reading[fid];
+    if (!locRd || rTs > Number(locRd.updated_at || 0)) {
+      app.reading[fid] = {
+        id: fid,
+        name: rb.file_name || rb.name || (locRd && locRd.name) || 'Book',
+        ext: rb.ext || (locRd && locRd.ext) || '',
+        size: Number(rb.size || (locRd && locRd.size) || 0),
+        fraction: clamp01(rb.fraction !== undefined ? rb.fraction : rb.reader_fraction),
+        cfi: rb.cfi || rb.reader_cfi || null,
+        updated_at: rTs,
+        engine: rb.engine || rb.reader_engine || 'foliate',
+        highlights_count: Number(rb.highlights_count) || (locRd && locRd.highlights_count) || 0,
+      };
+      readingChanged = true;
+    } else if (rb.highlights_count && !locRd.highlights_count) {
+      locRd.highlights_count = Number(rb.highlights_count) || 0;
+      readingChanged = true;
+    }
+  }
+  if (readingChanged) persistReading();
+  if (remote.listening_stats) mergeListeningStats(remote.listening_stats);
   saveLocalState();
+}
+
+function buildReadingBooksPayload() {
+  const out = Object.assign({}, app.state.reading_books || {});
+  for (const [id, r] of Object.entries(app.reading || {})) {
+    if (!r || !r.id || r.local_only) continue;
+    const prev = out[id];
+    const rTs = Number(r.updated_at || 0);
+    if (!prev || rTs >= Number(prev.updated_at || 0)) {
+      out[id] = {
+        file_id: id,
+        file_name: r.name || 'Book',
+        ext: r.ext || itemExt(r),
+        fraction: clamp01(r.fraction),
+        updated_at: rTs,
+        highlights_count: Number(r.highlights_count || 0),
+        device: 'phone',
+      };
+    }
+  }
+  return out;
 }
 
 function snapshotCurrentPlayback() {
@@ -1257,6 +1605,11 @@ async function syncAll(interactive) {
     items: app.state.items || {},
     bookmarks: app.state.bookmarks || {},
     finished_audio: app.state.finished_audio || {},
+    reading_queue: app.state.reading_queue || {},
+    reading_books: buildReadingBooksPayload(),
+    listening_stats: Object.assign({ days: {}, longest_streak: 0 }, app.stats, {
+      daily_goal_minutes: Number(app.prefs.daily_goal_minutes) || 20,
+    }),
   };
   let via = [];
   const canCloudSync = app.creds && app.creds.sync_progress_to_drive !== false
@@ -1276,13 +1629,24 @@ async function syncAll(interactive) {
     } else if (canCloudSync) {
       const remoteIdx = await readAppDataJson('gdrivestream_audio_index.json');
       if (remoteIdx) mergeRemoteState(remoteIdx);
+      const remoteReadIdx = await readAppDataJson('gdrivestream_reading_index.json').catch(() => null);
+      if (remoteReadIdx) mergeRemoteState({ reading_books: remoteReadIdx.books || remoteReadIdx.reading_books, reading_queue: remoteReadIdx.reading_queue });
+      const nowSec = Math.floor(Date.now() / 1000);
+      const mergedBooks = buildReadingBooksPayload();
       const merged = {
-        updated_at: Math.floor(Date.now() / 1000),
+        updated_at: nowSec,
         items: app.state.items,
         bookmarks: app.state.bookmarks,
         finished_audio: app.state.finished_audio,
+        reading_queue: app.state.reading_queue || {},
+        listening_stats: app.stats,
       };
       await writeAppDataJson('gdrivestream_audio_index.json', merged);
+      await writeAppDataJson('gdrivestream_reading_index.json', {
+        updated_at: nowSec,
+        books: mergedBooks,
+        reading_queue: app.state.reading_queue || {},
+      }).catch(() => {});
       if (app.player.key && app.state.items[app.player.key]) {
         const single = Object.assign({}, app.state.items[app.player.key], {
           bookmarks: app.state.bookmarks[app.player.key] || undefined,
@@ -1295,7 +1659,9 @@ async function syncAll(interactive) {
     app.player.lastSyncAt = Date.now();
     app.player.dirty = false;
     updateConnectionPill();
+    renderStatsSummary();
     renderRecent();
+    renderReadView();
     renderPlayerUI();
     if (interactive) notify('Synced cleanly via ' + (via.join(' & ') || 'Local') + '.');
   } catch (e) {
@@ -1323,7 +1689,28 @@ async function fetchLatestForAudiobook(key) {
 
 // ---------------- Audio Playback ----------------
 
-async function resolveAudioUrl(track) {
+async function ensureSwActive() {
+  if (!('serviceWorker' in navigator)) return false;
+  await navigator.serviceWorker.ready;
+  await pushCredsToSW();
+  if (!navigator.serviceWorker.controller) {
+    await new Promise((res) => {
+      const t = setTimeout(res, 1200);
+      navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(t); res(); }, { once: true });
+    });
+  }
+  return true;
+}
+
+async function resolveAudioUrl(track, skipOffline) {
+  if (track && app.localBlobs && app.localBlobs[track.id]) {
+    return app.localBlobs[track.id];
+  }
+  if (!skipOffline && track && (app.offlineIds.has(track.id) || !navigator.onLine) && 'serviceWorker' in navigator) {
+    if (await ensureSwActive()) {
+      return './gdrive-stream/' + encodeURIComponent(track.id) + '/' + encodeURIComponent(track.name || 'audio.mp3');
+    }
+  }
   if (app.lan) {
     return app.lan.base + '/stream?id=' + encodeURIComponent(track.id) + '&pin=' + encodeURIComponent(app.lan.pin);
   }
@@ -1342,17 +1729,72 @@ async function resolveAudioUrl(track) {
     if (meta && meta['@microsoft.graph.downloadUrl']) return meta['@microsoft.graph.downloadUrl'];
   }
   if ('serviceWorker' in navigator) {
-    await navigator.serviceWorker.ready;
-    await pushCredsToSW();
-    if (!navigator.serviceWorker.controller) {
-      await new Promise((res) => {
-        const t = setTimeout(res, 1200);
-        navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(t); res(); }, { once: true });
-      });
-    }
+    await ensureSwActive();
     return './gdrive-stream/' + encodeURIComponent(track.id) + '/' + encodeURIComponent(track.name || 'audio.mp3');
   }
   throw new Error('Open the Hosted PWA or Kindle Wi-Fi URL so authenticated streaming headers can be attached.');
+}
+
+async function toggleCurrentBookOffline() {
+  const tracks = app.player.tracks || [];
+  if (!tracks.length) return;
+  if (!('serviceWorker' in navigator)) {
+    notify('Offline Service Worker caching is unavailable on plain HTTP URLs.', true);
+    return;
+  }
+  const btn = document.getElementById('btn_offline_book');
+  const allCached = tracks.every((t) => app.offlineIds.has(t.id));
+  app.offlineBusy = true;
+  if (btn) btn.disabled = true;
+  try {
+    await ensureSwActive();
+    if (allCached) {
+      for (const tr of tracks) {
+        await swCall({ type: 'REMOVE_OFFLINE_TRACK', fileId: tr.id });
+        app.offlineIds.delete(tr.id);
+      }
+      notify('Removed audiobook from offline cache.');
+    } else {
+      const prov = activeProvider();
+      for (let i = 0; i < tracks.length; i++) {
+        const tr = tracks[i];
+        if (app.offlineIds.has(tr.id)) continue;
+        if (btn) btn.textContent = 'Saving ' + (i + 1) + '/' + tracks.length + '…';
+        let directUrl = null;
+        if (app.lan || prov === 'dropbox' || prov === 'onedrive') {
+          directUrl = await resolveAudioUrl(tr, true);
+        }
+        await swCall({
+          type: 'CACHE_OFFLINE_TRACK',
+          fileId: tr.id,
+          directUrl,
+          mimeType: tr.mimeType || 'audio/mpeg',
+          creds: app.creds,
+        });
+        app.offlineIds.add(tr.id);
+      }
+      notify('Saved ' + tracks.length + ' track(s) for offline playback!');
+    }
+  } catch (e) {
+    notify('Offline cache note: ' + e.message, true);
+  } finally {
+    app.offlineBusy = false;
+    await refreshOfflineStatus();
+    renderSubLists();
+  }
+}
+
+async function clearAllOfflineAudio() {
+  try {
+    await swCall({ type: 'CLEAR_OFFLINE_AUDIO' });
+    app.offlineIds = new Set();
+    app.offlineBytes = 0;
+    await refreshOfflineStatus();
+    renderSubLists();
+    notify('Cleared offline audiobook cache.');
+  } catch (e) {
+    notify('Could not clear cache: ' + e.message, true);
+  }
 }
 
 // ---------------- Book download (reader) ----------------
@@ -1404,6 +1846,10 @@ async function resolveFileRequest(item) {
 }
 
 async function fetchBookFile(item, onProgress, signal) {
+  if (item && app.localFiles && app.localFiles[item.id]) {
+    if (onProgress) onProgress(1);
+    return app.localFiles[item.id];
+  }
   const req = await resolveFileRequest(item);
   const doFetch = (force) => {
     if (!req.drive) return fetch(req.url, { headers: req.headers, signal });
@@ -1712,6 +2158,23 @@ function updateMediaSession() {
 }
 
 audioEl.addEventListener('timeupdate', () => {
+  const nowMs = Date.now();
+  if (!audioEl.paused && app.player._statLastMs) {
+    const dt = (nowMs - app.player._statLastMs) / 1000;
+    if (dt >= 1 && dt <= 10) {
+      app.player._statAcc = (app.player._statAcc || 0) + dt;
+      app.player._statLastMs = nowMs;
+      if (app.player._statAcc >= 5) {
+        const whole = Math.floor(app.player._statAcc);
+        app.player._statAcc -= whole;
+        recordListeningSeconds(whole);
+      }
+    } else if (dt > 10) {
+      app.player._statLastMs = nowMs;
+    }
+  } else if (!audioEl.paused) {
+    app.player._statLastMs = nowMs;
+  }
   if (app.player.sleepEndOfChapter && (app.player.chapters || []).length) {
     const curCh = currentChapterIdxAt(audioEl.currentTime || 0);
     if (app.player.sleepChapterAnchor >= 0 && curCh > app.player.sleepChapterAnchor) {
@@ -1729,8 +2192,18 @@ audioEl.addEventListener('timeupdate', () => {
     snapshotCurrentPlayback();
   }
 });
-audioEl.addEventListener('play', () => { renderPlayerUI(); updateMediaSession(); });
+audioEl.addEventListener('play', () => {
+  app.player._statLastMs = Date.now();
+  renderPlayerUI();
+  updateMediaSession();
+});
 audioEl.addEventListener('pause', () => {
+  if (app.player._statAcc >= 1) {
+    const whole = Math.floor(app.player._statAcc);
+    app.player._statAcc -= whole;
+    recordListeningSeconds(whole);
+  }
+  app.player._statLastMs = 0;
   app.player.pausedAt = Date.now();
   renderPlayerUI();
   snapshotCurrentPlayback();
@@ -1746,6 +2219,12 @@ audioEl.addEventListener('seeked', () => {
   syncAll(false);
 });
 audioEl.addEventListener('ended', () => {
+  if (app.player._statAcc >= 1) {
+    const whole = Math.floor(app.player._statAcc);
+    app.player._statAcc -= whole;
+    recordListeningSeconds(whole);
+  }
+  app.player._statLastMs = 0;
   const tr = app.player.tracks[app.player.index];
   if (tr) app.state.finished_audio[tr.id] = Math.floor(Date.now() / 1000);
   if (app.player.sleepEndOfTrack || app.player.sleepEndOfChapter) {
@@ -1828,6 +2307,7 @@ function renderPlayerUI() {
   const isDone = !!app.state.finished_audio[p.key];
   document.getElementById('np_done_badge').classList.toggle('hidden', !isDone);
   document.getElementById('btn_done').textContent = isDone ? 'Unmark Done' : 'Mark Done';
+  renderOfflineButton();
 
   const cur = audioEl.currentTime || 0;
   const dur = audioEl.duration || 0;
@@ -1872,26 +2352,58 @@ function renderSubLists() {
 
   document.getElementById('panel_tracks').innerHTML = p.tracks.map((t, i) => {
     const done = !!app.state.finished_audio[t.id];
-    return '<div class="list-item ' + (i === p.index ? 'active' : '') + '" onclick="loadTrackAtIndex(' + i + ',0,true)">'
+    const cached = app.offlineIds.has(t.id);
+    return '<div class="list-item ' + (i === p.index ? 'active' : '') + '" role="button" tabindex="0" data-track-idx="' + i + '">'
       + '<div style="min-width:0;flex:1"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (i + 1) + '. ' + esc(t.name) + '</div>'
       + '<div class="small muted">' + (t.size ? fmtBytes(t.size) : '') + '</div></div>'
-      + (done ? '<span class="badge done">Done +</span>' : '') + '</div>';
+      + '<div style="display:flex;gap:4px;align-items:center">'
+      + (cached ? '<span class="badge dev">Offline ✓</span>' : '')
+      + (done ? '<span class="badge done">Done +</span>' : '') + '</div></div>';
   }).join('') || '<div class="muted small">No tracks</div>';
 
   document.getElementById('panel_chapters').innerHTML = p.chapters.map((c, i) =>
-    '<div class="list-item" onclick="audioEl.currentTime=' + (Number(c.start) || 0) + ';audioEl.play().catch(()=>{})">'
+    '<div class="list-item" role="button" tabindex="0" data-ch-start="' + (Number(c.start) || 0) + '">'
     + '<span>' + (i + 1) + '. ' + esc(c.title || 'Chapter ' + (i + 1)) + '</span>'
     + '<span class="badge">' + fmtClock(c.start) + '</span></div>'
   ).join('') || '<div class="muted small">No embedded chapters detected for this track.</div>';
 
   document.getElementById('panel_bookmarks').innerHTML = bms.slice().reverse().map((bm, revIdx) => {
     const realIdx = bms.length - 1 - revIdx;
-    return '<div class="list-item" onclick="jumpBookmark(' + realIdx + ')">'
+    return '<div class="list-item" role="button" tabindex="0" data-bm-idx="' + realIdx + '">'
       + '<div style="min-width:0;flex:1"><div style="font-weight:600">' + esc(bm.name || bm.track_name || 'Bookmark') + '</div>'
       + '<div class="small muted">' + (p.tracks.length > 1 ? ('Track ' + (bm.track_index || 1) + ' · ') : '') + fmtClock(bm.pos_seconds) + '</div></div>'
-      + '<button class="btn sm danger" onclick="event.stopPropagation();deleteBookmark(' + realIdx + ')">Del</button></div>';
+      + '<button class="btn sm danger" data-bm-del="' + realIdx + '" aria-label="Delete bookmark">Del</button></div>';
   }).join('') || '<div class="muted small">No bookmarks yet. Tap + Bookmark while listening.</div>';
 }
+
+(function bindSubListPanels() {
+  const onEvt = (hostId, attr, fn) => {
+    const el = document.getElementById(hostId);
+    if (!el) return;
+    const handle = (e) => {
+      if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+      const delBtn = e.target.closest('[data-bm-del]');
+      if (delBtn) {
+        if (e.type === 'keydown') e.preventDefault();
+        e.stopPropagation();
+        deleteBookmark(Number(delBtn.getAttribute('data-bm-del')));
+        return;
+      }
+      const row = e.target.closest('[' + attr + ']');
+      if (!row) return;
+      if (e.type === 'keydown') e.preventDefault();
+      fn(row.getAttribute(attr));
+    };
+    el.addEventListener('click', handle);
+    el.addEventListener('keydown', handle);
+  };
+  onEvt('panel_tracks', 'data-track-idx', (v) => loadTrackAtIndex(Number(v), 0, true));
+  onEvt('panel_chapters', 'data-ch-start', (v) => {
+    audioEl.currentTime = Number(v) || 0;
+    audioEl.play().catch(() => {});
+  });
+  onEvt('panel_bookmarks', 'data-bm-idx', (v) => jumpBookmark(Number(v)));
+})();
 
 function jumpBookmark(idx) {
   const list = app.state.bookmarks[app.player.key] || [];
@@ -1929,6 +2441,7 @@ function timeAgo(epochSeconds) {
 }
 
 function renderRecent() {
+  renderStatsSummary();
   const act = app.state.active;
   const klCard = document.getElementById('kindle_live_card');
   if (act && act.tracks && act.tracks.length) {
@@ -2084,7 +2597,7 @@ function renderLibrary() {
       : book
         ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true" style="flex-shrink:0;opacity:.7"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></svg>'
         : '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true" style="flex-shrink:0;opacity:.7"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>';
-    return '<div class="list-item" role="button" tabindex="0" onclick="libTap(' + idx + ')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();libTap(' + idx + ')}">'
+    return '<div class="list-item" role="button" tabindex="0" data-lib-idx="' + idx + '">'
       + icon
       + '<div style="min-width:0;flex:1"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(it.name) + '</div>'
       + '<div class="small muted">' + esc(sub) + '</div></div>'
@@ -2096,6 +2609,20 @@ function renderLibrary() {
       + '<div class="small">' + (app.lib.filter === 'books' ? 'This folder has no EPUB, PDF, MOBI, FB2, CBZ, TXT or HTML files. Try another folder or search.' : 'This folder has no supported files. Try another folder or search.') + '</div></div>');
   libSyncFilterButtons();
 }
+
+(function bindLibraryList() {
+  const host = document.getElementById('lib_items');
+  if (!host) return;
+  const open = (e) => {
+    const row = e.target.closest('[data-lib-idx]');
+    if (!row) return;
+    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.type === 'keydown') e.preventDefault();
+    libTap(Number(row.getAttribute('data-lib-idx')));
+  };
+  host.addEventListener('click', open);
+  host.addEventListener('keydown', open);
+})();
 
 function libTap(filteredIdx) {
   const shown = visibleLibItems();
@@ -2223,10 +2750,12 @@ async function loadReadingFor(item) {
     engine: local.engine || '',
   } : null;
   let remoteSnap = null;
-  try {
-    const raw = await readAppDataJson('gdrivestream_progress_' + safeReadingKey(item.id) + '.json');
-    remoteSnap = normalizeProgressSnapshot(raw, item.id);
-  } catch (_) {}
+  if (!item.local_only) {
+    try {
+      const raw = await readAppDataJson('gdrivestream_progress_' + safeReadingKey(item.id) + '.json');
+      remoteSnap = normalizeProgressSnapshot(raw, item.id);
+    } catch (_) {}
+  }
   let best = localSnap;
   if (remoteSnap && (!best || remoteSnap.updated_at > best.updated_at)) best = remoteSnap;
   if (!best) best = { name: item.name, fraction: 0, cfi: null, updated_at: 0, doc_state: null, engine: '' };
@@ -2282,10 +2811,12 @@ function saveReadingProgress(push) {
     id: r.item.id, name: r.item.name, ext: itemExt(r.item), size: Number(r.item.size) || 0,
     fraction: clamp01(r.fraction), cfi: r.cfi || null,
     updated_at: Math.floor(Date.now() / 1000), engine: r.engine || 'foliate',
+    local_only: !!(r.item.local_only || (app.reading[r.item.id] && app.reading[r.item.id].local_only)),
+    highlights_count: Number((app.reading[r.item.id] && app.reading[r.item.id].highlights_count) || 0),
   };
   app.reading[r.item.id] = rec;
   persistReading();
-  if (push) {
+  if (push && !rec.local_only) {
     const snap = buildReadingSnapshot(rec, true);
     pushReadingSnapshot(snap, true).catch(() => {});
   }
@@ -2309,27 +2840,141 @@ function updateReaderProgressUi(frac) {
   if (bar) bar.style.width = (frac * 100).toFixed(2) + '%';
 }
 
+function setReadFilter(f) {
+  app.readFilter = f || 'all';
+  renderReadView();
+}
+
+function isQueueItemActive(q) {
+  if (!q || typeof q !== 'object') return false;
+  return q.queued !== undefined ? !!q.queued : !q.removed;
+}
+
+function toggleReadingQueue(id, title, kind, ext) {
+  if (!id) return;
+  if (!app.state.reading_queue) app.state.reading_queue = {};
+  const prev = app.state.reading_queue[id];
+  const willRemove = isQueueItemActive(prev);
+  const nowSec = Math.floor(Date.now() / 1000);
+  app.state.reading_queue[id] = {
+    id,
+    key: id,
+    title: title || (prev && prev.title) || 'Book',
+    kind: kind || (prev && prev.kind) || 'ebook',
+    ext: ext || (prev && prev.ext) || '',
+    queued: !willRemove,
+    added_at: willRemove ? (prev && prev.added_at) || nowSec : nowSec,
+    updated_at: nowSec,
+    removed: willRemove,
+    device: 'phone',
+  };
+  saveLocalState();
+  renderReadView();
+  syncAll(false);
+  notify(willRemove ? 'Removed from Reading Queue' : ('Added "' + (title || 'Book') + '" to Reading Queue'));
+}
+
 function renderReadView() {
-  const list = Object.values(app.reading || {}).filter((r) => r && r.id).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+  document.querySelectorAll('#read_filters [data-read-filter]').forEach((b) => {
+    const on = b.getAttribute('data-read-filter') === (app.readFilter || 'all');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+
+  const byId = {};
+  for (const r of Object.values(app.reading || {})) {
+    if (r && r.id) byId[r.id] = Object.assign({}, r);
+  }
+  const rq = app.state.reading_queue || {};
+  for (const [qid, q] of Object.entries(rq)) {
+    if (isQueueItemActive(q) && (!q.kind || q.kind === 'ebook') && !byId[qid]) {
+      byId[qid] = {
+        id: qid,
+        name: q.title || 'Queued Book',
+        ext: q.ext || '',
+        size: 0,
+        fraction: 0,
+        updated_at: Number(q.updated_at || q.added_at || 0),
+        highlights_count: 0,
+      };
+    }
+  }
+  let list = Object.values(byId).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+  const rf = app.readFilter || 'all';
+  if (rf === 'reading') {
+    list = list.filter((r) => { const f = clamp01(r.fraction); return f > 0 && f < 0.995; });
+  } else if (rf === 'queue') {
+    list = list.filter((r) => isQueueItemActive(rq[r.id]));
+  } else if (rf === 'completed') {
+    list = list.filter((r) => clamp01(r.fraction) >= 0.995);
+  } else if (rf === 'notes') {
+    list = list.filter((r) => (Number(r.highlights_count) || 0) > 0);
+  }
+
   app.readViewList = list;
   const empty = document.getElementById('read_empty');
   const host = document.getElementById('read_recent');
   if (!host) return;
   empty.classList.toggle('hidden', list.length > 0);
+  if (!list.length) {
+    const et = document.getElementById('read_empty_title');
+    const es = document.getElementById('read_empty_sub');
+    if (et && es) {
+      if (rf === 'queue') { et.textContent = 'Reading Queue is empty'; es.textContent = 'Tap ☆ on any book in your library or shelf to queue it next.'; }
+      else if (rf === 'completed') { et.textContent = 'No completed books yet'; es.textContent = 'Books finished on KOReader or Web Reader appear here.'; }
+      else if (rf === 'notes') { et.textContent = 'No books with highlights yet'; es.textContent = 'Highlights saved on KOReader sync here for viewing & Markdown export.'; }
+      else { et.textContent = 'No books in progress'; es.textContent = 'Open a book from your cloud library or local/iCloud Files to start reading. Your place syncs across devices.'; }
+    }
+  }
   host.innerHTML = list.map((r, idx) => {
     const frac = clamp01(r.fraction);
     const ext = String(r.ext || '').toUpperCase();
     const done = frac >= 0.995;
-    return '<div class="list-item" role="button" tabindex="0" onclick="openReadIndex(' + idx + ')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openReadIndex(' + idx + ')}">'
+    const isQueued = isQueueItemActive(rq[r.id]);
+    const hlCount = Number(r.highlights_count) || 0;
+    return '<div class="list-item" role="button" tabindex="0" data-read-idx="' + idx + '">'
       + '<div style="min-width:0;flex:1">'
       + '<div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.name || 'Book') + '</div>'
-      + '<div class="small muted">' + (ext ? ext + ' · ' : '') + (done ? 'Finished' : Math.round(frac * 100) + '% read') + '</div>'
+      + '<div class="small muted">' + (ext ? ext + ' · ' : '') + (done ? 'Finished' : Math.round(frac * 100) + '% read') + (r.local_only ? ' · Local' : '') + '</div>'
       + '<div style="height:4px;border-radius:99px;background:var(--card2);margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:' + (frac * 100).toFixed(1) + '%;background:var(--accent)"></i></div>'
       + '</div>'
-      + '<span class="badge ' + (done ? 'done' : 'dev') + '">' + (done ? 'Done' : 'Continue') + '</span>'
-      + '</div>';
+      + '<div style="display:flex;gap:4px;align-items:center">'
+      + (hlCount > 0 || !r.local_only ? '<button class="btn sm" data-hl-idx="' + idx + '" aria-label="View highlights and notes">Notes' + (hlCount > 0 ? ' (' + hlCount + ')' : '') + '</button>' : '')
+      + '<button class="btn icon sm" data-queue-idx="' + idx + '" aria-label="' + (isQueued ? 'Remove from queue' : 'Add to queue') + '" title="' + (isQueued ? 'In Queue' : 'Add to Queue') + '">' + (isQueued ? '★' : '☆') + '</button>'
+      + '<span class="badge ' + (done ? 'done' : 'dev') + '">' + (done ? 'Done' : 'Open') + '</span>'
+      + '</div></div>';
   }).join('');
 }
+
+(function bindReadList() {
+  const host = document.getElementById('read_recent');
+  if (!host) return;
+  const onEvt = (e) => {
+    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+    const qBtn = e.target.closest('[data-queue-idx]');
+    if (qBtn) {
+      if (e.type === 'keydown') e.preventDefault();
+      e.stopPropagation();
+      const rec = (app.readViewList || [])[Number(qBtn.getAttribute('data-queue-idx'))];
+      if (rec) toggleReadingQueue(rec.id, rec.name, 'ebook', rec.ext);
+      return;
+    }
+    const hlBtn = e.target.closest('[data-hl-idx]');
+    if (hlBtn) {
+      if (e.type === 'keydown') e.preventDefault();
+      e.stopPropagation();
+      const rec = (app.readViewList || [])[Number(hlBtn.getAttribute('data-hl-idx'))];
+      if (rec) openBookHighlights(rec);
+      return;
+    }
+    const row = e.target.closest('[data-read-idx]');
+    if (!row) return;
+    if (e.type === 'keydown') e.preventDefault();
+    openReadIndex(Number(row.getAttribute('data-read-idx')));
+  };
+  host.addEventListener('click', onEvt);
+  host.addEventListener('keydown', onEvt);
+})();
 
 function openReadIndex(idx) {
   const rec = (app.readViewList || [])[idx];
@@ -2791,6 +3436,12 @@ function closeReader() {
 }
 
 function readerKeydown(ev) {
+  if (ev.key === 'Escape') {
+    const sm = document.getElementById('stats_modal');
+    const hm = document.getElementById('highlights_modal');
+    if (sm && !sm.classList.contains('hidden')) { ev.preventDefault(); closeStatsModal(); return; }
+    if (hm && !hm.classList.contains('hidden')) { ev.preventDefault(); closeHighlightsModal(); return; }
+  }
   if (app.reader.closed) return;
   const tag = (ev.target && ev.target.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
@@ -2798,6 +3449,217 @@ function readerKeydown(ev) {
   else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') { ev.preventDefault(); readerPrev(); }
   else if (ev.key === 'ArrowRight' || ev.key === 'PageDown' || ev.key === ' ') { ev.preventDefault(); readerNext(); }
   else if (ev.key === 't' || ev.key === 'T') { ev.preventDefault(); toggleReaderPanel('toc'); }
+}
+
+function openStatsModal() {
+  const modal = document.getElementById('stats_modal');
+  const body = document.getElementById('stats_modal_body');
+  if (!modal || !body) return;
+  const s = statsSummary();
+  const daily = (app.stats && (app.stats.days || app.stats.daily_seconds)) || {};
+  const d0 = new Date();
+  const days = [];
+  let maxSec = Math.max(s.goalMin * 60, 600);
+  for (let i = 6; i >= 0; i--) {
+    const dt = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() - i);
+    const key = localDateKey(dt);
+    const sec = Number(daily[key]) || 0;
+    if (sec > maxSec) maxSec = sec;
+    days.push({
+      label: ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'][dt.getDay()],
+      min: Math.floor(sec / 60),
+      sec,
+      hit: sec >= s.goalMin * 60,
+    });
+  }
+  const barsHtml = days.map((d) => {
+    const hPct = d.sec > 0 ? Math.max(8, Math.round((d.sec / maxSec) * 100)) : 5;
+    const bg = d.hit ? 'var(--accent2)' : 'var(--accent)';
+    return '<div class="stat-bar-col">'
+      + '<span class="small muted">' + (d.min > 0 ? d.min + 'm' : '') + '</span>'
+      + '<div class="stat-bar-fill" style="height:' + hPct + '%;background:' + bg + '"></div>'
+      + '<span class="small muted">' + d.label + '</span></div>';
+  }).join('');
+  body.innerHTML = '<div class="grid3">'
+    + '<div class="hl-card" style="text-align:center"><div style="font-size:1.3rem;font-weight:800">' + s.streak + 'd</div><div class="small muted">Streak</div></div>'
+    + '<div class="hl-card" style="text-align:center"><div style="font-size:1.3rem;font-weight:800">' + s.todayMin + 'm</div><div class="small muted">Today / ' + s.goalMin + 'm</div></div>'
+    + '<div class="hl-card" style="text-align:center"><div style="font-size:1.3rem;font-weight:800">' + s.totalMin + 'm</div><div class="small muted">All-Time</div></div>'
+    + '</div>'
+    + '<div style="font-weight:700;margin-top:var(--space-2)">Last 7 Days</div>'
+    + '<div class="stat-bars">' + barsHtml + '</div>'
+    + '<p class="small muted" style="margin:8px 0 0">Stats merge automatically with your Kindle and Android phone whenever you Sync.</p>';
+  modal.classList.remove('hidden');
+}
+
+function closeStatsModal() {
+  const modal = document.getElementById('stats_modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function extractHighlightsFromDoc(doc) {
+  if (!doc || typeof doc !== 'object') return [];
+  const out = [];
+  const pushEntry = (e) => {
+    if (!e || typeof e !== 'object') return;
+    const text = String(e.text || '').trim();
+    const note = String(e.note || e.notes || '').trim();
+    if (!text && !note) return;
+    out.push({
+      text,
+      note,
+      chapter: String(e.chapter || ''),
+      page: e.pageno || e.page || '',
+      datetime: String(e.datetime || ''),
+    });
+  };
+  if (Array.isArray(doc.annotations)) {
+    doc.annotations.forEach(pushEntry);
+  } else if (doc.annotations && typeof doc.annotations === 'object') {
+    Object.values(doc.annotations).forEach(pushEntry);
+  }
+  if (Array.isArray(doc.bookmarks)) {
+    doc.bookmarks.forEach(pushEntry);
+  }
+  return out;
+}
+
+async function openBookHighlights(rec) {
+  if (!rec || !rec.id) return;
+  const modal = document.getElementById('highlights_modal');
+  const titleEl = document.getElementById('hl_modal_title');
+  const listEl = document.getElementById('hl_modal_list');
+  const searchEl = document.getElementById('hl_search_in');
+  if (!modal || !listEl) return;
+  if (titleEl) titleEl.textContent = (rec.name || 'Book') + ' — Highlights';
+  if (searchEl) searchEl.value = '';
+  app.highlightsModal = { rec, items: [], loading: true };
+  listEl.innerHTML = '<div class="muted small">Loading synced highlights…</div>';
+  modal.classList.remove('hidden');
+  try {
+    let raw = null;
+    if (app.creds) {
+      raw = await readAppDataJson('gdrivestream_progress_' + safeReadingKey(rec.id) + '.json').catch(() => null);
+    }
+    const items = extractHighlightsFromDoc(raw && raw.doc_state);
+    app.highlightsModal = { rec, items, loading: false };
+    if (app.reading[rec.id] && items.length !== (app.reading[rec.id].highlights_count || 0)) {
+      app.reading[rec.id].highlights_count = items.length;
+      persistReading();
+      renderReadView();
+    }
+    renderHighlightsModalBody();
+  } catch (e) {
+    app.highlightsModal = { rec, items: [], loading: false };
+    listEl.innerHTML = '<div class="muted small">Could not load highlights: ' + esc(e.message) + '</div>';
+  }
+}
+
+function renderHighlightsModalBody() {
+  const host = document.getElementById('hl_modal_list');
+  if (!host || !app.highlightsModal) return;
+  const q = ((document.getElementById('hl_search_in') || {}).value || '').trim().toLowerCase();
+  const items = (app.highlightsModal.items || []).filter((h) =>
+    !q || h.text.toLowerCase().includes(q) || h.note.toLowerCase().includes(q) || h.chapter.toLowerCase().includes(q)
+  );
+  if (!items.length) {
+    host.innerHTML = '<div class="muted small">' + (q ? 'No highlights match that search.' : 'No highlights or notes synced for this book yet. Highlights saved on KOReader sync automatically.') + '</div>';
+    return;
+  }
+  host.innerHTML = items.map((h) =>
+    '<div class="hl-card">'
+    + (h.chapter || h.datetime ? '<div class="small muted" style="margin-bottom:4px">' + esc([h.chapter, h.datetime].filter(Boolean).join(' · ')) + '</div>' : '')
+    + (h.text ? '<blockquote style="margin:0 0 6px;padding-left:10px;border-left:3px solid var(--accent)">' + esc(h.text) + '</blockquote>' : '')
+    + (h.note ? '<div class="small"><b>Note:</b> ' + esc(h.note) + '</div>' : '')
+    + '</div>'
+  ).join('');
+}
+
+function exportCurrentBookHighlights() {
+  const hm = app.highlightsModal;
+  if (!hm || !hm.items || !hm.items.length) { notify('No highlights to export.', true); return; }
+  const title = (hm.rec && hm.rec.name) || 'Book';
+  const lines = ['# ' + title + ' — Highlights & Notes', ''];
+  for (const h of hm.items) {
+    const meta = [h.chapter, h.datetime].filter(Boolean).join(' · ');
+    if (meta) lines.push('### ' + meta);
+    if (h.text) lines.push('> ' + h.text.replace(/\n/g, '\n> '));
+    if (h.note) lines.push('', '**Note:** ' + h.note);
+    lines.push('');
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = title.replace(/[^A-Za-z0-9._-]+/g, '_') + '-Highlights.md';
+  a.click();
+}
+
+function closeHighlightsModal() {
+  const modal = document.getElementById('highlights_modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function openLocalMediaPicker() {
+  const el = document.getElementById('local_media_in');
+  if (el) el.click();
+}
+
+function handleLocalMediaFiles(inp) {
+  const files = Array.from((inp && inp.files) || []);
+  if (inp) inp.value = '';
+  if (!files.length) return;
+  const audioTracks = [];
+  const books = [];
+  for (const f of files) {
+    const m = String(f.name || '').match(/\.([A-Za-z0-9]{1,8})$/);
+    const ext = m ? m[1].toLowerCase() : '';
+    const id = 'local_' + f.name + '_' + f.size;
+    if (AUDIO_EXTS.has(ext) || /^audio\//i.test(f.type || '')) {
+      app.localBlobs[id] = URL.createObjectURL(f);
+      audioTracks.push({ id, name: f.name, ext, size: f.size, mimeType: f.type || 'audio/mpeg', is_audio: true });
+    } else if (BOOK_EXTS.has(ext)) {
+      app.localFiles[id] = f;
+      books.push({ id, name: f.name, ext, size: f.size, is_folder: false, is_audio: false, local_only: true });
+    }
+  }
+  if (audioTracks.length) {
+    audioTracks.sort((a, b) => naturalCmp(a.name, b.name));
+    const title = audioTracks.length === 1 ? cleanCoverTitle(audioTracks[0].name) || audioTracks[0].name : ('Local Audiobook (' + audioTracks.length + ' tracks)');
+    startAudiobook({
+      key: 'local:' + audioTracks[0].id,
+      kind: audioTracks.length > 1 ? 'folder' : 'file',
+      title,
+      tracks: audioTracks,
+      trackIndex0: 0,
+      askResume: false,
+    });
+    return;
+  }
+  if (books.length) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const b of books) {
+      app.reading[b.id] = Object.assign({}, app.reading[b.id] || {}, {
+        id: b.id, name: b.name, ext: b.ext, size: b.size, fraction: (app.reading[b.id] && app.reading[b.id].fraction) || 0,
+        updated_at: nowSec, local_only: true,
+      });
+    }
+    persistReading();
+    renderReadView();
+    openBook(books[0]);
+    return;
+  }
+  notify('Select supported audiobook (MP3/M4B/M4A/OGG/OPUS/FLAC) or ebook (EPUB/PDF/MOBI/CBZ/TXT) files.', true);
+}
+
+function onWebDavPresetChange() {
+  const sel = document.getElementById('wd_preset_sel');
+  const noteEl = document.getElementById('wd_preset_note');
+  if (!sel) return;
+  const preset = WEBDAV_PRESETS[sel.value];
+  if (!preset) { if (noteEl) noteEl.textContent = ''; return; }
+  document.getElementById('wd_url_in').value = preset.url;
+  document.getElementById('wd_root_in').value = preset.root || '/';
+  clearFieldError('wd_url_in', 'wd_url_err');
+  if (noteEl) noteEl.textContent = preset.note || '';
 }
 
 // ---------------- Navigation & Pairing ----------------
@@ -2857,10 +3719,22 @@ function onProviderUiChange() {
 }
 
 async function pairFromKindleUrl() {
-  const raw = document.getElementById('kindle_url_in').value.trim();
+  const inp = document.getElementById('kindle_url_in');
+  const raw = (inp && inp.value ? inp.value : '').trim();
+  clearFieldError('kindle_url_in', 'kindle_url_err');
+  if (!raw) {
+    setFieldError('kindle_url_in', 'kindle_url_err', 'Enter your Kindle Wi-Fi URL (for example http://192.168.1.42:8776/?pin=123456).');
+    if (inp) inp.focus();
+    return;
+  }
   try {
     const u = new URL(raw.includes('://') ? raw : ('http://' + raw));
     const pin = u.searchParams.get('pin') || '';
+    if (!pin) {
+      setFieldError('kindle_url_in', 'kindle_url_err', 'URL is missing ?pin=123456 from your Kindle screen.');
+      if (inp) inp.focus();
+      return;
+    }
     const base = u.origin;
     const r = await fetch(base + '/api/pairing?pin=' + encodeURIComponent(pin));
     const d = await r.json();
@@ -2873,9 +3747,11 @@ async function pairFromKindleUrl() {
     if (st && st.ok) mergeRemoteState(st);
     updateConnectionPill();
     renderRecent();
+    renderReadView();
     notify('Paired with Kindle!');
     switchView('continue');
   } catch (e) {
+    setFieldError('kindle_url_in', 'kindle_url_err', 'Could not connect: ' + e.message);
     notify('Could not pair with Kindle: ' + e.message, true);
   }
 }
@@ -2912,6 +3788,7 @@ function handleAuthFile(inp) {
       } else if (sec.client_id) {
         document.getElementById('cid_in').value = sec.client_id;
         document.getElementById('csec_in').value = sec.client_secret || '';
+        clearFieldError('cid_in', 'cid_in_err');
         notify('Loaded OAuth client ID! Tap "1. Sign-In" to authorize.');
       }
     } catch (e) { notify('Invalid JSON: ' + e.message, true); }
@@ -2921,8 +3798,14 @@ function handleAuthFile(inp) {
 
 async function startPhoneOAuth() {
   const prov = normalizeProvider((document.getElementById('prov_sel') || {}).value);
-  const cid = document.getElementById('cid_in').value.trim();
-  if (!cid) { notify('Enter Client ID / App Key first.', true); return; }
+  const cidEl = document.getElementById('cid_in');
+  const cid = cidEl.value.trim();
+  clearFieldError('cid_in', 'cid_in_err');
+  if (!cid) {
+    setFieldError('cid_in', 'cid_in_err', 'Enter your ' + providerDisplayName(prov) + ' Client ID / App Key first.');
+    cidEl.focus();
+    return;
+  }
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
   app.oauthVerifier = '';
   app.oauthProvider = prov;
@@ -2967,12 +3850,17 @@ async function startPhoneOAuth() {
 
 async function finishPhoneOAuth() {
   const prov = normalizeProvider(app.oauthProvider || ((document.getElementById('prov_sel') || {}).value));
-  const cid = document.getElementById('cid_in').value.trim();
+  const cidEl = document.getElementById('cid_in');
+  const cbEl = document.getElementById('cb_url_in');
+  const cid = cidEl.value.trim();
   const csec = prov === 'onedrive' ? '' : document.getElementById('csec_in').value.trim();
-  const raw = document.getElementById('cb_url_in').value.trim();
+  const raw = cbEl.value.trim();
+  clearFieldError('cid_in', 'cid_in_err');
+  clearFieldError('cb_url_in', 'cb_url_err');
   const m = raw.match(/[?&]code=([^&]+)/);
   const code = m ? decodeURIComponent(m[1]) : raw;
-  if (!cid || !code) { notify('Paste redirected URL first.', true); return; }
+  if (!cid) { setFieldError('cid_in', 'cid_in_err', 'Enter your Client ID first.'); cidEl.focus(); return; }
+  if (!code) { setFieldError('cb_url_in', 'cb_url_err', 'Paste the redirected 127.0.0.1 callback URL (containing ?code=...).'); cbEl.focus(); return; }
   try {
     const params = new URLSearchParams({
       client_id: cid, code, code_verifier: app.oauthVerifier,
@@ -2997,17 +3885,23 @@ async function finishPhoneOAuth() {
     updateConnectionPill();
     await syncAll(true);
     switchView('continue');
-  } catch (e) { notify('Sign-in failed: ' + e.message, true); }
+  } catch (e) {
+    setFieldError('cb_url_in', 'cb_url_err', 'Sign-in failed: ' + e.message);
+    notify('Sign-in failed: ' + e.message, true);
+  }
 }
 
 async function connectWebDav() {
-  const url = (document.getElementById('wd_url_in').value || '').trim().replace(/\/+$/, '');
+  const urlEl = document.getElementById('wd_url_in');
+  const url = (urlEl.value || '').trim().replace(/\/+$/, '');
   const user = (document.getElementById('wd_user_in').value || '').trim();
   const pass = document.getElementById('wd_pass_in').value || '';
   const rootRaw = (document.getElementById('wd_root_in').value || '/').trim() || '/';
   const rootPath = rootRaw.startsWith('/') ? rootRaw : ('/' + rootRaw);
+  clearFieldError('wd_url_in', 'wd_url_err');
   if (!/^https?:\/\//i.test(url)) {
-    notify('Enter a full WebDAV URL starting with https:// or http://', true);
+    setFieldError('wd_url_in', 'wd_url_err', 'Enter a full WebDAV URL starting with https:// or http://');
+    urlEl.focus();
     return;
   }
   const prevCreds = app.creds;
@@ -3031,6 +3925,7 @@ async function connectWebDav() {
     switchView('continue');
   } catch (e) {
     app.creds = prevCreds;
+    setFieldError('wd_url_in', 'wd_url_err', 'Connection error: ' + e.message);
     notify('WebDAV failed: ' + e.message, true);
   }
 }
@@ -3051,6 +3946,8 @@ function resetPairing() {
     if (p) app.prefs = Object.assign(app.prefs, p);
   } catch (_) {}
   document.getElementById('pref_skip').value = String(app.prefs.skip_seconds || 30);
+  const goalSel = document.getElementById('pref_daily_goal');
+  if (goalSel) goalSel.value = String(app.prefs.daily_goal_minutes || 20);
   document.getElementById('pref_smart_rewind').checked = app.prefs.smart_rewind !== false;
   document.getElementById('btn_back').textContent = '-' + getSkipSec() + 's';
   document.getElementById('btn_fwd').textContent = '+' + getSkipSec() + 's';
@@ -3060,6 +3957,10 @@ function resetPairing() {
     if (st) app.state = Object.assign(app.state, st);
   } catch (_) {}
   try {
+    const stats = JSON.parse(localStorage.getItem(STORE_STATS) || 'null');
+    if (stats && typeof stats === 'object') app.stats = Object.assign(app.stats, stats);
+  } catch (_) {}
+  try {
     const rd = JSON.parse(localStorage.getItem(STORE_READING) || 'null');
     if (rd && typeof rd === 'object') app.reading = rd;
   } catch (_) {}
@@ -3067,6 +3968,10 @@ function resetPairing() {
   const rdSlider = document.getElementById('rd_slider');
   if (rdSlider) rdSlider.addEventListener('input', (e) => readerSeek(Number(e.target.value) / 1000));
   document.addEventListener('keydown', readerKeydown);
+  const statsModal = document.getElementById('stats_modal');
+  if (statsModal) statsModal.addEventListener('click', (e) => { if (e.target === statsModal) closeStatsModal(); });
+  const hlModal = document.getElementById('highlights_modal');
+  if (hlModal) hlModal.addEventListener('click', (e) => { if (e.target === hlModal) closeHighlightsModal(); });
   try {
     const c = JSON.parse(localStorage.getItem(STORE_CREDS) || 'null');
     if (c) app.creds = c;
@@ -3104,6 +4009,8 @@ function resetPairing() {
   onProviderUiChange();
 
   updateConnectionPill();
+  renderStatsSummary();
+  refreshOfflineStatus();
   renderRecent();
   renderReadView();
   if (app.creds && app.creds.audio_folder_id) {

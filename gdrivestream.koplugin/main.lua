@@ -162,6 +162,18 @@ function GDriveStream:onDispatcherRegisterActions()
             title = _("Google Drive Stream: Check for Plugin Updates"),
             general = true,
         })
+        Dispatcher:registerAction("gdrivestream_reading_queue", {
+            category = "none",
+            event = "OpenGDriveReadingQueue",
+            title = _("Google Drive Stream: Open Reading Queue"),
+            general = true,
+        })
+        Dispatcher:registerAction("gdrivestream_cycle_sleep", {
+            category = "none",
+            event = "CycleGDriveSleepTimer",
+            title = _("Google Drive Stream: Cycle Audiobook Sleep Timer"),
+            general = true,
+        })
     end)
 end
 
@@ -197,6 +209,27 @@ end
 
 function GDriveStream:onShowGDriveAudioSleepScreen()
     self.audio_ui:showSleepScreen()
+    return true
+end
+
+function GDriveStream:onOpenGDriveReadingQueue()
+    if self.browser and self.browser.showReadingQueue then
+        self.browser:showReadingQueue()
+    end
+    return true
+end
+
+function GDriveStream:onCycleGDriveSleepTimer()
+    if self.audio and self.audio:currentTrack() and self.audio.cycleSleepTimer then
+        local mode = self.audio:cycleSleepTimer()
+        local label = (mode == "chapter") and _("End of chapter")
+            or ((mode == "track") and _("End of track")
+            or ((type(mode) == "number" and mode > 0) and string.format(_("%d min"), mode) or _("Off")))
+        UIManager:show(InfoMessage:new{
+            text = _("Audiobook sleep timer: ") .. label,
+            timeout = 2,
+        })
+    end
     return true
 end
 
@@ -302,6 +335,13 @@ function GDriveStream:addToMainMenu(menu_items)
                 end,
             },
             {
+                text = _("Reading Queue…"),
+                keep_menu_open = false,
+                callback = function()
+                    self.browser:showReadingQueue()
+                end,
+            },
+            {
                 text = _("Audiobook: Now Playing"),
                 keep_menu_open = false,
                 enabled_func = function()
@@ -371,9 +411,16 @@ function GDriveStream:addToMainMenu(menu_items)
             {
                 text = _("Setup & Settings…"),
                 keep_menu_open = false,
-                separator = true,
                 callback = function()
                     self.browser:showSetupMenu()
+                end,
+            },
+            {
+                text = _("Run Self-Diagnostics (Tier 1)…"),
+                keep_menu_open = false,
+                separator = true,
+                callback = function()
+                    self.browser:showDiagnosticsDialog()
                 end,
             },
             {

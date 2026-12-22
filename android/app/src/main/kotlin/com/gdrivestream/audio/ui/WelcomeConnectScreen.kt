@@ -68,14 +68,14 @@ fun WelcomeConnectScreen(
                 .size(84.dp)
                 .clip(CircleShape)
                 .background(
-                    Brush.linearGradient(listOf(Color(0xFF1A294B), Color(0xFF3963C8)))
+                    Brush.linearGradient(listOf(GdsColors.WelcomeIconStart, GdsColors.WelcomeIconEnd))
                 )
                 .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Default.Headphones,
-                contentDescription = null,
+                contentDescription = "GDriveStream Audio",
                 tint = Color.White,
                 modifier = Modifier.size(40.dp),
             )
@@ -145,8 +145,8 @@ fun WelcomeConnectScreen(
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFF8FAFC),
-                    contentColor = Color(0xFF0F172A),
+                    containerColor = GdsColors.LightButtonBg,
+                    contentColor = GdsColors.LightButtonContent,
                 ),
             ) {
                 GoogleGIcon(modifier = Modifier.size(20.dp))
@@ -165,7 +165,7 @@ fun WelcomeConnectScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Surface(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = GdsColors.CardAlt,
                     border = BorderStroke(1.dp, GdsColors.BorderBright),
@@ -178,17 +178,19 @@ fun WelcomeConnectScreen(
                         }
                     },
                 ) {
-                    Text(
-                        text = "Dropbox",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = GdsColors.TextPrimary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 11.dp).fillMaxWidth(),
-                    )
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+                        Text(
+                            text = "Dropbox",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GdsColors.TextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                        )
+                    }
                 }
                 Surface(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = GdsColors.CardAlt,
                     border = BorderStroke(1.dp, GdsColors.BorderBright),
@@ -201,17 +203,19 @@ fun WelcomeConnectScreen(
                         }
                     },
                 ) {
-                    Text(
-                        text = "OneDrive",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = GdsColors.TextPrimary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 11.dp).fillMaxWidth(),
-                    )
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+                        Text(
+                            text = "OneDrive",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GdsColors.TextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                        )
+                    }
                 }
                 Surface(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = GdsColors.CardAlt,
                     border = BorderStroke(1.dp, GdsColors.BorderBright),
@@ -220,14 +224,16 @@ fun WelcomeConnectScreen(
                         vm.openSettings()
                     },
                 ) {
-                    Text(
-                        text = "WebDAV",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = GdsColors.TextPrimary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 11.dp).fillMaxWidth(),
-                    )
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+                        Text(
+                            text = "WebDAV",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GdsColors.TextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 

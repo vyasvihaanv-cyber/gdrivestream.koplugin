@@ -18,9 +18,15 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local _ = require("gettext")
 
+local ok_theme, GdsTheme = pcall(require, "gds_theme")
+if not ok_theme then GdsTheme = nil end
+
 local Screen = Device.screen
 
 local function scale(n)
+    if GdsTheme and GdsTheme.scale then
+        return GdsTheme.scale(n, Screen)
+    end
     if Screen and Screen.scaleBySize then
         local ok, v = pcall(function() return Screen:scaleBySize(n) end)
         if ok and type(v) == "number" then
@@ -79,16 +85,16 @@ end
 function VolumeSlider:init()
     self.value = clampTo(self.value, self.min_value, self.max_value)
     local sw, sh = Screen:getWidth(), Screen:getHeight()
-    local pad = scale(16)
+    local pad = GdsTheme and GdsTheme.space(4, Screen) or scale(16)
     local inner_w = math.floor(sw * 0.8) - 2 * pad
 
     self.label = TextWidget:new{
         text = self:_labelText(),
-        face = Font:getFace("tfont", 22),
+        face = GdsTheme and GdsTheme.face("title", 22) or Font:getFace("tfont", 22),
     }
     self.bar = ProgressWidget:new{
         width = inner_w,
-        height = scale(40),
+        height = math.max(GdsTheme and GdsTheme.minTapSize(Screen) or 44, scale(40)),
         percentage = self:_frac(),
         margin_h = 0,
         margin_v = 0,
@@ -140,6 +146,7 @@ function VolumeSlider:init()
         buttons = rows,
     }
 
+    local sp = GdsTheme and GdsTheme.space(3, Screen) or scale(12)
     self.frame = FrameContainer:new{
         background = Blitbuffer.COLOR_WHITE,
         bordersize = scale(2),
@@ -147,9 +154,9 @@ function VolumeSlider:init()
         VerticalGroup:new{
             align = "center",
             self.label,
-            VerticalSpan:new{ width = scale(14) },
+            VerticalSpan:new{ width = sp },
             self.bar,
-            VerticalSpan:new{ width = scale(14) },
+            VerticalSpan:new{ width = sp },
             self.buttons,
         },
     }

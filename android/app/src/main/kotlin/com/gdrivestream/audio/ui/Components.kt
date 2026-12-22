@@ -72,14 +72,7 @@ fun GdsCard(
     }
 }
 
-private val COVER_PALETTES = listOf(
-    listOf(Color(0xFF1D2B4F), Color(0xFF3963C8)),
-    listOf(Color(0xFF17362D), Color(0xFF1F8A5B)),
-    listOf(Color(0xFF341F48), Color(0xFF7B3FB5)),
-    listOf(Color(0xFF42231B), Color(0xFFB4532A)),
-    listOf(Color(0xFF183344), Color(0xFF217A9B)),
-    listOf(Color(0xFF3B1B2E), Color(0xFFA23363)),
-)
+private val COVER_PALETTES get() = GdsColors.CoverPalettes
 
 fun computeBookMonogram(title: String): String {
     val clean = title.trim()
@@ -206,7 +199,7 @@ fun GoogleGIcon(modifier: Modifier = Modifier) {
         val tl = Offset(pad, pad)
         // Red top-left arc
         drawArc(
-            color = Color(0xFFEA4335),
+            color = GdsColors.GoogleRed,
             startAngle = 200f,
             sweepAngle = 115f,
             useCenter = false,
@@ -216,7 +209,7 @@ fun GoogleGIcon(modifier: Modifier = Modifier) {
         )
         // Yellow left arc
         drawArc(
-            color = Color(0xFFFBBC05),
+            color = GdsColors.GoogleYellow,
             startAngle = 135f,
             sweepAngle = 68f,
             useCenter = false,
@@ -226,7 +219,7 @@ fun GoogleGIcon(modifier: Modifier = Modifier) {
         )
         // Green bottom arc
         drawArc(
-            color = Color(0xFF34A853),
+            color = GdsColors.GoogleGreen,
             startAngle = 42f,
             sweepAngle = 95f,
             useCenter = false,
@@ -236,7 +229,7 @@ fun GoogleGIcon(modifier: Modifier = Modifier) {
         )
         // Blue right arc
         drawArc(
-            color = Color(0xFF4285F4),
+            color = GdsColors.GoogleBlue,
             startAngle = -5f,
             sweepAngle = 52f,
             useCenter = false,
@@ -247,7 +240,7 @@ fun GoogleGIcon(modifier: Modifier = Modifier) {
         // Horizontal bar of the G
         val cy = size.height * 0.5f
         drawLine(
-            color = Color(0xFF4285F4),
+            color = GdsColors.GoogleBlue,
             start = Offset(size.width * 0.50f, cy),
             end = Offset(size.width - pad, cy),
             strokeWidth = stroke,
@@ -293,9 +286,9 @@ fun DoneBadge() {
 fun OfflineBadge(text: String = "Offline ✓") {
     StatusBadge(
         text = text,
-        textColor = Color(0xFF93C5FD),
-        bgColor = Color(0xFF0F294A),
-        borderColor = Color(0xFF2563EB),
+        textColor = GdsColors.BlueBadgeText,
+        bgColor = GdsColors.OfflineBadgeBg,
+        borderColor = GdsColors.OfflineBadgeBorder,
     )
 }
 
@@ -303,9 +296,9 @@ fun OfflineBadge(text: String = "Offline ✓") {
 fun QueueBadge(text: String = "Queued") {
     StatusBadge(
         text = text,
-        textColor = Color(0xFFFDE68A),
-        bgColor = Color(0xFF3B2A09),
-        borderColor = Color(0xFFB45309),
+        textColor = GdsColors.QueueBadgeText,
+        bgColor = GdsColors.QueueBadgeBg,
+        borderColor = GdsColors.QueueBadgeBorder,
     )
 }
 

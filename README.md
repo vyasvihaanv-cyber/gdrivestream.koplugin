@@ -175,17 +175,9 @@ then tap **Read → Browse Books** (or the **Books** filter in **Library**).
   (RAR) is detected but must be converted to CBZ because browsers cannot unpack
   RAR. Book files are downloaded into memory only; nothing is persisted except
   a tiny position snapshot.
-- **Reading UI:** table of contents, paginated or scrolled flow, dark/light/sepia
-  themes, text size, line spacing, justification, keyboard navigation
-  (`←`/`→`, `PageUp`/`PageDown`, `t` for contents, `Esc` to close) and a
-  draggable progress bar.
-- **Sync:** position is written to the same
-  `gdrivestream_progress_<fileId>.json` snapshot the Kindle plugin uses. When a
-  web snapshot is newer, KOReader jumps to that percentage on open; when you read
-  on the Kindle, its crengine position wins and the browser resumes there.
-  **Continue Reading** on the **Read** tab lists every book in progress, and
-  **Continue Listening** shows each audiobook's progress bar, percent, time left
-  in the current track, and last-played time.
+- **Reading & Notes UI:** shelf filters (**All**, **Reading**, **Queue**, **Completed**, **Notes**), table of contents, paginated or scrolled flow, dark/light/sepia themes, text size, line spacing, justification, keyboard navigation (`←`/`→`, `PageUp`/`PageDown`, `t` for contents, `Esc` to close), a **Highlights & Notes** viewer with `.md` export, **7-Day Listening Stats**, and **Save Offline** audiobook caching via the Service Worker (`CACHE_OFFLINE` with HTTP `206` range slicing).
+- **Local & Apple Files / iCloud Picker:** Apple iCloud Drive has no third-party REST API; use **Open Local / iCloud** in the PWA (or Android library picker / rclone WebDAV preset) to play local or Files-synced books directly.
+- **Sync:** position, reading queue, and listening stats sync across Kindle LAN, Google Drive `appDataFolder`, Dropbox, OneDrive, and WebDAV (`Nextcloud`, `Synology`, `Koofr`, `pCloud`, or custom `rclone` presets). When a web snapshot is newer, KOReader jumps to that percentage on open; when you read on the Kindle, its crengine position wins and the browser resumes there.
 - **Hosting:** deploy `docs/` to **Cloudflare Pages** (recommended) with the
   existing `tools/cloudflare-oauth-worker` token broker, or use GitHub Pages.
   All reader assets are vendored under `docs/vendor/foliate/`, so the page works
@@ -195,7 +187,7 @@ then tap **Read → Browse Books** (or the **Books** filter in **Library**).
 
 ### Step 5: Bind Touch Gestures (Optional)
 
-In KOReader, go to **⚙ Settings → Taps and gestures → Gesture manager** (or QuickMenu) and bind any of these 6 actions:
+In KOReader, go to **⚙ Settings → Taps and gestures → Gesture manager** (or QuickMenu) and bind any of these actions:
 
 - `Google Drive Stream: Browse`
 - `Google Drive Stream: Purge RAM Buffer`
@@ -203,6 +195,8 @@ In KOReader, go to **⚙ Settings → Taps and gestures → Gesture manager** (o
 - `Google Drive Stream: Audiobook Skip Back`
 - `Google Drive Stream: Audiobook Skip Forward`
 - `Google Drive Stream: Audiobook Now Playing`
+- `Google Drive Stream: Cycle Sleep Timer`
+- `Google Drive Stream: Reading Queue`
 
 ---
 
@@ -224,7 +218,7 @@ In KOReader, go to **⚙ Settings → Taps and gestures → Gesture manager** (o
 
 - **"File exceeds safe RAM stream limit (24 MB)":** Large PDFs/EPUBs/M4Bs won't fit safely in Kindle `/tmp` RAM. Either raise **Max RAM Stream Cap** slightly if your `/tmp` has free space, or for audiobooks convert M4B → MP3/OGG/AAC (which streams at unlimited size over HTTP with KinAMP).
 - **"Access blocked / Error 403: access_denied" during OAuth:** Add your Google account email under **OAuth consent screen → Test users** in Google Cloud Console.
-- **No sound or KinAMP starts silently:** Make sure Bluetooth headphones are connected *before* hitting play, and confirm `KinAMP` is detected under **Audiobook Settings → Check player & RAM**.
+- **No sound or KinAMP starts silently:** Make sure Bluetooth headphones are connected *before* hitting play, and confirm `KinAMP` is detected under **Audiobook Settings → Check player & RAM**, or run **Tools → Google Drive Stream → Run Self-Diagnostics (Tier 1)…**.
 - **Audio stops when screen sleeps:** Kindles drop Wi-Fi on sleep, so `onSuspend` stops playback and saves your position cleanly. Increase KOReader's auto-suspend timeout while listening.
 
 ---
@@ -239,18 +233,18 @@ In KOReader, go to **⚙ Settings → Taps and gestures → Gesture manager** (o
 ## Development & Testing
 
 ```bash
-python3 tests/run_tests.py       # compiles all Lua modules, runs LuaJIT tests 1-7 + Python tests + ZIP check
+python3 tests/run_tests.py       # compiles all Lua modules, runs LuaJIT tests 1-43 + Python tests + ZIP check
 python3 scripts/package_plugin.py
 ```
 
 No device lab? [`TESTING.md`](TESTING.md) covers the three-tier strategy:
-your own Kindle/phone, the emulator matrix in CI, and community beta reports
-(via the beta issue template).
+on-device self-diagnostics + physical checks, the emulator matrix in CI, and
+community beta reports (via the beta issue template).
 
 UI conventions, design tokens, and the per-surface checklist live in
-[`DESIGN.md`](DESIGN.md). Icons come from
-[google/material-design-icons](https://github.com/google/material-design-icons)
-and are rendered through `gds_icons.lua` with text fallbacks.
+[`DESIGN.md`](DESIGN.md). Shared e-ink tokens live in `gds_theme.lua` and icons
+come from [google/material-design-icons](https://github.com/google/material-design-icons)
+rendered through `gds_icons.lua` with text fallbacks.
 
 ## License
 

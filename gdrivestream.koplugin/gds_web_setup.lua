@@ -280,9 +280,19 @@ code{background:#eee;padding:1px 4px;border-radius:4px}
   </div>
 
   <div id="webdav_fields">
+    <label for="webdav_preset">Quick Server Preset</label>
+    <select id="webdav_preset" onchange="applyWebDavPreset()">
+      <option value="">Choose a preset (optional)…</option>
+      <option value="nextcloud">Nextcloud / ownCloud</option>
+      <option value="synology">Synology NAS (HTTPS :5006)</option>
+      <option value="koofr">Koofr (App Password)</option>
+      <option value="pcloud">pCloud WebDAV</option>
+      <option value="custom">Custom WebDAV / rclone bridge</option>
+    </select>
+    <div class="hint" id="webdav_preset_hint">Works with Nextcloud, ownCloud, Synology NAS, Koofr, pCloud, or rclone WebDAV. (Apple iCloud Drive has no third-party REST API; use our PWA/Android local Files picker or an rclone WebDAV bridge.)</div>
+
     <label for="webdav_url">WebDAV Server URL</label>
     <input id="webdav_url" name="webdav_url" type="url" value="]] .. htmlEscape(wd_url) .. [[" placeholder="https://cloud.example.com/remote.php/dav/files/username">
-    <div class="hint">Works with Nextcloud, ownCloud, Synology NAS, Koofr, rclone WebDAV, or local Calibre/HTTP DAV servers.</div>
 
     <label for="webdav_username">Username (optional for public LAN servers)</label>
     <input id="webdav_username" name="webdav_username" value="]] .. htmlEscape(wd_user) .. [[" placeholder="username">
@@ -300,6 +310,25 @@ code{background:#eee;padding:1px 4px;border-radius:4px}
 var PIN = "]] .. pin_esc .. [[";
 var _verifier = "";
 var _redirectUri = "http://127.0.0.1:1/callback";
+var WEBDAV_PRESETS = {
+  nextcloud: { url: "https://cloud.example.com/remote.php/dav/files/USERNAME", hint: "Nextcloud / ownCloud: replace USERNAME and use an App Password if 2FA is enabled." },
+  synology: { url: "https://nas.local:5006", hint: "Synology NAS: enable WebDAV Server package on port 5006 (HTTPS) or 5005 (HTTP)." },
+  koofr: { url: "https://app.koofr.net/dav/Koofr", hint: "Koofr: generate an App Password under Koofr Preferences -> Password." },
+  pcloud: { url: "https://webdav.pcloud.com", hint: "pCloud: use https://ewebdav.pcloud.com for EU accounts (requires WebDAV enabled)." },
+  custom: { url: "https://host.example.com/dav", hint: "Custom WebDAV or local rclone serve webdav server." }
+};
+
+function applyWebDavPreset() {
+  var id = document.getElementById('webdav_preset').value;
+  var p = WEBDAV_PRESETS[id];
+  if (!p) return;
+  var u = document.getElementById('webdav_url');
+  u.placeholder = p.url;
+  if (!u.value || /example\.com|nas\.local|koofr\.net|pcloud\.com/.test(u.value)) {
+    u.value = p.url;
+  }
+  document.getElementById('webdav_preset_hint').textContent = p.hint;
+}
 
 function showBanner(msg, isErr) {
   var b = document.getElementById('js_banner');

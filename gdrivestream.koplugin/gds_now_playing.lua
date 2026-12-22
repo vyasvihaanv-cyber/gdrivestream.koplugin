@@ -24,10 +24,11 @@ local _ = require("gettext")
 local Audio = require("gds_audio")
 local RamBuffer = require("gds_ram_buffer")
 
--- Icons are optional: if the icon bundle or SVG renderer is unavailable we fall
--- back to plain text (the previous labels) so a button is never blank.
+-- Icons & shared e-ink design tokens
 local ok_icons, Icons = pcall(require, "gds_icons")
 if not ok_icons then Icons = nil end
+local ok_theme, GdsTheme = pcall(require, "gds_theme")
+if not ok_theme then GdsTheme = nil end
 
 local ok_bt, Bluetooth = pcall(require, "gds_bluetooth")
 local ok_line, LineWidget = pcall(require, "ui/widget/linewidget")
@@ -50,6 +51,9 @@ local STATE_LABEL = {
 
 function NowPlayingScreen:_scale(n)
     local scr = self.screen or Screen
+    if GdsTheme and GdsTheme.scale then
+        return GdsTheme.scale(n, scr)
+    end
     if scr and scr.scaleBySize then
         local ok, v = pcall(function() return scr:scaleBySize(n) end)
         if ok and type(v) == "number" then
@@ -522,20 +526,20 @@ function NowPlayingScreen:_buildLayout()
     }
     self.actions.refresh = action_fns.refresh
 
-    local header_h = math.max(64, self:_scale(72))
+    local header_h = math.max(GdsTheme and GdsTheme.minTapSize(self.screen or Screen) or 44, math.max(64, self:_scale(72)))
     local header_btn_w = math.floor(sw * 0.28)
     local header_mid_w = math.max(80, sw - 2 * header_btn_w)
     local top_bar = HorizontalGroup:new{
-        self:_makeButtonBox("back", _("Back"), header_btn_w, header_h, 20, false, "arrow_back", _("< Back")),
+        self:_makeButtonBox("back", _("Back"), header_btn_w, header_h, 18, false, "arrow_back", _("< Back")),
         CenterContainer:new{
             dimen = Geom:new{ w = header_mid_w, h = header_h },
             [1] = TextWidget:new{
                 text = _("Now Playing"),
-                face = Font:getFace("tfont", 20),
+                face = GdsTheme and GdsTheme.face("title", 22) or Font:getFace("tfont", 22),
                 fgcolor = Blitbuffer.COLOR_BLACK,
             },
         },
-        self:_makeButtonBox("sleep_screen", _("Sleep"), header_btn_w, header_h, 20, false, "bedtime", _("Sleep")),
+        self:_makeButtonBox("sleep_screen", _("Sleep"), header_btn_w, header_h, 18, false, "bedtime", _("Sleep")),
     }
     self:_registerZone("back", 0, 0, header_btn_w, header_h, action_fns.back)
     self:_registerZone("sleep_screen", sw - header_btn_w, 0, header_btn_w, header_h, action_fns.sleep_screen)
@@ -597,10 +601,11 @@ function NowPlayingScreen:_buildLayout()
         }
     end
 
-    local gap = math.max(10, self:_scale(12))
-    local row1_h = math.max(84, self:_scale(98))
-    local row2_h = math.max(68, self:_scale(76))
-    local row3_h = math.max(64, self:_scale(70))
+    local gap = math.max(8, GdsTheme and GdsTheme.space(3, self.screen or Screen) or self:_scale(12))
+    local min_tap = GdsTheme and GdsTheme.minTapSize(self.screen or Screen) or 44
+    local row1_h = math.max(math.max(84, min_tap), self:_scale(98))
+    local row2_h = math.max(math.max(68, min_tap), self:_scale(76))
+    local row3_h = math.max(math.max(64, min_tap), self:_scale(70))
 
     local w5 = math.floor((content_w - 4 * gap) / 5)
     local play_w = math.floor(w5 * 1.25)
@@ -610,11 +615,11 @@ function NowPlayingScreen:_buildLayout()
     local primary_row = HorizontalGroup:new{
         self:_makeButtonBox("prev_track", "", side_w, row1_h, 24, false, "skip_previous", "|<"),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("seek_back", skip .. "s", side_w, row1_h, 20, false, "fast_rewind", "<< " .. skip .. "s"),
+        self:_makeButtonBox("seek_back", skip .. "s", side_w, row1_h, 18, false, "fast_rewind", "<< " .. skip .. "s"),
         HorizontalSpan:new{ width = gap },
         play_box,
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("seek_fwd", skip .. "s", side_w, row1_h, 20, false, "fast_forward", skip .. "s >>"),
+        self:_makeButtonBox("seek_fwd", skip .. "s", side_w, row1_h, 18, false, "fast_forward", skip .. "s >>"),
         HorizontalSpan:new{ width = gap },
         self:_makeButtonBox("next_track", "", side_w, row1_h, 24, false, "skip_next", ">|"),
     }
@@ -635,48 +640,48 @@ function NowPlayingScreen:_buildLayout()
 
     local w3 = math.floor((content_w - 4 * gap) / 5)
     local util_row2 = HorizontalGroup:new{
-        self:_makeButtonBox("prev_chapter", _("Ch"), w3, row3_h, 16, false, "chevron_left", _("< Ch")),
+        self:_makeButtonBox("prev_chapter", _("Ch"), w3, row3_h, 15, false, "chevron_left", _("< Ch")),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("bookmarks", _("Marks"), w3, row3_h, 16, false, "bookmark", _("Marks")),
+        self:_makeButtonBox("bookmarks", _("Marks"), w3, row3_h, 15, false, "bookmark", _("Marks")),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("stop", _("Stop"), w3, row3_h, 16, false, "stop", _("Stop")),
+        self:_makeButtonBox("stop", _("Stop"), w3, row3_h, 15, false, "stop", _("Stop")),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 16, false, "settings", _("Settings")),
+        self:_makeButtonBox("settings", _("Settings"), w3, row3_h, 15, false, "settings", _("Settings")),
         HorizontalSpan:new{ width = gap },
-        self:_makeButtonBox("next_chapter", _("Ch"), w3, row3_h, 16, false, "chevron_right", _("Ch >")),
+        self:_makeButtonBox("next_chapter", _("Ch"), w3, row3_h, 15, false, "chevron_right", _("Ch >")),
     }
 
     local title_w = TextBoxWidget:new{
         text = vm.title_str,
-        face = Font:getFace("tfont", 25),
+        face = GdsTheme and GdsTheme.face("title", 24) or Font:getFace("tfont", 24),
         width = content_w,
         alignment = "center",
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
     local line2_w = TextBoxWidget:new{
         text = vm.line2_str,
-        face = Font:getFace("smallinfofont", 18),
+        face = GdsTheme and GdsTheme.face("body", 18) or Font:getFace("smallinfofont", 18),
         width = content_w,
         alignment = "center",
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
     local line3_w = TextBoxWidget:new{
         text = vm.line3_str,
-        face = Font:getFace("smallinfofont", 16),
+        face = GdsTheme and GdsTheme.face("caption", 15) or Font:getFace("smallinfofont", 15),
         width = content_w,
         alignment = "center",
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
     local line4_w = TextBoxWidget:new{
         text = vm.line4_str,
-        face = Font:getFace("smallinfofont", 14),
+        face = GdsTheme and GdsTheme.face("caption", 15) or Font:getFace("smallinfofont", 15),
         width = content_w,
         alignment = "center",
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
     local time_summary_w = TextWidget:new{
         text = vm.time_summary,
-        face = Font:getFace("smallinfofont", 15),
+        face = GdsTheme and GdsTheme.face("caption", 15) or Font:getFace("smallinfofont", 15),
         max_width = content_w,
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
@@ -685,15 +690,17 @@ function NowPlayingScreen:_buildLayout()
         align = "center",
         VerticalSpan:new{ width = 0 },
     }
+    local sp_sm = GdsTheme and GdsTheme.space(2, self.screen or Screen) or self:_scale(8)
+    local sp_md = GdsTheme and GdsTheme.space(3, self.screen or Screen) or self:_scale(12)
     local meta_group = VerticalGroup:new{
         align = "center",
         cover_holder,
         title_w,
-        VerticalSpan:new{ width = self:_scale(10) },
+        VerticalSpan:new{ width = sp_sm },
         line2_w,
-        VerticalSpan:new{ width = self:_scale(14) },
+        VerticalSpan:new{ width = sp_md },
         line3_w,
-        VerticalSpan:new{ width = self:_scale(8) },
+        VerticalSpan:new{ width = sp_sm },
         line4_w,
     }
 

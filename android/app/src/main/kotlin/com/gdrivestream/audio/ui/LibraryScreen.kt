@@ -410,7 +410,7 @@ fun LibraryScreen(
 
                         GdsCard(
                             borderColor = if (isNow) GdsColors.Accent else GdsColors.Border,
-                            containerColor = if (isNow) Color(0xFF151E30) else GdsColors.Card,
+                            containerColor = if (isNow) GdsColors.ActiveCardBg else GdsColors.Card,
                             contentPadding = 12.dp,
                             modifier = Modifier.clickable { vm.tapLibraryItem(item) },
                         ) {
@@ -423,7 +423,7 @@ fun LibraryScreen(
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(
-                                            if (item.isFolder) Color(0xFF282010) else GdsColors.AccentSoft
+                                            if (item.isFolder) GdsColors.FolderTintBg else GdsColors.AccentSoft
                                         ),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -433,7 +433,11 @@ fun LibraryScreen(
                                             isNow -> Icons.Default.GraphicEq
                                             else -> Icons.Default.AudioFile
                                         },
-                                        contentDescription = null,
+                                        contentDescription = when {
+                                            item.isFolder -> "Folder"
+                                            isNow -> "Currently playing"
+                                            else -> "Audio track"
+                                        },
                                         tint = if (item.isFolder) GdsColors.FolderAmber else GdsColors.Accent,
                                         modifier = Modifier.size(21.dp),
                                     )

@@ -4922,6 +4922,97 @@ print("[TEST 41] Reading Index, Queue Sync & Companion Cover Endpoint")
     assert_eq(nocov_code, "404 Not Found", "/api/cover returns 404 when track has no embedded cover")
 end)()
 
+--------------------------------------------------------------------------------
+-- TEST 42: v1.18.0 Shared Theme Tokens, Self-Diagnostics, WebDAV Presets & Sleep Cycle
+--------------------------------------------------------------------------------
+print("[TEST 42] GdsTheme, Diagnostics, WebDAV Presets & Sleep Timer Cycle")
+;(function()
+    local GdsTheme = require("gds_theme")
+    assert_true(GdsTheme.MIN_TAP_PX >= 44, "MIN_TAP_PX meets e-ink >=44px target")
+    assert_true(GdsTheme.minTapSize() >= 44, "minTapSize() respects >=44px floor")
+    assert_true(GdsTheme.space(2) > 0, "space scale returns positive px")
+    assert_true(GdsTheme.face("title") ~= nil, "title tier resolves Font")
+    assert_true(GdsTheme.face("body") ~= nil, "body tier resolves Font")
+    assert_true(GdsTheme.face("caption") ~= nil, "caption tier resolves Font")
+    assert_eq(GdsTheme.dialogHeader("Title", "Sub"), "Title\nSub", "dialogHeader formats subtitle")
+
+    local cfg42 = Config:new{ settings_path = test_root .. "/cfg42.lua" }
+    cfg42:set("access_token", "SECRET_OAUTH_TOKEN_DO_NOT_LEAK")
+    cfg42:set("webdav_password", "SECRET_WEBDAV_PASS")
+    assert_true(Config.getWebDavPreset("nextcloud") ~= nil, "Nextcloud preset registered")
+    assert_true(Config.getWebDavPreset("synology") ~= nil, "Synology preset registered")
+    assert_true(Config.getWebDavPreset("koofr") ~= nil, "Koofr preset registered")
+    assert_true(Config.getWebDavPreset("pcloud") ~= nil, "pCloud preset registered")
+    assert_true(Config.getWebDavPreset("custom") ~= nil, "Custom/rclone preset registered")
+
+    cfg42:recordListeningSeconds(125, "2026-12-20")
+    cfg42:mergeListeningStats({
+        days = { ["2026-12-20"] = 300, ["2026-12-21"] = 600 },
+        longest_streak = 4,
+    })
+    local stats42 = cfg42:getListeningStats()
+    assert_eq(stats42.days["2026-12-20"], 300, "mergeListeningStats keeps larger daily total")
+    assert_eq(stats42.days["2026-12-21"], 600, "mergeListeningStats adds new day")
+    assert_eq(stats42.longest_streak, 4, "mergeListeningStats updates longest_streak")
+
+    local AudioMod = require("gds_audio")
+    local eng42 = AudioMod:new{ config = cfg42, api = {}, kinamp_opts = false }
+    local nxt1 = eng42:cycleSleepTimer()
+    assert_eq(nxt1, 15, "cycleSleepTimer advances from off to 15m")
+    eng42:setSleepTimer(0)
+    assert_eq(eng42.sleep_at, nil, "setSleepTimer(0) clears sleep timer")
+    AudioMod._resetForTests()
+
+    local Diagnostics = require("gds_diagnostics")
+    local rep = Diagnostics.collect({
+        config = cfg42,
+        plugin_dir = "gdrivestream.koplugin",
+        is_online = true,
+        player_spec = { name = "KinAMP", speed_ok = true },
+        bt_status = { supported = true, enabled = true, connected = true, device_name = "AirPods" },
+    })
+    assert_eq(rep.total, 6, "Diagnostics collects 6 checks")
+    assert_true(rep.report_text:find("Self%-Diagnostics") ~= nil, "Diagnostics formats markdown heading")
+    assert_true(rep.report_text:find("SECRET_OAUTH_TOKEN_DO_NOT_LEAK") == nil, "Diagnostics redacts access token")
+    assert_true(rep.report_text:find("SECRET_WEBDAV_PASS") == nil, "Diagnostics redacts webdav password")
+    local saved_path = Diagnostics.saveReport(rep.report_text, test_root .. "/diag42.md")
+    assert_eq(saved_path, test_root .. "/diag42.md", "Diagnostics.saveReport writes markdown file")
+end)()
+
+--------------------------------------------------------------------------------
+-- TEST 43: v1.18.0 Listening Stats Cross-Device LAN Sync (/api/state & /api/sync)
+--------------------------------------------------------------------------------
+print("[TEST 43] Cross-Device Listening Stats LAN Sync")
+;(function()
+    local cfg43 = Config:new{ settings_path = test_root .. "/cfg43.lua" }
+    cfg43:recordListeningSeconds(240, "2026-12-22")
+    local Progress = require("gds_progress")
+    local prog43 = Progress:new(cfg43, {}, { store_dir = test_root .. "/prog43" })
+    local PhoneComp = require("gds_phone_companion")
+    local pc43 = PhoneComp:new{ config = cfg43, api = {}, progress = prog43, pin = "5555" }
+
+    local code1, _, body1 = pc43:_handleRequest("GET", "/api/state?pin=5555", {}, "")
+    assert_eq(code1, "200 OK", "/api/state returns 200 with stats")
+    local st1 = MockJSON.decode(body1)
+    assert_true(st1.listening_stats ~= nil, "/api/state exposes listening_stats")
+    assert_eq(st1.listening_stats.days["2026-12-22"], 240, "/api/state days matches")
+
+    local sync_payload = MockJSON.encode({
+        listening_stats = {
+            days = { ["2026-12-22"] = 600, ["2026-12-21"] = 180 },
+            longest_streak = 5,
+        },
+    })
+    local code2, _, body2 = pc43:_handleRequest("POST", "/api/sync?pin=5555", {}, sync_payload)
+    assert_eq(code2, "200 OK", "/api/sync returns 200")
+    local res2 = MockJSON.decode(body2)
+    assert_true(res2.ok == true, "/api/sync ok == true")
+    local merged = cfg43:getListeningStats()
+    assert_eq(merged.days["2026-12-22"], 600, "/api/sync merges higher remote day")
+    assert_eq(merged.days["2026-12-21"], 180, "/api/sync preserves previous day from phone")
+    assert_eq(merged.longest_streak, 5, "/api/sync updates longest_streak")
+end)()
+
 -- Clean up all test files
 RamBuffer.purgeAll()
 os.execute("rm -rf '" .. test_root .. "'")

@@ -12,6 +12,7 @@ data class SyncResult(
     val mergedState: SyncState,
     val viaLabel: String,
     val syncedAtMillis: Long,
+    val mergedListeningStats: ListeningStatsState? = null,
 )
 
 class SyncEngine(
@@ -20,6 +21,28 @@ class SyncEngine(
 ) {
     companion object {
         const val AUDIO_INDEX_FILE = "gdrivestream_audio_index.json"
+
+        fun mergeListeningStatsFromJson(
+            current: ListeningStatsState?,
+            remote: JSONObject?,
+        ): ListeningStatsState? {
+            val statsObj = remote?.optJSONObject("listening_stats") ?: return current
+            val incoming = ListeningStatsState.fromJson(statsObj)
+            val base = current ?: ListeningStatsState()
+            val mergedDays = linkedMapOf<String, Long>()
+            for ((d, sec) in base.dailySeconds) {
+                if (sec > 0L) mergedDays[d] = sec
+            }
+            for ((d, sec) in incoming.dailySeconds) {
+                if (sec > (mergedDays[d] ?: 0L)) {
+                    mergedDays[d] = sec
+                }
+            }
+            return ListeningStatsState(
+                dailySeconds = mergedDays,
+                longestStreakDays = maxOf(base.longestStreakDays, incoming.longestStreakDays),
+            )
+        }
 
         fun mergeBookmarkLists(
             localList: List<AudioBookmark>?,
@@ -205,14 +228,22 @@ class SyncEngine(
         lan: LanConfig?,
         creds: DriveCreds?,
         activeKey: String?,
+        listeningStats: ListeningStatsState? = null,
+        dailyGoalMinutes: Int = 30,
     ): SyncResult {
-        val payload = state.toPayloadJson()
+        var curStats = listeningStats
+        val payload = state.toPayloadJson().apply {
+            if (curStats != null) {
+                put("listening_stats", curStats.toJson().put("daily_goal_minutes", dailyGoalMinutes))
+            }
+        }
         val via = mutableListOf<String>()
 
         if (lan != null) {
             val lanRes = kindleLan.postSync(lan, payload)
             mergeRemoteJson(state, lanRes.stateJson)
             mergeReadingAndQueue(state, lanRes.stateJson)
+            curStats = mergeListeningStatsFromJson(curStats, lanRes.stateJson)
             val viaCloud = creds?.providerDisplayName() ?: "Cloud"
             via.add(if (lanRes.cloudSynced) "Kindle + $viaCloud" else "Kindle Wi-Fi")
         } else if (creds != null && creds.syncProgressToDrive &&
@@ -221,8 +252,13 @@ class SyncEngine(
             val remoteIdx = driveApi.readAppDataJson(AUDIO_INDEX_FILE)
             if (remoteIdx != null) {
                 mergeRemoteJson(state, remoteIdx)
+                curStats = mergeListeningStatsFromJson(curStats, remoteIdx)
             }
-            val mergedPayload = state.toPayloadJson()
+            val mergedPayload = state.toPayloadJson().apply {
+                if (curStats != null) {
+                    put("listening_stats", curStats.toJson().put("daily_goal_minutes", dailyGoalMinutes))
+                }
+            }
             driveApi.writeAppDataJson(AUDIO_INDEX_FILE, mergedPayload)
             if (!activeKey.isNullOrBlank()) {
                 buildPerBookSnapshot(state, activeKey)?.let { single ->
@@ -245,6 +281,7 @@ class SyncEngine(
             mergedState = state,
             viaLabel = via.joinToString(" & ").ifBlank { "Local" },
             syncedAtMillis = System.currentTimeMillis(),
+            mergedListeningStats = curStats,
         )
     }
 

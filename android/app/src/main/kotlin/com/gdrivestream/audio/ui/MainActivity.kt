@@ -294,7 +294,7 @@ class MainActivity : ComponentActivity() {
                                         .fillMaxWidth()
                                         .background(
                                             Brush.verticalGradient(
-                                                listOf(Color(0xFF192236), GdsColors.SurfaceElevated)
+                                                listOf(GdsColors.HeroGradientTop, GdsColors.SurfaceElevated)
                                             )
                                         )
                                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
@@ -847,7 +847,7 @@ private fun MiniPlayerBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF141A28))
+            .background(GdsColors.MiniPlayerBg)
             .clickable { onOpenPlayer() },
     ) {
         LinearProgressIndicator(

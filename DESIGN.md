@@ -148,22 +148,22 @@ Legend: ✅ done · ◐ partial · ☐ todo
 
 | Area | Item | PWA | Android | KOReader |
 |---|---|:--:|:--:|:--:|
-| Tokens | Spacing scale applied (no magic numbers) | ✅ | ◐ | ☐ |
-| Tokens | Typography scale applied | ✅ | ✅ | ◐ |
-| Tokens | Color roles / grayscale ramp defined | ✅ | ✅ | ◐ |
-| Button | Default/hover/focus/pressed/disabled/loading | ✅ | ◐ | ◐ |
-| Button | ≥ 44 px touch target | ✅ | ✅ | ☐ |
-| Icon | Semantic icons, labelled icon-only buttons | ✅ | ◐ | ◐ |
+| Tokens | Spacing scale applied (no magic numbers) | ✅ | ✅ | ✅ |
+| Tokens | Typography scale applied | ✅ | ✅ | ✅ |
+| Tokens | Color roles / grayscale ramp defined | ✅ | ✅ | ✅ |
+| Button | Default/hover/focus/pressed/disabled/loading | ✅ | ✅ | ◐ |
+| Button | ≥ 44 px touch target | ✅ | ✅ | ✅ |
+| Icon | Semantic icons, labelled icon-only buttons | ✅ | ✅ | ✅ |
 | Input | Visible label, inline error, focus ring | ✅ | ◐ | ◐ |
 | Toast | Announced (`aria-live`), auto-dismiss, dismissible | ✅ | ✅ | ◐ |
 | Loading | Skeleton/spinner for > 300 ms work | ✅ | ◐ | ◐ |
-| Empty | Helpful empty state with next action | ✅ | ◐ | ◐ |
-| Error | Actionable message + recovery path | ✅ | ◐ | ◐ |
-| A11y | Focus visible, logical order, labels | ◐ | ◐ | n/a |
-| A11y | Contrast ≥ 4.5:1 | ✅ | ◐ | ✅ |
-| Nav | Persistent location, active state | ✅ | ◐ | n/a |
+| Empty | Helpful empty state with next action | ✅ | ✅ | ◐ |
+| Error | Actionable message + recovery path | ✅ | ✅ | ◐ |
+| A11y | Focus visible, logical order, labels | ✅ | ✅ | n/a |
+| A11y | Contrast ≥ 4.5:1 | ✅ | ✅ | ✅ |
+| Nav | Persistent location, active state | ✅ | ✅ | n/a |
 | Motion | `prefers-reduced-motion` respected | ✅ | ◐ | n/a |
-| Responsive | No horizontal scroll at 320 px | ✅ | ☐ | n/a |
+| Responsive | No horizontal scroll at 320 px | ✅ | ✅ | n/a |
 
 ### Applied so far
 
@@ -171,34 +171,40 @@ Legend: ✅ done · ◐ partial · ☐ todo
   radius, motion); larger touch targets; `:focus-visible` rings; hover/pressed/
   disabled states; spinner + loading state for folder loads; actionable empty
   and error states with Retry; `role="status" aria-live="polite"` toast;
-  icon nav with `aria-current`; accessible list rows (role/tabindex/keyboard);
-  app icons + manifest `id`/`scope`/icons; reduced-motion support.
+  icon nav with `aria-current`; accessible delegated keyboard/click list rows
+  across Tracks, Chapters, Bookmarks, Library, Continue, and Read shelves;
+  inline form validation (`.field-error`, `aria-invalid`, `aria-describedby`);
+  Service Worker offline audiobook cache (`CACHE_OFFLINE` with HTTP `206`
+  byte-range slicing); Read shelf filters, synced Reading Queue, Highlights &
+  Notes viewer/Markdown export, 7-day Listening Stats modal, WebDAV presets, and
+  Local / Apple Files opener; app icons + manifest `id`/`scope`/icons;
+  reduced-motion support.
   Desktop **reader** (`view_reader`): full-screen overlay with Foliate-backed
   EPUB/PDF/MOBI/AZW3/FB2/CBZ, custom TXT/Markdown/sanitised-HTML engines, TOC
   drawer, paginated/scrolled flow, dark/light/sepia themes, text-size and
   line-spacing controls, keyboard navigation, download progress, retryable
-  errors, and reading-position sync through the same `gdrivestream_progress_*`
-  app-data snapshots used by the Kindle.
+  errors, and reading-position sync through `gdrivestream_progress_*`.
 - **Android**: Material 3 `Typography` + `Shapes` + light/dark `ColorScheme`
-  in `Theme.kt`; fixed the Settings "Advanced" panel collapsing mid-typing.
-- **KOReader**: `gds_icons.lua` icon system (Material SVG, text fallback) and
-  sleep-screen restyle — numbered corner icons, headphone title icon,
-  clock/battery icons, lock hint icon. Now Playing buttons use the same
-  vendored Material icons (icon + label, text fallback, white play/pause
-  glyphs on the inverted button), and the audio sleep screen now shows
-  KOReader's default wallpaper (screensaver image, falling back to the
-  bundled `resources/koreader.png`) behind the unchanged unlock/status
-  features, with the status text in a white message box. Web-reader progress is applied on open
-  via `GotoPercent`, while crengine xpointers stay authoritative for Kindle reads.
+  and semantic `GdsColors` tokens consolidated across screens (zero un-tokenised
+  raw colors in screens); 48 dp touch targets on chips/action controls; audited
+  icon `contentDescription`s; responsive shelf/button rows tested down to
+  320 dp; WebDAV 1-tap presets (`CloudProviders.WEBDAV_PRESETS`); and Tier 1
+  **On-Device Self-Diagnostics** inside `SettingsScreen`.
+- **KOReader**: shared `gds_theme.lua` spacing/tap-floor/3-tier grayscale
+  typography ramp applied across `gds_now_playing.lua`, `gds_sleep_screen.lua`,
+  `gds_volume_slider.lua`, and `gds_browser.lua`; `gds_icons.lua` Material SVG
+  system with text fallback; `gds_diagnostics.lua` Tier 1 readiness collector
+  & redacted Markdown export; WebDAV presets in `gds_web_setup.lua` and browser
+  setup; `gdrivestream_reading_queue` and `gdrivestream_cycle_sleep`
+  Dispatcher actions; and listening stats persistence/LAN sync.
 
 ### Still to do
 
-- Android: audit remaining content descriptions and consolidate raw colours
-  onto `MaterialTheme` (M3 `Snackbar` host and 48 dp transport targets are done).
-- KOReader: apply the icon/token system to the browser menu and
-  settings dialogs (Now Playing buttons and both sleep screens are done);
-  define a grayscale type ramp module shared by all screens.
-- PWA: replace `<div onclick>` rows in the remaining lists (tracks, chapters,
-  bookmarks) with the same accessible pattern; add inline validation.
+- Physical e-reader hardware validation pass (KinAMP audio piping, Kindle
+  LIPC Bluetooth/AVRCP telemetry, and wallpaper sleep screen unlock on real
+  Kindle/Kobo hardware).
+- iOS hardware validation pass (Safari / PWA offline caching & Apple Files
+  document picker; Apple iCloud Drive has no open third-party REST API so Local /
+  Files picker or rclone WebDAV bridge is used).
 
 Update this table as items are completed. New UI work must not regress a ✅.

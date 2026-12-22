@@ -257,6 +257,7 @@ function PhoneCompanion:buildStatePayload()
         finished_audio = sync_payload.finished_audio or {},
         reading_books = reading_payload.books or {},
         reading_queue = reading_payload.reading_queue or (cfg:get("reading_queue") or {}),
+        listening_stats = sync_payload.listening_stats or (cfg.getListeningStats and cfg:getListeningStats() or {}),
     }
 end
 
@@ -546,6 +547,9 @@ function PhoneCompanion:_handleRequest(method, path, headers, body)
             local rstats = self.progress:mergeRemoteReadingState(payload)
             stats.books_updated = rstats.books_updated or 0
             stats.queue_updated = rstats.queue_updated or 0
+        end
+        if type(payload.listening_stats) == "table" and self.config and self.config.mergeListeningStats then
+            self.config:mergeListeningStats(payload.listening_stats)
         end
         if self.config and self.config.flush then
             self.config:flush()

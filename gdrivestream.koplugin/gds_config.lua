@@ -102,6 +102,9 @@ Config.DEFAULTS = {
 
     -- Cross-device Reading Queue (keyed by Drive file/folder ID)
     reading_queue = {},             -- Map of id -> { id, title, kind, ext, queued, updated_at, device }
+
+    -- Cross-device Listening Stats (synced with Android & PWA)
+    listening_stats = {},           -- { days = { ["YYYY-MM-DD"] = secs }, longest_streak = 0, daily_goal_minutes = 30 }
 }
 
 local SETTINGS_FILENAME = "gdrivestream.lua"
@@ -1327,6 +1330,133 @@ function Config:listReadingQueue()
         return (tonumber(a.updated_at) or 0) > (tonumber(b.updated_at) or 0)
     end)
     return out
+end
+
+Config.WEBDAV_PRESETS = {
+    {
+        id = "nextcloud",
+        name = "Nextcloud / ownCloud",
+        example_url = "https://cloud.example.com/remote.php/dav/files/USERNAME",
+        default_root = "/",
+        note = "Use an App Password if 2FA is enabled.",
+    },
+    {
+        id = "synology",
+        name = "Synology NAS (HTTPS)",
+        example_url = "https://nas.local:5006",
+        default_root = "/",
+        note = "Enable the WebDAV Server package on port 5006 (HTTPS) or 5005 (HTTP).",
+    },
+    {
+        id = "koofr",
+        name = "Koofr",
+        example_url = "https://app.koofr.net/dav/Koofr",
+        default_root = "/",
+        note = "Generate a dedicated App Password under Koofr Preferences -> Password.",
+    },
+    {
+        id = "pcloud",
+        name = "pCloud WebDAV",
+        example_url = "https://webdav.pcloud.com",
+        default_root = "/",
+        note = "Use https://ewebdav.pcloud.com for EU-region pCloud accounts.",
+    },
+    {
+        id = "custom",
+        name = "Custom WebDAV / rclone",
+        example_url = "https://host.example.com/dav",
+        default_root = "/",
+        note = "Works with rclone serve webdav or local bridges (iCloud Drive has no open Web API; use local Files picker or rclone bridge).",
+    },
+}
+
+function Config.getWebDavPreset(preset_id)
+    local pid = Config.trim(tostring(preset_id or "")):lower()
+    for _, p in ipairs(Config.WEBDAV_PRESETS) do
+        if p.id == pid then
+            return p
+        end
+    end
+    return nil
+end
+
+local function normalizeListeningDays(raw_days)
+    local out = {}
+    if type(raw_days) ~= "table" then
+        return out
+    end
+    for k, v in pairs(raw_days) do
+        local ks = tostring(k or "")
+        local sec = math.floor(tonumber(v) or 0)
+        if ks:match("^%d%d%d%d%-%d%d%-%d%d$") and sec > 0 then
+            out[ks] = sec
+        end
+    end
+    return out
+end
+
+function Config:getListeningStats()
+    local raw = self:get("listening_stats")
+    if type(raw) ~= "table" then
+        raw = {}
+    end
+    local goal = tonumber(raw.daily_goal_minutes) or 30
+    if goal < 5 then goal = 5 elseif goal > 360 then goal = 360 end
+    return {
+        days = normalizeListeningDays(raw.days),
+        longest_streak = math.max(0, math.floor(tonumber(raw.longest_streak) or 0)),
+        daily_goal_minutes = math.floor(goal),
+    }
+end
+
+function Config:recordListeningSeconds(delta_seconds, date_key, no_flush)
+    local delta = math.floor(tonumber(delta_seconds) or 0)
+    if delta <= 0 then
+        return self:getListeningStats()
+    end
+    local st = self:getListeningStats()
+    local day = (type(date_key) == "string" and date_key:match("^%d%d%d%d%-%d%d%-%d%d$"))
+        and date_key or os.date("%Y-%m-%d")
+    st.days[day] = (st.days[day] or 0) + delta
+    -- Bound retained history to latest 180 day keys
+    local keys = {}
+    for k in pairs(st.days) do keys[#keys + 1] = k end
+    table.sort(keys)
+    while #keys > 180 do
+        local oldest = table.remove(keys, 1)
+        st.days[oldest] = nil
+    end
+    self:set("listening_stats", st, no_flush)
+    return st
+end
+
+function Config:mergeListeningStats(remote_stats)
+    if type(remote_stats) ~= "table" then
+        return self:getListeningStats(), false
+    end
+    local cur = self:getListeningStats()
+    local changed = false
+    local rdays = normalizeListeningDays(remote_stats.days)
+    for d, sec in pairs(rdays) do
+        if sec > (cur.days[d] or 0) then
+            cur.days[d] = sec
+            changed = true
+        end
+    end
+    local rstreak = math.max(0, math.floor(tonumber(remote_stats.longest_streak) or 0))
+    if rstreak > cur.longest_streak then
+        cur.longest_streak = rstreak
+        changed = true
+    end
+    local rgoal = tonumber(remote_stats.daily_goal_minutes)
+    if rgoal and rgoal >= 5 and rgoal <= 360 and rgoal ~= cur.daily_goal_minutes and cur.daily_goal_minutes == 30 then
+        cur.daily_goal_minutes = math.floor(rgoal)
+        changed = true
+    end
+    if changed then
+        self:set("listening_stats", cur)
+    end
+    return cur, changed
 end
 
 return Config

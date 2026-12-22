@@ -520,16 +520,20 @@ function ProgressStore:buildAudioSyncPayload()
             finished[id] = tonumber(ts) or os.time()
         end
     end
+    local listening_stats = (self.config and self.config.getListeningStats)
+        and self.config:getListeningStats()
+        or { days = {}, longest_streak = 0, daily_goal_minutes = 30 }
     return {
         updated_at = os.time(),
         items = items,
         bookmarks = bookmarks,
         finished_audio = finished,
+        listening_stats = listening_stats,
     }
 end
 
 function ProgressStore:mergeRemoteAudioState(payload)
-    local stats = { updated = 0, bookmarks = 0, finished = 0 }
+    local stats = { updated = 0, bookmarks = 0, finished = 0, stats_updated = false }
     if not self.config or type(payload) ~= "table" then
         return stats
     end
@@ -600,6 +604,11 @@ function ProgressStore:mergeRemoteAudioState(payload)
                 stats.finished = stats.finished + 1
             end
         end
+    end
+
+    if type(payload.listening_stats) == "table" and self.config.mergeListeningStats then
+        local _, chg = self.config:mergeListeningStats(payload.listening_stats)
+        stats.stats_updated = chg
     end
 
     return stats

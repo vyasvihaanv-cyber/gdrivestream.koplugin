@@ -23,10 +23,11 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local logger = require("logger")
 local _ = require("gettext")
 
--- Icons are optional: if the icon bundle or SVG renderer is unavailable we fall
--- back to plain text so the screen is never blank.
+-- Icons & shared e-ink theme tokens
 local ok_icons, Icons = pcall(require, "gds_icons")
 if not ok_icons then Icons = nil end
+local ok_theme, GdsTheme = pcall(require, "gds_theme")
+if not ok_theme then GdsTheme = nil end
 
 local Screen = Device.screen
 
@@ -289,6 +290,9 @@ end
 
 function AudioSleepScreen:_scale(n)
     local scr = self.screen or Screen
+    if GdsTheme and GdsTheme.scale then
+        return GdsTheme.scale(n, scr)
+    end
     if scr and scr.scaleBySize then
         local ok, v = pcall(function() return scr:scaleBySize(n) end)
         if ok and type(v) == "number" then
@@ -313,7 +317,7 @@ end
 --- plain number fallback when icons are unavailable.
 function AudioSleepScreen:_makeCornerButton(label, size)
     local bs = (Size and Size.border and Size.border.window) or 2
-    local inner = math.max(16, size - 2 * bs)
+    local inner = math.max(GdsTheme and GdsTheme.minTapSize(self.screen or Screen) or 44, size - 2 * bs)
     local icon = self:_makeIcon("filter_" .. tostring(label), math.floor(inner * 0.72), {
         fallback = tostring(label),
         fallback_face = "cfont",
@@ -321,7 +325,7 @@ function AudioSleepScreen:_makeCornerButton(label, size)
     })
     local content = icon or TextWidget:new{
         text = label,
-        face = Font:getFace("cfont", 22),
+        face = GdsTheme and GdsTheme.face("corner", 22) or Font:getFace("cfont", 22),
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
     return FrameContainer:new{
@@ -343,7 +347,7 @@ end
 function AudioSleepScreen:_makeIconLabelRow(icon_name, text, icon_size, font_size)
     local label = TextWidget:new{
         text = tostring(text),
-        face = Font:getFace("smallinfofont", font_size or 18),
+        face = GdsTheme and GdsTheme.face("body", font_size or 18) or Font:getFace("smallinfofont", font_size or 18),
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
     local icon = self:_makeIcon(icon_name, icon_size or 20)
@@ -353,7 +357,7 @@ function AudioSleepScreen:_makeIconLabelRow(icon_name, text, icon_size, font_siz
     return HorizontalGroup:new{
         align = "center",
         icon,
-        HorizontalSpan:new{ width = self:_scale(5) },
+        HorizontalSpan:new{ width = self:_scale(4) },
         label,
     }
 end
@@ -483,19 +487,19 @@ function AudioSleepScreen:init()
     local text_w = math.floor(self.sw * 0.78)
     self.title_widget = TextWidget:new{
         text = _("Playing audio"),
-        face = Font:getFace("tfont", 32),
+        face = GdsTheme and GdsTheme.face("display", 30) or Font:getFace("tfont", 30),
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
     self.subtitle_widget = TextBoxWidget:new{
         text = status_line,
-        face = Font:getFace("smallinfofont", 18),
+        face = GdsTheme and GdsTheme.face("body", 18) or Font:getFace("smallinfofont", 18),
         width = text_w,
         alignment = "center",
         fgcolor = Blitbuffer.COLOR_BLACK,
     }
     self.hint_widget = TextBoxWidget:new{
         text = defaultHintText(),
-        face = Font:getFace("smallinfofont", 16),
+        face = GdsTheme and GdsTheme.face("caption", 16) or Font:getFace("smallinfofont", 16),
         width = text_w,
         alignment = "center",
         fgcolor = Blitbuffer.COLOR_BLACK,
@@ -508,7 +512,7 @@ function AudioSleepScreen:init()
         title_row = HorizontalGroup:new{
             align = "center",
             title_icon,
-            HorizontalSpan:new{ width = self:_scale(10) },
+            HorizontalSpan:new{ width = GdsTheme and GdsTheme.space(3, self.screen or Screen) or self:_scale(12) },
             self.title_widget,
         }
     end
@@ -519,7 +523,7 @@ function AudioSleepScreen:init()
     local function add_meta(widget, gap)
         if not widget then return end
         if meta_added then
-            table.insert(meta_items, HorizontalSpan:new{ width = gap or self:_scale(18) })
+            table.insert(meta_items, HorizontalSpan:new{ width = gap or (GdsTheme and GdsTheme.space(4, self.screen or Screen) or self:_scale(16)) })
         end
         table.insert(meta_items, widget)
         meta_added = true
@@ -557,20 +561,24 @@ function AudioSleepScreen:init()
     -- KOReader's default wallpaper (below). Cover art still shows on
     -- the Now Playing screen.
     table.insert(center_items, title_row)
+    local sp_3 = GdsTheme and GdsTheme.space(3, self.screen or Screen) or self:_scale(12)
+    local sp_4 = GdsTheme and GdsTheme.space(4, self.screen or Screen) or self:_scale(16)
+    local sp_5 = GdsTheme and GdsTheme.space(5, self.screen or Screen) or self:_scale(24)
+    local sp_2 = GdsTheme and GdsTheme.space(2, self.screen or Screen) or self:_scale(8)
     if status_line ~= "" then
-        table.insert(center_items, VerticalSpan:new{ width = self:_scale(12) })
+        table.insert(center_items, VerticalSpan:new{ width = sp_3 })
         table.insert(center_items, self.subtitle_widget)
     end
     if meta_added then
-        table.insert(center_items, VerticalSpan:new{ width = self:_scale(14) })
+        table.insert(center_items, VerticalSpan:new{ width = sp_4 })
         table.insert(center_items, meta_items)
     end
-    table.insert(center_items, VerticalSpan:new{ width = self:_scale(22) })
+    table.insert(center_items, VerticalSpan:new{ width = sp_5 })
     -- Hint: lock icon above the instruction text.
     local hint_icon = self:_makeIcon("lock", self:_scale(16))
     if hint_icon then
         table.insert(center_items, hint_icon)
-        table.insert(center_items, VerticalSpan:new{ width = self:_scale(6) })
+        table.insert(center_items, VerticalSpan:new{ width = sp_2 })
     end
     table.insert(center_items, self.hint_widget)
 

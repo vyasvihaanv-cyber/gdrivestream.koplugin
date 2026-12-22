@@ -96,21 +96,25 @@ fun ContinueScreen(
     ) {
         // Active Offline Download Progress Banner
         ui.offlineState.activeDownload?.let { dl ->
-            GdsCard(borderColor = GdsColors.Accent, containerColor = Color(0xFF10203A), contentPadding = 12.dp) {
+            GdsCard(borderColor = GdsColors.Accent, containerColor = GdsColors.DownloadBg, contentPadding = 12.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Icon(Icons.Default.Download, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(18.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("Downloading: ${dl.title}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = GdsColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("Track ${dl.completedTracks + 1}/${dl.totalTracks}: ${dl.currentTrackName}", fontSize = 11.sp, color = GdsColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    IconButton(onClick = { vm.cancelOfflineDownload(dl.key) }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel download", tint = GdsColors.TextMuted, modifier = Modifier.size(16.dp))
+                    IconButton(onClick = { vm.cancelOfflineDownload(dl.key) }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Cancel download", tint = GdsColors.TextMuted, modifier = Modifier.size(18.dp))
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -135,14 +139,18 @@ fun ContinueScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Default.LocalFireDepartment,
                         contentDescription = null,
-                        tint = if (stats.currentStreakDays > 0) Color(0xFFF59E0B) else GdsColors.TextMuted,
+                        tint = if (stats.currentStreakDays > 0) GdsColors.StreakAmber else GdsColors.TextMuted,
                         modifier = Modifier.size(20.dp),
                     )
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (stats.currentStreakDays > 0) "${stats.currentStreakDays}-day listening streak"
                             else "Start your listening streak",
@@ -175,7 +183,7 @@ fun ContinueScreen(
         }
 
         ui.kindleLive?.let { kl ->
-            GdsCard(borderColor = GdsColors.Accent, containerColor = Color(0xFF141D2F)) {
+            GdsCard(borderColor = GdsColors.Accent, containerColor = GdsColors.LiveKindleBg) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -298,7 +306,7 @@ fun ContinueScreen(
             }
         }
 
-        // Segmented Shelf Filter Bar (All / Offline / Kindle Books / Queue)
+        // Segmented Shelf Filter Bar (All / Offline / Books / Queue)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ContinueShelfFilter.entries.forEach { tab ->
                 val count = when (tab) {
@@ -308,23 +316,28 @@ fun ContinueScreen(
                     ContinueShelfFilter.QUEUE -> ui.readingQueue.size
                 }
                 val selected = shelfFilter == tab
+                val shortName = if (tab == ContinueShelfFilter.EBOOKS) "Books" else tab.label
                 Surface(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(10.dp),
                     color = if (selected) GdsColors.Accent else GdsColors.CardAlt,
                     border = BorderStroke(1.dp, if (selected) GdsColors.Accent else GdsColors.Border),
                     onClick = { shelfFilter = tab },
                 ) {
-                    Text(
-                        text = if (count > 0 && tab != ContinueShelfFilter.ALL) "${tab.label} ($count)" else tab.label,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selected) Color.White else GdsColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (count > 0 && tab != ContinueShelfFilter.ALL) "$shortName ($count)" else shortName,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else GdsColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
                 }
             }
         }
@@ -350,34 +363,41 @@ fun ContinueScreen(
                         Spacer(Modifier.height(14.dp))
                         Button(
                             onClick = { vm.selectTab(MainTab.LIBRARY) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Browse ${ui.creds?.providerDisplayName() ?: "Cloud"} Library", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Browse ${ui.creds?.providerDisplayName() ?: "Cloud"} Library",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = onScanQr,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, GdsColors.Border),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                             ) {
                                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Link Kindle", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                                Text("Link Kindle", fontSize = 12.sp, color = GdsColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = onPickLocalAudio,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, GdsColors.Border),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                             ) {
                                 Icon(Icons.Default.AudioFile, contentDescription = null, tint = GdsColors.TextMuted, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Local File", fontSize = 12.sp, color = GdsColors.TextPrimary)
+                                Text("Local File", fontSize = 12.sp, color = GdsColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -398,7 +418,7 @@ fun ContinueScreen(
 
                         GdsCard(
                             borderColor = if (isLoadedNow) GdsColors.Accent else GdsColors.Border,
-                            containerColor = if (isLoadedNow) Color(0xFF151E30) else GdsColors.Card,
+                            containerColor = if (isLoadedNow) GdsColors.ActiveCardBg else GdsColors.Card,
                             modifier = Modifier.clickable {
                                 if (isLoadedNow) vm.selectTab(MainTab.PLAYER) else vm.resumeRecent(rec)
                             },
@@ -467,7 +487,7 @@ fun ContinueScreen(
                                         else if (isOffline) vm.removeOfflineBook(rec.key)
                                         else vm.downloadRecentBook(rec)
                                     },
-                                    modifier = Modifier.size(34.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = when {
@@ -475,28 +495,38 @@ fun ContinueScreen(
                                             isOffline -> Icons.Default.CheckCircle
                                             else -> Icons.Default.Download
                                         },
-                                        contentDescription = "Download offline",
+                                        contentDescription = when {
+                                            isDl -> "Cancel offline download"
+                                            isOffline -> "Remove offline download"
+                                            else -> "Download offline"
+                                        },
                                         tint = if (isOffline) GdsColors.BlueBadgeText else GdsColors.TextMuted,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                 }
-                                Spacer(Modifier.width(4.dp))
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(if (isLoadedNow) GdsColors.Accent else GdsColors.CardAlt)
                                         .clickable {
                                             if (isLoadedNow) vm.togglePlayPause() else vm.resumeRecent(rec)
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Resume",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isLoadedNow) GdsColors.Accent else GdsColors.CardAlt),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = if (isLoadedNow) "Play or pause $titleText" else "Resume $titleText",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
 
@@ -647,13 +677,13 @@ fun ContinueScreen(
                                 }
                                 IconButton(
                                     onClick = { vm.toggleReadingQueue(book.fileId, cleanTitle, kind = "ebook", ext = book.ext) },
-                                    modifier = Modifier.size(34.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = if (isQueued) Icons.Default.CheckCircle else Icons.Default.BookmarkAdd,
                                         contentDescription = "Toggle queue",
-                                        tint = if (isQueued) Color(0xFFFBBF24) else GdsColors.TextMuted,
-                                        modifier = Modifier.size(18.dp),
+                                        tint = if (isQueued) GdsColors.StreakGold else GdsColors.TextMuted,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                                 Icon(Icons.Default.ChevronRight, contentDescription = "View highlights", tint = GdsColors.TextMuted, modifier = Modifier.size(18.dp))

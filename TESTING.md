@@ -86,16 +86,26 @@ and the **phone**; note the plugin/app version in the title.
 - [ ] Kill the app mid-track, reopen: position is restored.
 - [ ] Sign out: accounts cleared, history kept, no crash.
 
+### On-device Self-Diagnostics (redacted Markdown report)
+
+Before logging a Tier 1 or Tier 3 report, run the built-in software readiness
+check (redacts all OAuth tokens, API keys, and passwords):
+
+- **KOReader:** **Tools → Google Drive Stream → Run Self-Diagnostics (Tier 1)…**
+  (writes `koreader/settings/gdrivestream_diagnostics.md`).
+- **Android:** **Settings → On-Device Self-Diagnostics (Tier 1) → Run Self-Check**,
+  then tap **Copy Report**.
+
 ### Every release
 
-- [ ] `ci.yml` is green on `main`.
+- [ ] `ci.yml` is green on `main` (LuaJIT tests 1–43 + Android unit & instrumentation matrix).
 - [ ] Release notes list known issues and which Tier 2 profiles were exercised.
 
 ## Tier 3 — community beta program
 
 Because you cannot buy one of every e-reader, let volunteers do it:
 
-1. **Ship betas as GitHub pre-releases**, e.g. `v1.15.0-beta.1`. The Android
+1. **Ship betas as GitHub pre-releases**, e.g. `v1.18.0-beta.1`. The Android
    workflow attaches the APK automatically; plugin ZIPs come from
    `scripts/package_plugin.py`.
 2. **Ask for one report per device** using the *Beta test report* issue
@@ -103,9 +113,9 @@ Because you cannot buy one of every e-reader, let volunteers do it:
    exact model, KOReader/Android version, storage type, and which checklist
    items failed.
 3. **Collect diagnostics up front**:
-   - KOReader: `Settings → Help → About` (version), plus
-     `koreader/crash.log` / `koreader/crash.log.old` if present.
-   - Android: `Settings → About phone` (model, Android version) and
+   - KOReader: On-device **Run Self-Diagnostics (Tier 1)…**, `Settings → Help → About`,
+     plus `koreader/crash.log` / `koreader/crash.log.old` if present.
+   - Android: **Run Self-Check → Copy Report**, `Settings → About phone`, and
      `adb logcat -d > log.txt` filtered by `com.gdrivestream.audio`.
 4. **Label issues** `beta`, `device:kobo`, `device:pocketbook`, etc. Fix the
    blocker, then ask the reporter to re-test the next beta.
@@ -116,7 +126,8 @@ have open `crash` or `data-loss` labels.
 ## Adding coverage without new hardware
 
 - New top-level Android screen → extend `MainActivitySmokeTest`.
-- New plugin feature → add a numbered test in `tests/run_tests.lua`; mock the
-  KOReader widget it needs (see existing `ImageWidget` / `OverlapGroup` mocks).
+- New plugin feature → add a numbered test in `tests/run_tests.lua` (currently
+  Tests 1–43); mock the KOReader widget it needs (see existing `ImageWidget` /
+  `OverlapGroup` mocks).
 - New device-specific behaviour → gate it behind a capability check and unit
   test the branch, don't rely on owning the device.

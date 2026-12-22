@@ -186,6 +186,27 @@ class GdsApp : Application() {
         return updated
     }
 
+    fun mergeListeningStats(remote: ListeningStatsState): ListeningStatsState {
+        val updated = synchronized(statsLock) {
+            val cur = listeningStats
+            val mergedDays = cur.dailySeconds.toMutableMap()
+            var changed = false
+            for ((day, sec) in remote.dailySeconds) {
+                if (sec > (mergedDays[day] ?: 0L)) {
+                    mergedDays[day] = sec
+                    changed = true
+                }
+            }
+            val bestStreak = maxOf(cur.longestStreakDays, remote.longestStreakDays)
+            if (bestStreak != cur.longestStreakDays) changed = true
+            val next = if (changed) ListeningStatsState(dailySeconds = mergedDays, longestStreakDays = bestStreak) else cur
+            listeningStats = next
+            next
+        }
+        prefsStore.saveListeningStats(updated)
+        return updated
+    }
+
     fun persistSyncState() {
         synchronized(syncStateLock) {
             prefsStore.saveState(syncState)
