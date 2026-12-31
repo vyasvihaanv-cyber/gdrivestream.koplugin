@@ -126,6 +126,9 @@ class PrefsStore(context: Context) {
         offlineWifiOnly = prefs.getBoolean(KEY_OFFLINE_WIFI_ONLY, true),
         autoDeleteOfflineOnFinish = prefs.getBoolean(KEY_AUTO_DELETE_OFFLINE, false),
         autoFetchCovers = prefs.getBoolean(KEY_AUTO_FETCH_COVERS, true),
+        themeMode = prefs.getString(KEY_THEME_MODE, com.gdrivestream.audio.model.ThemeMode.DARK.id)
+            ?: com.gdrivestream.audio.model.ThemeMode.DARK.id,
+        shakeToExtendSleep = prefs.getBoolean(KEY_SHAKE_SLEEP, false),
     )
 
     fun saveUserPrefs(userPrefs: UserPrefs) {
@@ -138,6 +141,8 @@ class PrefsStore(context: Context) {
             .putBoolean(KEY_OFFLINE_WIFI_ONLY, userPrefs.offlineWifiOnly)
             .putBoolean(KEY_AUTO_DELETE_OFFLINE, userPrefs.autoDeleteOfflineOnFinish)
             .putBoolean(KEY_AUTO_FETCH_COVERS, userPrefs.autoFetchCovers)
+            .putString(KEY_THEME_MODE, userPrefs.themeMode)
+            .putBoolean(KEY_SHAKE_SLEEP, userPrefs.shakeToExtendSleep)
             .apply()
     }
 
@@ -205,6 +210,8 @@ class PrefsStore(context: Context) {
         private const val KEY_OFFLINE_WIFI_ONLY = "pref_offline_wifi_only"
         private const val KEY_AUTO_DELETE_OFFLINE = "pref_auto_delete_offline"
         private const val KEY_AUTO_FETCH_COVERS = "pref_auto_fetch_covers"
+        private const val KEY_THEME_MODE = "pref_theme_mode"
+        private const val KEY_SHAKE_SLEEP = "pref_shake_sleep"
         private const val KEY_OFFLINE_BOOKS = "offline_books_v1"
         private const val KEY_LISTENING_STATS = "listening_stats_v1"
         private const val KEY_WEB_CID = "oauth_web_cid"

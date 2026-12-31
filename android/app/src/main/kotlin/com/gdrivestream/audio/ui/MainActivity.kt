@@ -18,14 +18,20 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -53,6 +60,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -62,6 +70,7 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
@@ -96,6 +105,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -106,19 +116,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.gdrivestream.audio.BuildConfig
+import com.gdrivestream.audio.GdsApp
 import com.gdrivestream.audio.data.NaturalSort
+import com.gdrivestream.audio.model.ThemeMode
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val vm: PlayerControllerViewModel by viewModels()
@@ -133,13 +149,34 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            GdsTheme {
-                val ui by vm.uiState.collectAsState()
+            val ui by vm.uiState.collectAsState()
+            val themeMode = ThemeMode.fromId(ui.prefs.themeMode)
+            GdsTheme(themeMode = themeMode) {
+                val isLightSystemBar = GdsColors.isLight
+                LaunchedEffect(isLightSystemBar) {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isLightSystemBar) {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        },
+                        navigationBarStyle = if (isLightSystemBar) {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        },
+                    )
+                }
                 val drawerState = rememberDrawerState(DrawerValue.Closed)
                 val snackbarHostState = remember { SnackbarHostState() }
                 val scope = rememberCoroutineScope()
                 var showSignOutDialog by remember { mutableStateOf(false) }
                 var showStatsDialog by remember { mutableStateOf(false) }
+                var showStatusDialog by remember { mutableStateOf(false) }
+                var miniDismissed by remember { mutableStateOf(false) }
+                LaunchedEffect(ui.activeKey, ui.currentTrackIndex, ui.isPlaying) {
+                    if (ui.isPlaying) miniDismissed = false
+                }
 
                 val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
                     val content = result.contents
@@ -248,9 +285,10 @@ class MainActivity : ComponentActivity() {
                 val isConnected = ui.creds?.hasValidAuth() == true || ui.lan != null
                 val hasActiveWorkspace = isConnected || ui.playlist.isNotEmpty()
 
-                BackHandler(enabled = drawerState.isOpen || ui.isSettingsOpen) {
+                BackHandler(enabled = drawerState.isOpen || ui.isPlayerOpen || ui.isSettingsOpen) {
                     when {
                         drawerState.isOpen -> scope.launch { drawerState.close() }
+                        ui.isPlayerOpen -> vm.closePlayer()
                         ui.isSettingsOpen -> vm.closeSettings()
                     }
                 }
@@ -568,7 +606,7 @@ class MainActivity : ComponentActivity() {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(56.dp)
+                                            .height(54.dp)
                                             .padding(horizontal = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -593,10 +631,11 @@ class MainActivity : ComponentActivity() {
                                         val provShort = ui.creds?.providerDisplayName()?.let { if (it == "Google Drive") "Drive" else it } ?: "Cloud"
                                         val headerTitle = when {
                                             ui.isSettingsOpen -> "Settings"
-                                            !hasActiveWorkspace -> "GDriveStream Audio"
-                                            ui.activeTab == MainTab.CONTINUE -> "Continue"
+                                            !hasActiveWorkspace -> "GDriveStream"
+                                            ui.activeTab == MainTab.CONTINUE -> "Home"
                                             ui.activeTab == MainTab.LIBRARY -> "$provShort Library"
-                                            else -> "Now Playing"
+                                            ui.activeTab == MainTab.BOOKS -> "Books & Notes"
+                                            else -> "GDriveStream"
                                         }
                                         Text(
                                             text = headerTitle,
@@ -608,7 +647,11 @@ class MainActivity : ComponentActivity() {
                                             modifier = Modifier.weight(1f),
                                         )
 
-                                        ConnectionPill(ui.lan, ui.creds)
+                                        CompactConnectionDot(
+                                            lan = ui.lan,
+                                            creds = ui.creds,
+                                            onClick = { showStatusDialog = true },
+                                        )
 
                                         if (isConnected) {
                                             val inf = rememberInfiniteTransition(label = "syncSpin")
@@ -647,14 +690,6 @@ class MainActivity : ComponentActivity() {
                                             .fillMaxWidth()
                                             .navigationBarsPadding(),
                                     ) {
-                                        if (ui.playlist.isNotEmpty() && ui.activeTab != MainTab.PLAYER) {
-                                            MiniPlayerBar(
-                                                ui = ui,
-                                                onOpenPlayer = { vm.selectTab(MainTab.PLAYER) },
-                                                onTogglePlayPause = { vm.togglePlayPause() },
-                                                onRewind = { vm.seekRelativeSeconds(-ui.prefs.skipSeconds) },
-                                            )
-                                        }
                                         HorizontalDivider(color = GdsColors.Border)
                                         NavigationBar(
                                             containerColor = GdsColors.SurfaceElevated,
@@ -670,8 +705,8 @@ class MainActivity : ComponentActivity() {
                                             NavigationBarItem(
                                                 selected = ui.activeTab == MainTab.CONTINUE,
                                                 onClick = { vm.selectTab(MainTab.CONTINUE) },
-                                                icon = { Icon(Icons.Default.History, contentDescription = null) },
-                                                label = { Text("Continue", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                                icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                                                label = { Text("Home", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                                                 colors = itemColors,
                                             )
                                             NavigationBarItem(
@@ -682,10 +717,10 @@ class MainActivity : ComponentActivity() {
                                                 colors = itemColors,
                                             )
                                             NavigationBarItem(
-                                                selected = ui.activeTab == MainTab.PLAYER,
-                                                onClick = { vm.selectTab(MainTab.PLAYER) },
-                                                icon = { Icon(Icons.Default.Headphones, contentDescription = null) },
-                                                label = { Text("Player", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                                selected = ui.activeTab == MainTab.BOOKS,
+                                                onClick = { vm.selectTab(MainTab.BOOKS) },
+                                                icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+                                                label = { Text("Books", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                                                 colors = itemColors,
                                             )
                                         }
@@ -756,11 +791,91 @@ class MainActivity : ComponentActivity() {
                                         onPickLocalAudio = openLocalPicker,
                                     )
 
-                                    else -> PlayerScreen(ui, vm)
+                                    else -> BooksScreen(ui, vm)
+                                }
+
+                                // Floating Pill Mini-Player hovering above Bottom Navigation Bar
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = hasActiveWorkspace && !ui.isSettingsOpen && !ui.isPlayerOpen && ui.playlist.isNotEmpty() && !miniDismissed,
+                                    enter = slideInVertically { it / 2 } + fadeIn(),
+                                    exit = slideOutVertically { it / 2 } + fadeOut(),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 10.dp),
+                                ) {
+                                    MiniPlayerBar(
+                                        ui = ui,
+                                        onOpenPlayer = { vm.openPlayer() },
+                                        onTogglePlayPause = { vm.togglePlayPause() },
+                                        onRewind = { vm.seekRelativeSeconds(-ui.prefs.skipSeconds) },
+                                        onSkipTrack = { delta -> vm.skipTrack(delta) },
+                                        onDismiss = {
+                                            if (ui.isPlaying) vm.togglePlayPause()
+                                            miniDismissed = true
+                                        },
+                                    )
                                 }
                             }
                         }
                     }
+                }
+
+                // Full-screen Now Playing overlay sheet
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = ui.isPlayerOpen && hasActiveWorkspace && !ui.isSettingsOpen,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                ) {
+                    PlayerScreen(
+                        ui = ui,
+                        vm = vm,
+                        onCollapse = { vm.closePlayer() },
+                    )
+                }
+
+                if (showStatusDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showStatusDialog = false },
+                        containerColor = GdsColors.Card,
+                        titleContentColor = GdsColors.TextPrimary,
+                        title = { Text("Connection Status") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = ui.creds?.let { "Cloud: ${it.providerDisplayName()}" } ?: "Cloud: Not connected",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = GdsColors.TextPrimary,
+                                )
+                                Text(
+                                    text = ui.lan?.let { "Kindle LAN: ${it.baseUrl}" } ?: "Kindle LAN: Not linked",
+                                    fontSize = 13.sp,
+                                    color = GdsColors.TextMuted,
+                                )
+                                Text(
+                                    text = ui.syncStatusText,
+                                    fontSize = 12.sp,
+                                    color = GdsColors.TextMuted,
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                showStatusDialog = false
+                                if (isConnected) vm.syncAll(interactive = true) else vm.openSettings()
+                            }) {
+                                Text(if (isConnected) "Sync Now" else "Settings")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                showStatusDialog = false
+                                vm.openSettings()
+                            }) {
+                                Text("Settings", color = GdsColors.Accent)
+                            }
+                        },
+                    )
                 }
 
                 if (showStatsDialog) {
@@ -837,6 +952,8 @@ private fun MiniPlayerBar(
     onOpenPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onRewind: () -> Unit,
+    onSkipTrack: (Int) -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val track = ui.playlist.getOrNull(ui.currentTrackIndex) ?: return
     val title = ui.activeTitle.ifBlank { track.name }
@@ -844,80 +961,136 @@ private fun MiniPlayerBar(
     val durSec = ui.durationMs / 1000L
     val progress = if (durSec > 0L) (posSec.toFloat() / durSec.toFloat()).coerceIn(0f, 1f) else 0f
 
-    Column(
+    val coverKey = ui.activeKey ?: ui.activeFolderId ?: title
+    val app = remember { runCatching { GdsApp.instance }.getOrNull() }
+    val coverRevs by (app?.coverArt?.revisions ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap()) }).collectAsState()
+    val coverBytes = remember(coverKey, coverRevs[coverKey]) {
+        app?.coverArt?.getCachedCoverBytes(coverKey)
+    }
+    val ambientColor = remember(coverBytes, title) {
+        extractAmbientColor(coverBytes, title)
+    }
+
+    var dragX by remember(ui.activeKey, ui.currentTrackIndex) { mutableFloatStateOf(0f) }
+    var dragY by remember(ui.activeKey, ui.currentTrackIndex) { mutableFloatStateOf(0f) }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = GdsColors.MiniPlayerBg,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, ambientColor.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
-            .background(GdsColors.MiniPlayerBg)
+            .offset { IntOffset((dragX * 0.45f).roundToInt(), (dragY.coerceAtLeast(0f) * 0.55f).roundToInt()) }
+            .pointerInput(ui.activeKey, ui.currentTrackIndex, ui.playlist.size) {
+                detectDragGestures(
+                    onDragEnd = {
+                        if (abs(dragX) > abs(dragY) && abs(dragX) > 90f && ui.playlist.size > 1) {
+                            onSkipTrack(if (dragX < 0f) 1 else -1)
+                        } else if (dragY > 70f && dragY > abs(dragX)) {
+                            onDismiss()
+                        }
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDragCancel = {
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragX += dragAmount.x
+                        dragY += dragAmount.y
+                    },
+                )
+            }
             .clickable { onOpenPlayer() },
     ) {
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier.fillMaxWidth().height(2.5.dp),
-            color = GdsColors.Accent,
-            trackColor = GdsColors.Border,
-        )
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            ambientColor.copy(alpha = if (GdsColors.isLight) 0.14f else 0.24f),
+                            GdsColors.MiniPlayerBg,
+                        ),
+                    ),
+                ),
         ) {
-            BookCoverArt(
-                title = title,
-                size = 40.dp,
-                cornerRadius = 10.dp,
-                fontSize = 13.sp,
-                isActive = ui.isPlaying,
-                coverKey = ui.activeKey,
-                coverFolderId = ui.activeFolderId,
-                coverSampleTrack = track,
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = GdsColors.TextPrimary,
-                )
-                val sub = buildString {
-                    append(NaturalSort.formatClock(posSec))
-                    if (durSec > 0L) append(" / ${NaturalSort.formatClock(durSec)}")
-                    if (ui.playlist.size > 1) append(" · Track ${ui.currentTrackIndex + 1}/${ui.playlist.size}")
-                }
-                Text(
-                    text = sub,
-                    fontSize = 11.sp,
-                    color = GdsColors.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            IconButton(onClick = onRewind) {
-                Icon(
-                    imageVector = Icons.Default.FastRewind,
-                    contentDescription = "Skip back",
-                    tint = GdsColors.TextPrimary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(2.dp))
-            Surface(
-                shape = CircleShape,
-                color = GdsColors.Accent,
-                onClick = onTogglePlayPause,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                BookCoverArt(
+                    title = title,
+                    size = 44.dp,
+                    cornerRadius = 11.dp,
+                    fontSize = 14.sp,
+                    isActive = ui.isPlaying,
+                    coverKey = ui.activeKey,
+                    coverFolderId = ui.activeFolderId,
+                    coverSampleTrack = track,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = GdsColors.TextPrimary,
+                    )
+                    val sub = buildString {
+                        append(NaturalSort.formatClock(posSec))
+                        if (durSec > 0L) append(" / ${NaturalSort.formatClock(durSec)}")
+                        if (ui.playlist.size > 1) append(" · Track ${ui.currentTrackIndex + 1}/${ui.playlist.size}")
+                    }
+                    Text(
+                        text = sub,
+                        fontSize = 11.sp,
+                        color = GdsColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = onRewind,
+                    modifier = Modifier.size(48.dp),
+                ) {
                     Icon(
-                        imageVector = if (ui.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (ui.isPlaying) "Pause" else "Play",
-                        tint = Color.White,
+                        imageVector = Icons.Default.FastRewind,
+                        contentDescription = "Skip back",
+                        tint = GdsColors.TextPrimary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
+                Surface(
+                    shape = CircleShape,
+                    color = ambientColor,
+                    onClick = onTogglePlayPause,
+                ) {
+                    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (ui.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (ui.isPlaying) "Pause" else "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
             }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+                color = ambientColor,
+                trackColor = GdsColors.Border.copy(alpha = 0.5f),
+            )
         }
     }
 }

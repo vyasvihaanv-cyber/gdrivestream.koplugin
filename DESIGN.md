@@ -167,29 +167,42 @@ Legend: ✅ done · ◐ partial · ☐ todo
 
 ### Applied so far
 
-- **PWA**: tokenised `:root` (M3 colour roles, 4-px spacing, type scale,
-  radius, motion); larger touch targets; `:focus-visible` rings; hover/pressed/
-  disabled states; spinner + loading state for folder loads; actionable empty
-  and error states with Retry; `role="status" aria-live="polite"` toast;
-  icon nav with `aria-current`; accessible delegated keyboard/click list rows
-  across Tracks, Chapters, Bookmarks, Library, Continue, and Read shelves;
-  inline form validation (`.field-error`, `aria-invalid`, `aria-describedby`);
-  Service Worker offline audiobook cache (`CACHE_OFFLINE` with HTTP `206`
-  byte-range slicing); Read shelf filters, synced Reading Queue, Highlights &
-  Notes viewer/Markdown export, 7-day Listening Stats modal, WebDAV presets, and
-  Local / Apple Files opener; app icons + manifest `id`/`scope`/icons;
-  reduced-motion support.
+  - **PWA (`1.19.0`)**: tokenised `:root` (M3 colour roles, 4-px spacing, type scale,
+  radius, motion) plus **System / Dark / AMOLED / Light** adaptive theme
+  tokens and cover-art ambient accent extraction; larger 184 px hero cover
+  with double-tap sides to skip; Floating Pill Mini-Player above bottom nav;
+  modal Sleep Timer sheet (`+5 min` extend); Home "Jump Back In" hero card;
+  Library 2-column Cover Grid toggle, Sort toggle & clickable breadcrumb chips;
+  larger touch targets; `:focus-visible` rings; hover/pressed/disabled states;
+  spinner + loading state for folder loads; actionable empty and error states
+  with Retry; `role="status" aria-live="polite"` toast; icon nav with
+  `aria-current`; accessible delegated keyboard/click list rows across Tracks,
+  Chapters, Bookmarks, Library, Continue, and Read shelves; inline form
+  validation (`.field-error`, `aria-invalid`, `aria-describedby`); Service
+  Worker offline audiobook cache (`CACHE_OFFLINE` with HTTP `206` byte-range
+  slicing); Read shelf filters, synced Reading Queue, styled Highlights quote
+  cards with Markdown export & Copy Quote, 7-day Listening Stats modal, WebDAV
+  presets, and Local / Apple Files opener; app icons + manifest
+  `id`/`scope`/icons; reduced-motion support.
   Desktop **reader** (`view_reader`): full-screen overlay with Foliate-backed
   EPUB/PDF/MOBI/AZW3/FB2/CBZ, custom TXT/Markdown/sanitised-HTML engines, TOC
   drawer, paginated/scrolled flow, dark/light/sepia themes, text-size and
   line-spacing controls, keyboard navigation, download progress, retryable
   errors, and reading-position sync through `gdrivestream_progress_*`.
-- **Android**: Material 3 `Typography` + `Shapes` + light/dark `ColorScheme`
-  and semantic `GdsColors` tokens consolidated across screens (zero un-tokenised
-  raw colors in screens); 48 dp touch targets on chips/action controls; audited
-  icon `contentDescription`s; responsive shelf/button rows tested down to
-  320 dp; WebDAV 1-tap presets (`CloudProviders.WEBDAV_PRESETS`); and Tier 1
-  **On-Device Self-Diagnostics** inside `SettingsScreen`.
+- **Android (`1.19.0`)**: Adaptive `LocalGdsPalette` (`System`, `Dark`,
+  `AMOLED`, `Light`) with `GdsColors` tokens and dynamic edge-to-edge system
+  bars; Minimal Top Bar with `CompactConnectionDot`; 3-tab bottom bar (`Home`,
+  `Library`, `Books`) + swipeable **Floating Pill Mini-Player** (cover ambient
+  tint, swipe track skip, swipe down dismiss); full-screen **Now Playing** sheet
+  (`232 dp` ambient hero cover, double-tap sides to skip, centered transport,
+  `ModalBottomSheet` drawers for Tracks/Chapters/Notes, Sleep Timer sheet with
+  `+5 min` extend & optional accelerometer Shake-to-Extend); Home **Jump Back In**
+  hero card; Library `PullToRefreshBox`, List/2-col Cover Grid toggle, tappable
+  breadcrumbs & filter/sort chips; dedicated **Books & Notes** tab with full-screen
+  `HighlightsSheet` and high-res PNG **Share Quote Card** generator (`FileProvider`);
+  Canvas brand logos on Dropbox/OneDrive/WebDAV welcome tiles; 48 dp touch
+  targets; responsive down to 320 dp; WebDAV 1-tap presets; and Tier 1
+  **On-Device Self-Diagnostics**.
 - **KOReader**: shared `gds_theme.lua` spacing/tap-floor/3-tier grayscale
   typography ramp applied across `gds_now_playing.lua`, `gds_sleep_screen.lua`,
   `gds_volume_slider.lua`, and `gds_browser.lua`; `gds_icons.lua` Material SVG

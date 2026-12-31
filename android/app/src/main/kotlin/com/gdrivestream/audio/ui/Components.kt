@@ -250,6 +250,111 @@ fun GoogleGIcon(modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun DropboxBrandIcon(modifier: Modifier = Modifier, tint: Color = Color(0xFF0061FF)) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val path = androidx.compose.ui.graphics.Path()
+        // Top-left diamond
+        path.moveTo(cx, h * 0.25f)
+        path.lineTo(w * 0.14f, h * 0.08f)
+        path.lineTo(w * 0.0f, h * 0.27f)
+        path.lineTo(cx * 0.72f, h * 0.45f)
+        path.close()
+        // Top-right diamond
+        path.moveTo(cx, h * 0.25f)
+        path.lineTo(w * 0.86f, h * 0.08f)
+        path.lineTo(w, h * 0.27f)
+        path.lineTo(w - cx * 0.72f, h * 0.45f)
+        path.close()
+        // Bottom-left diamond
+        path.moveTo(cx * 0.72f, h * 0.47f)
+        path.lineTo(0f, h * 0.65f)
+        path.lineTo(w * 0.24f, h * 0.82f)
+        path.lineTo(cx, h * 0.64f)
+        path.close()
+        // Bottom-right diamond
+        path.moveTo(w - cx * 0.72f, h * 0.47f)
+        path.lineTo(w, h * 0.65f)
+        path.lineTo(w * 0.76f, h * 0.82f)
+        path.lineTo(cx, h * 0.64f)
+        path.close()
+        // Center bottom base diamond
+        path.moveTo(cx, h * 0.70f)
+        path.lineTo(w * 0.27f, h * 0.87f)
+        path.lineTo(cx, h * 0.98f)
+        path.lineTo(w * 0.73f, h * 0.87f)
+        path.close()
+        drawPath(path = path, color = tint)
+    }
+}
+
+@Composable
+fun OneDriveBrandIcon(modifier: Modifier = Modifier, tint: Color = Color(0xFF0078D4)) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val backCloud = androidx.compose.ui.graphics.Path().apply {
+            addOval(androidx.compose.ui.geometry.Rect(w * 0.14f, h * 0.24f, w * 0.66f, h * 0.76f))
+            addOval(androidx.compose.ui.geometry.Rect(w * 0.44f, h * 0.34f, w * 0.90f, h * 0.80f))
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    left = w * 0.10f,
+                    top = h * 0.48f,
+                    right = w * 0.92f,
+                    bottom = h * 0.82f,
+                    radiusX = w * 0.18f,
+                    radiusY = w * 0.18f,
+                ),
+            )
+        }
+        drawPath(backCloud, color = tint)
+        val frontOverlay = androidx.compose.ui.graphics.Path().apply {
+            addOval(androidx.compose.ui.geometry.Rect(w * 0.04f, h * 0.44f, w * 0.48f, h * 0.84f))
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    left = w * 0.06f,
+                    top = h * 0.56f,
+                    right = w * 0.68f,
+                    bottom = h * 0.84f,
+                    radiusX = w * 0.16f,
+                    radiusY = w * 0.16f,
+                ),
+            )
+        }
+        drawPath(frontOverlay, color = Color(0xFF28A8EA))
+    }
+}
+
+@Composable
+fun WebDavBrandIcon(modifier: Modifier = Modifier, tint: Color? = null) {
+    val iconTint = tint ?: GdsColors.Accent
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = (w * 0.10f).coerceAtLeast(2f))
+        // Stacked NAS / server trays
+        drawRoundRect(
+            color = iconTint,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.12f, h * 0.14f),
+            size = androidx.compose.ui.geometry.Size(w * 0.76f, h * 0.30f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.10f, w * 0.10f),
+            style = stroke,
+        )
+        drawRoundRect(
+            color = iconTint,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.12f, h * 0.56f),
+            size = androidx.compose.ui.geometry.Size(w * 0.76f, h * 0.30f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.10f, w * 0.10f),
+            style = stroke,
+        )
+        drawCircle(color = iconTint, radius = w * 0.055f, center = androidx.compose.ui.geometry.Offset(w * 0.28f, h * 0.29f))
+        drawCircle(color = iconTint, radius = w * 0.055f, center = androidx.compose.ui.geometry.Offset(w * 0.28f, h * 0.71f))
+    }
+}
+
+@Composable
 fun StatusBadge(
     text: String,
     textColor: Color = GdsColors.TextMuted,
@@ -359,6 +464,116 @@ class GdsSnackbarVisuals(
 ) : SnackbarVisuals
 
 /** M3 Snackbar host used for all transient status messages. */
+/**
+ * Extracts a vivid ambient tint color from cover art bytes (downsampled cleanly without extra deps),
+ * falling back to a warm palette accent derived deterministically from [fallbackTitle].
+ */
+fun extractAmbientColor(bytes: ByteArray?, fallbackTitle: String): Color {
+    if (bytes != null && bytes.isNotEmpty()) {
+        val sample = runCatching {
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            val maxDim = kotlin.math.max(opts.outWidth, opts.outHeight)
+            val sampleSize = if (maxDim > 48) (maxDim / 24).coerceAtLeast(1) else 1
+            val decodeOpts = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+            }
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: return@runCatching null
+            var rSum = 0L
+            var gSum = 0L
+            var bSum = 0L
+            var wSum = 0L
+            val w = bmp.width
+            val h = bmp.height
+            val stepX = (w / 10).coerceAtLeast(1)
+            val stepY = (h / 10).coerceAtLeast(1)
+            var y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    val px = bmp.getPixel(x, y)
+                    val r = (px ushr 16) and 0xFF
+                    val g = (px ushr 8) and 0xFF
+                    val b = px and 0xFF
+                    val maxC = kotlin.math.max(r, kotlin.math.max(g, b))
+                    val minC = kotlin.math.min(r, kotlin.math.min(g, b))
+                    val satWeight = 1 + (maxC - minC) * 2
+                    rSum += r * satWeight
+                    gSum += g * satWeight
+                    bSum += b * satWeight
+                    wSum += satWeight
+                    x += stepX
+                }
+                y += stepY
+            }
+            bmp.recycle()
+            if (wSum <= 0L) null
+            else Color(
+                red = ((rSum / wSum).coerceIn(28L, 235L)).toInt(),
+                green = ((gSum / wSum).coerceIn(28L, 235L)).toInt(),
+                blue = ((bSum / wSum).coerceIn(28L, 235L)).toInt(),
+            )
+        }.getOrNull()
+        if (sample != null) return sample
+    }
+    val hash = fallbackTitle.lowercase().hashCode()
+    val palette = GdsColors.CoverPalettes[kotlin.math.abs(hash) % GdsColors.CoverPalettes.size]
+    return palette.last()
+}
+
+/**
+ * Compact header status indicator showing an interactive dot + short label in place of wide multi-word pills.
+ */
+@Composable
+fun CompactConnectionDot(
+    lan: LanConfig?,
+    creds: DriveCreds?,
+    onClick: () -> Unit,
+) {
+    val hasLan = lan != null && lan.baseUrl.isNotBlank()
+    val hasCloud = creds != null
+    val provShort = creds?.providerDisplayName()?.let { if (it == "Google Drive") "Drive" else it } ?: "Cloud"
+    val dotColor = when {
+        hasLan && hasCloud -> GdsColors.Green
+        hasLan || hasCloud -> GdsColors.Green
+        else -> GdsColors.StreakAmber
+    }
+    val shortLabel = when {
+        hasLan && hasCloud -> "Kindle + $provShort"
+        hasLan -> "Kindle LAN"
+        hasCloud -> provShort
+        else -> "Local"
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = GdsColors.CardAlt,
+        border = BorderStroke(1.dp, GdsColors.Border),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(dotColor, CircleShape),
+            )
+            Text(
+                text = shortLabel,
+                color = GdsColors.TextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 @Composable
 fun GdsSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
     SnackbarHost(hostState = hostState, modifier = modifier) { data ->

@@ -1,14 +1,15 @@
 package com.gdrivestream.audio.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,48 +17,79 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gdrivestream.audio.data.NaturalSort
+import com.gdrivestream.audio.model.DriveItem
 
+private enum class LibraryFilter(val label: String) {
+    ALL("All"),
+    FOLDERS("Folders"),
+    AUDIO("Audio"),
+    OFFLINE("Offline"),
+}
+
+private enum class LibrarySort(val label: String) {
+    NAME("Name"),
+    LARGEST("Largest"),
+}
+
+/**
+ * Cloud & Local Library browser featuring Pull-to-Refresh, List / 2-column Cover Grid toggle,
+ * tappable breadcrumb path chips, filter/sort chips, and 48dp accessible controls.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     ui: MainUiState,
@@ -65,25 +97,19 @@ fun LibraryScreen(
     onPickLocalAudio: () -> Unit,
 ) {
     var searchInput by remember { mutableStateOf(ui.libSearchQuery) }
+    var isGridMode by rememberSaveable { mutableStateOf(false) }
+    var filterMode by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    var sortMode by rememberSaveable { mutableStateOf(LibrarySort.NAME) }
+
     LaunchedEffect(ui.libSearchQuery) {
         if (ui.libSearchQuery.isBlank() && searchInput.isNotBlank() && ui.libStack.isNotEmpty()) {
             searchInput = ""
         }
     }
 
-    val audioTracks = ui.libItems.filter { it.isAudio }
-    val canGoUp = ui.libSearchQuery.isNotBlank() || ui.libStack.size > 1
-    val currentTop = ui.libStack.lastOrNull()
-    val provName = ui.creds?.providerDisplayName() ?: "Cloud"
-    val crumbText = if (ui.libSearchQuery.isNotBlank()) {
-        "Results for “${ui.libSearchQuery}”"
-    } else {
-        currentTop?.name ?: provName
-    }
-
     fun triggerSearch() {
         val q = searchInput.trim()
-        if (q.isNotBlank()) {
+        if (q.isNotEmpty()) {
             vm.loadFolder("", "", pushStack = false, searchQuery = q)
         } else {
             val top = ui.libStack.lastOrNull()
@@ -95,430 +121,701 @@ fun LibraryScreen(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    fun refreshCurrent() {
+        val currentTop = ui.libStack.lastOrNull()
+        when {
+            ui.libSearchQuery.isNotBlank() -> vm.loadFolder("", "", pushStack = false, searchQuery = ui.libSearchQuery, forceRefresh = true)
+            currentTop != null -> vm.loadFolder(currentTop.id, currentTop.name, pushStack = false, searchQuery = "", forceRefresh = true)
+            else -> vm.openQuickFolder("root")
+        }
+    }
+
+    val canGoUp = ui.libStack.size > 1 || ui.libSearchQuery.isNotBlank()
+    val audioCount = remember(ui.libItems) { ui.libItems.count { it.isAudio } }
+
+    val visibleItems = remember(ui.libItems, filterMode, sortMode, ui.offlineState.books) {
+        val filtered = when (filterMode) {
+            LibraryFilter.ALL -> ui.libItems
+            LibraryFilter.FOLDERS -> ui.libItems.filter { it.isFolder }
+            LibraryFilter.AUDIO -> ui.libItems.filter { it.isAudio }
+            LibraryFilter.OFFLINE -> ui.libItems.filter { ui.offlineState.books.containsKey(it.id) }
+        }
+        when (sortMode) {
+            LibrarySort.NAME -> filtered
+            LibrarySort.LARGEST -> filtered.sortedWith(
+                compareByDescending<DriveItem> { it.isFolder }
+                    .thenByDescending { it.size },
+            )
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = ui.libLoading,
+        onRefresh = { refreshCurrent() },
+        modifier = Modifier.fillMaxSize(),
     ) {
-        GdsCard(contentPadding = 12.dp) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = GdsColors.CardAlt,
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                    onClick = { if (canGoUp) vm.goUpLibrary() },
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Search & Quick Folders Card
+            GdsCard(contentPadding = 12.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                    IconButton(
+                        onClick = { if (canGoUp) vm.goUpLibrary() },
+                        enabled = canGoUp,
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = if (canGoUp) GdsColors.TextPrimary else GdsColors.TextMuted.copy(alpha = 0.4f),
-                            modifier = Modifier.size(18.dp),
+                            contentDescription = "Go up one folder",
+                            tint = if (canGoUp) GdsColors.TextPrimary else GdsColors.TextMuted.copy(alpha = 0.35f),
                         )
                     }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = crumbText,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = GdsColors.TextPrimary,
+                    OutlinedTextField(
+                        value = searchInput,
+                        onValueChange = { searchInput = it },
+                        placeholder = { Text("Search audiobooks & folders…", fontSize = 13.sp, maxLines = 1) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f),
                     )
-                    if (ui.libSearchQuery.isBlank() && ui.libStack.size > 1) {
-                        Text(
-                            text = ui.libStack.dropLast(1).joinToString(" / ") { it.name },
-                            fontSize = 11.sp,
-                            color = GdsColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    IconButton(onClick = { triggerSearch() }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Search, contentDescription = "Search", tint = GdsColors.Accent)
                     }
                 }
 
-                if (!ui.creds?.audioFolderId.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = GdsColors.CardAlt,
-                        border = BorderStroke(1.dp, GdsColors.Border),
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
                         onClick = {
                             searchInput = ""
                             vm.openQuickFolder("audio")
                         },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, GdsColors.BorderBright),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text(
-                            text = "Audio",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = GdsColors.BlueBadgeText,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                        Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp), tint = GdsColors.Accent)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Audio Folder", fontSize = 12.sp, color = GdsColors.TextPrimary, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            searchInput = ""
+                            vm.openQuickFolder("root")
+                        },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, GdsColors.BorderBright),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(14.dp), tint = GdsColors.FolderAmber)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Root", fontSize = 12.sp, color = GdsColors.TextPrimary, maxLines = 1)
+                    }
+                    IconButton(
+                        onClick = { isGridMode = !isGridMode },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isGridMode) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                            contentDescription = if (isGridMode) "Switch to list view" else "Switch to cover grid view",
+                            tint = GdsColors.Accent,
                         )
+                    }
+                    IconButton(
+                        onClick = { refreshCurrent() },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh folder", tint = GdsColors.TextMuted)
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = GdsColors.CardAlt,
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                    onClick = {
-                        searchInput = ""
-                        vm.openQuickFolder("root")
-                    },
-                ) {
-                    Text(
-                        text = "Root",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = GdsColors.TextPrimary,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                    )
+                // Tappable multi-level Breadcrumb Chips
+                if (ui.libStack.isNotEmpty() || ui.libSearchQuery.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (ui.libSearchQuery.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = GdsColors.AccentSoft,
+                                border = BorderStroke(1.dp, GdsColors.BorderBright),
+                                onClick = {
+                                    searchInput = ""
+                                    val top = ui.libStack.lastOrNull()
+                                    if (top != null) vm.loadFolder(top.id, top.name, pushStack = false, searchQuery = "")
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "Search: “${ui.libSearchQuery}”",
+                                        fontSize = 11.sp,
+                                        color = GdsColors.Accent,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search", tint = GdsColors.Accent, modifier = Modifier.size(13.dp))
+                                }
+                            }
+                        } else {
+                            ui.libStack.forEachIndexed { idx, entry ->
+                                val isCurrent = idx == ui.libStack.lastIndex
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isCurrent) GdsColors.AccentSoft else GdsColors.CardAlt,
+                                    border = BorderStroke(1.dp, if (isCurrent) GdsColors.Accent else GdsColors.Border),
+                                    onClick = { if (!isCurrent) vm.jumpToStackIndex(idx) },
+                                ) {
+                                    Text(
+                                        text = entry.name,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrent) GdsColors.Accent else GdsColors.TextPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (!isCurrent) {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = GdsColors.TextMuted,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Filter & Sort Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LibraryFilter.entries.forEach { tab ->
+                    val selected = filterMode == tab
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) GdsColors.Accent else GdsColors.CardAlt,
+                        border = BorderStroke(1.dp, if (selected) GdsColors.Accent else GdsColors.Border),
+                        onClick = { filterMode = tab },
+                        modifier = Modifier.defaultMinSize(minHeight = 38.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = tab.label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else GdsColors.TextPrimary,
+                            )
+                        }
+                    }
                 }
 
+                Spacer(Modifier.width(4.dp))
+
                 Surface(
-                    shape = RoundedCornerShape(9.dp),
+                    shape = RoundedCornerShape(999.dp),
                     color = GdsColors.CardAlt,
-                    border = BorderStroke(1.dp, GdsColors.Border),
+                    border = BorderStroke(1.dp, GdsColors.BorderBright),
                     onClick = {
-                        if (ui.libSearchQuery.isNotBlank()) {
-                            vm.loadFolder("", "", pushStack = false, searchQuery = ui.libSearchQuery, forceRefresh = true)
-                        } else if (currentTop != null) {
-                            vm.loadFolder(currentTop.id, currentTop.name, pushStack = false, searchQuery = "", forceRefresh = true)
-                        } else {
-                            vm.openQuickFolder("root")
-                        }
+                        sortMode = if (sortMode == LibrarySort.NAME) LibrarySort.LARGEST else LibrarySort.NAME
                     },
+                    modifier = Modifier.defaultMinSize(minHeight = 38.dp),
                 ) {
-                    Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = GdsColors.TextMuted,
-                            modifier = Modifier.size(16.dp),
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Default.SwapVert, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "Sort: ${sortMode.label}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GdsColors.TextPrimary,
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            // Play Current Folder Audiobook Banner
+            if (audioCount > 0 && ui.libStack.isNotEmpty() && ui.libSearchQuery.isBlank()) {
+                val folderKey = ui.libStack.last().id
+                val folderName = ui.libStack.last().name
+                val isFolderOffline = ui.offlineState.books.containsKey(folderKey)
+                val isFolderDl = ui.offlineState.activeDownload?.key == folderKey
 
-            OutlinedTextField(
-                value = searchInput,
-                onValueChange = { searchInput = it },
-                placeholder = { Text("Search $provName audiobooks or folders…", fontSize = 13.sp) },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = GdsColors.TextMuted, modifier = Modifier.size(18.dp))
-                },
-                trailingIcon = {
-                    if (searchInput.isNotEmpty() || ui.libSearchQuery.isNotBlank()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (searchInput.trim().isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = GdsColors.Accent,
-                                    onClick = { triggerSearch() },
-                                    modifier = Modifier.padding(end = 4.dp),
-                                ) {
-                                    Text(
-                                        text = "Search",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                    )
-                                }
-                            }
-                            IconButton(onClick = {
-                                searchInput = ""
-                                val top = ui.libStack.lastOrNull()
-                                if (top != null) vm.loadFolder(top.id, top.name, pushStack = false, searchQuery = "")
-                            }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = GdsColors.TextMuted, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
-            )
-        }
-
-        if (audioTracks.isNotEmpty() && ui.libSearchQuery.isBlank() && ui.libStack.isNotEmpty()) {
-            val totalSize = audioTracks.sumOf { it.size }
-            val folderKey = ui.libStack.last().id
-            val isFolderOffline = ui.offlineState.books.containsKey(folderKey)
-            val isFolderDl = ui.offlineState.activeDownload?.key == folderKey
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = GdsColors.GreenBg,
-                border = BorderStroke(1.dp, GdsColors.GreenBorder),
-                modifier = Modifier.fillMaxWidth().clickable { vm.playCurrentFolderAsAudiobook() },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = GdsColors.GreenBg,
+                    border = BorderStroke(1.dp, GdsColors.GreenBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.playCurrentFolderAsAudiobook() },
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Play Folder as Audiobook",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = GdsColors.GreenText,
-                        )
-                        val dlActive = ui.offlineState.activeDownload
-                        val meta = if (isFolderDl && dlActive != null) {
-                            "Downloading ${dlActive.completedTracks + 1}/${dlActive.totalTracks}..."
-                        } else {
-                            "${audioTracks.size} track" + (if (audioTracks.size == 1) "" else "s") +
-                                (if (totalSize > 0L) " · ${NaturalSort.formatBytes(totalSize)}" else "")
-                        }
-                        Text(text = meta, fontSize = 12.sp, color = GdsColors.TextMuted)
-                    }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isFolderOffline) GdsColors.BlueBadgeBg else GdsColors.CardAlt,
-                            border = BorderStroke(1.dp, if (isFolderOffline) GdsColors.BlueBadgeBorder else GdsColors.Border),
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GdsColors.Green, modifier = Modifier.size(22.dp))
+                            Column {
+                                Text(
+                                    text = "Play Folder as Audiobook ($audioCount tracks)",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = GdsColors.GreenText,
+                                )
+                                Text(
+                                    text = folderName,
+                                    fontSize = 11.sp,
+                                    color = GdsColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(
                             onClick = {
                                 if (isFolderDl) vm.cancelOfflineDownload(folderKey)
                                 else if (isFolderOffline) vm.removeOfflineBook(folderKey)
                                 else vm.downloadCurrentFolderAudiobook()
                             },
+                            modifier = Modifier.size(48.dp),
                         ) {
-                            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = when {
-                                        isFolderDl -> Icons.Default.Close
-                                        isFolderOffline -> Icons.Default.CheckCircle
-                                        else -> Icons.Default.Download
-                                    },
-                                    contentDescription = if (isFolderOffline) "Remove offline folder" else "Download folder offline",
-                                    tint = if (isFolderOffline) GdsColors.BlueBadgeText else GdsColors.TextPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = GdsColors.GreenStrong,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Play", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
-                            }
+                            Icon(
+                                imageVector = when {
+                                    isFolderDl -> Icons.Default.Close
+                                    isFolderOffline -> Icons.Default.DownloadDone
+                                    else -> Icons.Default.Download
+                                },
+                                contentDescription = when {
+                                    isFolderDl -> "Cancel folder download"
+                                    isFolderOffline -> "Remove offline folder"
+                                    else -> "Download whole audiobook folder"
+                                },
+                                tint = when {
+                                    isFolderDl -> GdsColors.DangerText
+                                    isFolderOffline -> GdsColors.Green
+                                    else -> GdsColors.GreenText
+                                },
+                            )
                         }
                     }
                 }
             }
-        }
 
-        when {
-            ui.libLoading -> {
-                GdsCard {
-                    Row(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp, color = GdsColors.Accent)
-                        Text("Loading $provName…", color = GdsColors.TextMuted, fontSize = 14.sp)
-                    }
-                }
-            }
-            ui.libError != null -> {
+            // Content body: Error / Initial Loading / Empty / List or 2-Col Grid
+            if (ui.libError != null) {
                 GdsCard(borderColor = GdsColors.DangerBorder, containerColor = GdsColors.DangerBg) {
-                    Text(
-                        text = ui.libError,
-                        color = GdsColors.DangerText,
-                        fontSize = 13.sp,
-                    )
+                    Text("Could not load folder", fontWeight = FontWeight.Bold, color = GdsColors.DangerText, fontSize = 14.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(ui.libError, color = GdsColors.TextPrimary, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = {
-                            if (currentTop != null) vm.loadFolder(currentTop.id, currentTop.name, pushStack = false, searchQuery = ui.libSearchQuery, forceRefresh = true)
-                            else vm.openQuickFolder("root")
-                        },
+                    Button(
+                        onClick = { refreshCurrent() },
+                        colors = ButtonDefaults.buttonColors(containerColor = GdsColors.Accent),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, GdsColors.DangerBorder),
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = GdsColors.DangerText, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Retry", color = GdsColors.DangerText, fontSize = 12.sp)
+                        Text("Retry", fontWeight = FontWeight.Bold)
                     }
                 }
-            }
-            ui.libItems.isEmpty() -> {
-                GdsCard {
-                    Text(
-                        text = if (ui.libSearchQuery.isNotBlank()) "No matching audiobooks or folders found."
-                        else "No audiobook files or folders in this folder.",
-                        color = GdsColors.TextMuted,
-                        fontSize = 13.sp,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                searchInput = ""
-                                vm.openQuickFolder("root")
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, GdsColors.Border),
-                        ) {
-                            Text("Go to Root", fontSize = 12.sp, color = GdsColors.TextPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = onPickLocalAudio,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, GdsColors.Border),
-                        ) {
-                            Text("Local Audio", fontSize = 12.sp, color = GdsColors.TextPrimary)
-                        }
+            } else if (ui.libLoading && ui.libItems.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = GdsColors.Accent)
+                        Spacer(Modifier.height(10.dp))
+                        Text("Loading folder…", color = GdsColors.TextMuted, fontSize = 13.sp)
                     }
                 }
-            }
-            else -> {
-                val activeTrackId = ui.playlist.getOrNull(ui.currentTrackIndex)?.id
+            } else if (visibleItems.isEmpty()) {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp),
                     modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 120.dp),
                 ) {
-                    items(ui.libItems, key = { it.id }) { item ->
-                        val isDone = ui.finishedIds.contains(item.id)
-                        val isNow = (!item.isFolder && item.id == activeTrackId) ||
-                            (item.isFolder && item.id == ui.activeFolderId)
-                        val isItemOffline = ui.offlineState.books.containsKey(item.id)
-                        val isItemDl = ui.offlineState.activeDownload?.key == item.id
-
-                        GdsCard(
-                            borderColor = if (isNow) GdsColors.Accent else GdsColors.Border,
-                            containerColor = if (isNow) GdsColors.ActiveCardBg else GdsColors.Card,
-                            contentPadding = 12.dp,
-                            modifier = Modifier.clickable { vm.tapLibraryItem(item) },
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (item.isFolder) GdsColors.FolderTintBg else GdsColors.AccentSoft
-                                        ),
-                                    contentAlignment = Alignment.Center,
+                    item {
+                        GdsCard(contentPadding = 16.dp) {
+                            Text(
+                                text = if (ui.libItems.isEmpty()) "This folder is empty" else "No items match the current filter",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = GdsColors.TextPrimary,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = if (ui.libItems.isEmpty()) {
+                                    "Switch folders, open a local audio file on your phone, or pull down to refresh."
+                                } else {
+                                    "Switch filter back to All to see every item in this folder."
+                                },
+                                fontSize = 12.sp,
+                                color = GdsColors.TextMuted,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (filterMode != LibraryFilter.ALL) {
+                                    Button(
+                                        onClick = { filterMode = LibraryFilter.ALL },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 46.dp),
+                                    ) {
+                                        Text("Show All", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { vm.openQuickFolder("root") },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 46.dp),
+                                    ) {
+                                        Text("Go to Root", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = onPickLocalAudio,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, GdsColors.BorderBright),
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 46.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = when {
-                                            item.isFolder -> Icons.Default.Folder
-                                            isNow -> Icons.Default.GraphicEq
-                                            else -> Icons.Default.AudioFile
-                                        },
-                                        contentDescription = when {
-                                            item.isFolder -> "Folder"
-                                            isNow -> "Currently playing"
-                                            else -> "Audio track"
-                                        },
-                                        tint = if (item.isFolder) GdsColors.FolderAmber else GdsColors.Accent,
-                                        modifier = Modifier.size(21.dp),
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = item.name,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = GdsColors.TextPrimary,
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        if (item.isFolder) {
-                                            Text("Folder", fontSize = 12.sp, color = GdsColors.TextMuted)
-                                        } else {
-                                            if (item.ext.isNotBlank()) {
-                                                StatusBadge(
-                                                    text = item.ext.uppercase(),
-                                                    textColor = GdsColors.BlueBadgeText,
-                                                    bgColor = GdsColors.BlueBadgeBg,
-                                                    borderColor = GdsColors.BlueBadgeBorder,
-                                                )
-                                            }
-                                            if (item.size > 0L) {
-                                                Text(NaturalSort.formatBytes(item.size), fontSize = 12.sp, color = GdsColors.TextMuted)
-                                            }
-                                        }
-                                        if (isItemOffline) OfflineBadge()
-                                    }
-                                }
-                                Spacer(Modifier.width(4.dp))
-                                when {
-                                    isDone -> DoneBadge()
-                                    isNow -> StatusBadge(
-                                        text = "Playing",
-                                        textColor = Color.White,
-                                        bgColor = GdsColors.Accent,
-                                        borderColor = GdsColors.Accent,
-                                    )
-                                }
-                                if (item.isFolder || item.isAudio) {
-                                    IconButton(
-                                        onClick = {
-                                            if (isItemDl) vm.cancelOfflineDownload(item.id)
-                                            else if (isItemOffline) vm.removeOfflineBook(item.id)
-                                            else if (item.isFolder) vm.downloadFolderItem(item)
-                                            else vm.downloadSingleItem(item)
-                                        },
-                                        modifier = Modifier.size(34.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = when {
-                                                isItemDl -> Icons.Default.Close
-                                                isItemOffline -> Icons.Default.CheckCircle
-                                                else -> Icons.Default.Download
-                                            },
-                                            contentDescription = "Download offline",
-                                            tint = if (isItemOffline) GdsColors.BlueBadgeText else GdsColors.TextMuted,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                                if (item.isFolder) {
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = null,
-                                        tint = GdsColors.TextMuted,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    Icon(Icons.Default.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp), tint = GdsColors.Accent)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Play Local", color = GdsColors.TextPrimary, fontSize = 12.sp)
                                 }
                             }
                         }
                     }
                 }
+            } else if (isGridMode) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 120.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    gridItems(visibleItems, key = { it.id }) { item ->
+                        LibraryGridTile(
+                            item = item,
+                            isDone = ui.finishedIds.contains(item.id),
+                            isOffline = ui.offlineState.books.containsKey(item.id),
+                            isDownloading = ui.offlineState.activeDownload?.key == item.id,
+                            onTap = { vm.tapLibraryItem(item) },
+                            onDownloadAction = {
+                                val isDl = ui.offlineState.activeDownload?.key == item.id
+                                val isOff = ui.offlineState.books.containsKey(item.id)
+                                if (isDl) vm.cancelOfflineDownload(item.id)
+                                else if (isOff) vm.removeOfflineBook(item.id)
+                                else if (item.isFolder) vm.downloadFolderItem(item)
+                                else vm.downloadSingleItem(item)
+                            },
+                        )
+                    }
+                    item(span = { GridItemSpan(2) }) {
+                        LibraryLocalFileFooter(onPickLocalAudio = onPickLocalAudio)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(visibleItems, key = { it.id }) { item ->
+                        LibraryListRow(
+                            item = item,
+                            isDone = ui.finishedIds.contains(item.id),
+                            isOffline = ui.offlineState.books.containsKey(item.id),
+                            isDownloading = ui.offlineState.activeDownload?.key == item.id,
+                            onTap = { vm.tapLibraryItem(item) },
+                            onDownloadAction = {
+                                val isDl = ui.offlineState.activeDownload?.key == item.id
+                                val isOff = ui.offlineState.books.containsKey(item.id)
+                                if (isDl) vm.cancelOfflineDownload(item.id)
+                                else if (isOff) vm.removeOfflineBook(item.id)
+                                else if (item.isFolder) vm.downloadFolderItem(item)
+                                else vm.downloadSingleItem(item)
+                            },
+                        )
+                    }
+                    item {
+                        LibraryLocalFileFooter(onPickLocalAudio = onPickLocalAudio)
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun LibraryListRow(
+    item: DriveItem,
+    isDone: Boolean,
+    isOffline: Boolean,
+    isDownloading: Boolean,
+    onTap: () -> Unit,
+    onDownloadAction: () -> Unit,
+) {
+    val canDownload = item.isFolder || item.isAudio
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = GdsColors.Card,
+        border = BorderStroke(1.dp, if (isOffline) GdsColors.OfflineBadgeBorder else GdsColors.Border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onTap),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (item.isAudio || item.isFolder) {
+                BookCoverArt(
+                    title = item.name,
+                    size = 46.dp,
+                    cornerRadius = 10.dp,
+                    fontSize = 15.sp,
+                    coverKey = item.id,
+                    coverFolderId = if (item.isFolder) item.id else null,
+                    coverSampleTrack = if (item.isAudio) item else null,
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = GdsColors.CardAlt,
+                    border = BorderStroke(1.dp, GdsColors.Border),
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = GdsColors.Accent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = item.name,
+                    color = GdsColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = buildString {
+                            when {
+                                item.isFolder -> append("Folder")
+                                item.isAudio -> append(item.ext.ifBlank { "audio" }.uppercase())
+                                else -> append(item.ext.ifBlank { "file" }.uppercase())
+                            }
+                            if (item.size > 0L) append(" · ${NaturalSort.formatBytes(item.size)}")
+                        },
+                        color = GdsColors.TextMuted,
+                        fontSize = 11.sp,
+                    )
+                    if (isDone) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = "Done", tint = GdsColors.Green, modifier = Modifier.size(13.dp))
+                    }
+                    if (isOffline) {
+                        OfflineBadge()
+                    }
+                }
+            }
+
+            if (canDownload) {
+                IconButton(
+                    onClick = onDownloadAction,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isDownloading -> Icons.Default.Close
+                            isOffline -> Icons.Default.DownloadDone
+                            else -> Icons.Default.Download
+                        },
+                        contentDescription = when {
+                            isDownloading -> "Cancel download of ${item.name}"
+                            isOffline -> "Remove offline copy of ${item.name}"
+                            else -> "Download ${item.name}"
+                        },
+                        tint = when {
+                            isDownloading -> GdsColors.DangerText
+                            isOffline -> GdsColors.Green
+                            else -> GdsColors.TextMuted
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryGridTile(
+    item: DriveItem,
+    isDone: Boolean,
+    isOffline: Boolean,
+    isDownloading: Boolean,
+    onTap: () -> Unit,
+    onDownloadAction: () -> Unit,
+) {
+    val canDownload = item.isFolder || item.isAudio
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = GdsColors.Card,
+        border = BorderStroke(1.dp, if (isOffline) GdsColors.OfflineBadgeBorder else GdsColors.Border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onTap),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                BookCoverArt(
+                    title = item.name,
+                    size = 96.dp,
+                    cornerRadius = 14.dp,
+                    fontSize = 26.sp,
+                    coverKey = item.id,
+                    coverFolderId = if (item.isFolder) item.id else null,
+                    coverSampleTrack = if (item.isAudio) item else null,
+                )
+                if (canDownload) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = GdsColors.Card.copy(alpha = 0.9f),
+                        border = BorderStroke(1.dp, GdsColors.BorderBright),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(48.dp)
+                            .padding(4.dp),
+                        onClick = onDownloadAction,
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = when {
+                                    isDownloading -> Icons.Default.Close
+                                    isOffline -> Icons.Default.DownloadDone
+                                    else -> Icons.Default.Download
+                                },
+                                contentDescription = when {
+                                    isDownloading -> "Cancel download of ${item.name}"
+                                    isOffline -> "Remove offline copy"
+                                    else -> "Download ${item.name}"
+                                },
+                                tint = when {
+                                    isDownloading -> GdsColors.DangerText
+                                    isOffline -> GdsColors.Green
+                                    else -> GdsColors.Accent
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = item.name,
+                color = GdsColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = when {
+                        item.isFolder -> "Folder"
+                        item.size > 0L -> NaturalSort.formatBytes(item.size)
+                        else -> item.ext.uppercase()
+                    },
+                    fontSize = 11.sp,
+                    color = GdsColors.TextMuted,
+                )
+                if (isDone) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = "Done", tint = GdsColors.Green, modifier = Modifier.size(13.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryLocalFileFooter(onPickLocalAudio: () -> Unit) {
+    OutlinedButton(
+        onClick = onPickLocalAudio,
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .padding(top = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, GdsColors.Border),
+    ) {
+        Icon(Icons.Default.AudioFile, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Play Local Audio File From Phone", fontSize = 12.sp, color = GdsColors.TextPrimary)
     }
 }

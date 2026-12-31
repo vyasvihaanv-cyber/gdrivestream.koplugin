@@ -18,6 +18,12 @@
   --md-surface:#0f1116;--md-surface-container:#181c24;--md-surface-container-high:#212632;
   --md-outline:#2b3242;--md-on-surface:#f3f4f6;--md-on-surface-variant:#9aa3b2;
   --md-success:#22c55e;--md-warning:#f59e0b;--md-error:#ef4444;
+  --nav-bg:rgba(17,19,24,.96);--modal-scrim:rgba(0,0,0,.68);
+  --pill-ok-bg:#10291a;--pill-ok-fg:#86efac;--pill-ok-bd:#1e4d2b;
+  --pill-warn-bg:#261d09;--pill-warn-fg:#fcd34d;--pill-warn-bd:#5c4312;
+  --badge-done-bg:#12301e;--badge-done-fg:#86efac;--badge-done-bd:#1e4d2b;
+  --badge-dev-bg:#1a2540;--badge-dev-fg:#93c5fd;--badge-dev-bd:#2c4272;
+  --stats-bg:linear-gradient(135deg,#192136,#161b26);--stats-bd:#2c4272;
   --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;
   --radius-sm:8px;--radius-md:12px;--radius-lg:16px;--radius-full:999px;
   --motion-fast:120ms ease-out;--motion-base:200ms ease-out;
@@ -26,9 +32,37 @@
   --bg:var(--md-surface);--card:var(--md-surface-container);--card2:var(--md-surface-container-high);--border:var(--md-outline);
   --text:var(--md-on-surface);--muted:var(--md-on-surface-variant);--accent:var(--md-primary);--accent2:var(--md-success);--warn:var(--md-warning);--danger:var(--md-error);
 }
+html[data-theme="amoled"]{
+  --md-surface:#000000;--md-surface-container:#0b0e14;--md-surface-container-high:#121722;--md-outline:#1c2331;
+  --md-primary-container:#101b33;--nav-bg:rgba(5,7,11,.96);--stats-bg:linear-gradient(135deg,#0d1320,#080b10);
+}
+html[data-theme="light"]{
+  --md-primary:#2f64e8;--md-primary-container:#e7effd;
+  --md-surface:#f5f7fb;--md-surface-container:#ffffff;--md-surface-container-high:#eef2f8;--md-outline:#dce3ef;
+  --md-on-surface:#0f172a;--md-on-surface-variant:#526077;
+  --nav-bg:rgba(255,255,255,.94);--modal-scrim:rgba(15,23,42,.42);
+  --pill-ok-bg:#dcfce7;--pill-ok-fg:#166534;--pill-ok-bd:#86efac;
+  --pill-warn-bg:#fef3c7;--pill-warn-fg:#92400e;--pill-warn-bd:#f59e0b;
+  --badge-done-bg:#dcfce7;--badge-done-fg:#166534;--badge-done-bd:#86efac;
+  --badge-dev-bg:#dbeafe;--badge-dev-fg:#1d4ed8;--badge-dev-bd:#93c5fd;
+  --stats-bg:linear-gradient(135deg,#e7effd,#ffffff);--stats-bd:#93c5fd;
+}
+@media (prefers-color-scheme: light){
+  html[data-theme="system"]{
+    --md-primary:#2f64e8;--md-primary-container:#e7effd;
+    --md-surface:#f5f7fb;--md-surface-container:#ffffff;--md-surface-container-high:#eef2f8;--md-outline:#dce3ef;
+    --md-on-surface:#0f172a;--md-on-surface-variant:#526077;
+    --nav-bg:rgba(255,255,255,.94);--modal-scrim:rgba(15,23,42,.42);
+    --pill-ok-bg:#dcfce7;--pill-ok-fg:#166534;--pill-ok-bd:#86efac;
+    --pill-warn-bg:#fef3c7;--pill-warn-fg:#92400e;--pill-warn-bd:#f59e0b;
+    --badge-done-bg:#dcfce7;--badge-done-fg:#166534;--badge-done-bd:#86efac;
+    --badge-dev-bg:#dbeafe;--badge-dev-fg:#1d4ed8;--badge-dev-bd:#93c5fd;
+    --stats-bg:linear-gradient(135deg,#e7effd,#ffffff);--stats-bd:#93c5fd;
+  }
+}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5;font-size:16px}
-body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+body{padding-bottom:calc(138px + env(safe-area-inset-bottom))}
 .wrap{max-width:680px;margin:0 auto;padding:var(--space-3) var(--space-4)}
 h1,h2,h3,h4{line-height:1.25;letter-spacing:-.01em}
 h3{font-size:var(--type-headline);font-weight:700}
@@ -37,13 +71,14 @@ a{color:var(--accent)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 header.top{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-2) 0 var(--space-3);border-bottom:1px solid var(--border);margin-bottom:var(--space-3)}
 .brand{font-weight:700;font-size:var(--type-title);display:flex;align-items:center;gap:var(--space-2)}
-.pill{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:.76rem;font-weight:600;background:var(--card2);border:1px solid var(--border);color:var(--muted)}
-.pill.ok{color:#86efac;border-color:#1e4d2b;background:#10291a}
-.pill.warn{color:#fcd34d;border-color:#5c4312;background:#261d09}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:.76rem;font-weight:600;background:var(--card2);border:1px solid var(--border);color:var(--muted)}
+.pill.ok{color:var(--pill-ok-fg);border-color:var(--pill-ok-bd);background:var(--pill-ok-bg)}
+.pill.warn{color:var(--pill-warn-fg);border-color:var(--pill-warn-bd);background:var(--pill-warn-bg)}
 .banner{padding:var(--space-3);border-radius:var(--radius-md);margin-bottom:var(--space-3);font-size:var(--type-body);border:1px solid var(--border);background:var(--card2);animation:fade-in var(--motion-base)}
-.banner.ok{border-color:#1e4d2b;background:#10291a;color:#bbf7d0}
+.banner.ok{border-color:var(--pill-ok-bd);background:var(--pill-ok-bg);color:var(--pill-ok-fg)}
 .banner.err{border-color:#692323;background:#291214;color:#fecaca}
 .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:var(--space-4);margin-bottom:var(--space-3)}
+.hero-card{position:relative;overflow:hidden;background:linear-gradient(160deg,rgba(var(--ambient-rgb,91,140,255),.22),var(--card) 68%);border-color:rgba(var(--ambient-rgb,91,140,255),.42)}
 .empty{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);text-align:center;padding:var(--space-6) var(--space-4);color:var(--muted)}
 .empty svg{opacity:.5}
 .empty-title{font-weight:700;color:var(--text);font-size:var(--type-title)}
@@ -60,7 +95,7 @@ header.top{display:flex;align-items:center;justify-content:space-between;gap:var
 .btn:hover{background:var(--card);border-color:var(--border)}
 .btn:active{transform:scale(.98)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.btn.primary:hover{background:#4a7bf0;border-color:#4a7bf0}
+.btn.primary:hover{filter:brightness(.94)}
 .btn.good{background:#16a34a;border-color:#16a34a;color:#fff}
 .btn.danger{background:#7f1d1d;border-color:#991b1b;color:#fee2e2}
 .btn.sm{padding:0 var(--space-3);min-height:44px;font-size:var(--type-label);border-radius:var(--radius-sm)}
@@ -70,23 +105,42 @@ header.top{display:flex;align-items:center;justify-content:space-between;gap:var
 .btn.icon.sm{width:44px;min-width:44px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2)}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-2)}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-2)}
 .grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:var(--space-1)}
-.art{width:74px;height:74px;border-radius:var(--radius-md);background:linear-gradient(135deg,#1e293b,#3b5bdb);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:var(--type-display);flex-shrink:0;border:1px solid var(--border);overflow:hidden}
+.art{width:74px;height:74px;border-radius:var(--radius-md);background:linear-gradient(135deg,#1e293b,#3b5bdb);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:var(--type-display);flex-shrink:0;border:1px solid var(--border);overflow:hidden}
 .art img{width:100%;height:100%;object-fit:cover;display:block}
+.hero-player-wrap{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;margin-bottom:14px}
+.art-hero{position:relative;width:184px;height:184px;border-radius:20px;font-size:2.6rem;box-shadow:0 16px 38px rgba(var(--ambient-rgb,91,140,255),.32);border:1.5px solid rgba(var(--ambient-rgb,91,140,255),.52);margin:4px auto 8px;user-select:none}
+.art-flash{position:absolute;top:50%;transform:translateY(-50%);background:rgba(0,0,0,.78);color:#fff;font-size:.82rem;font-weight:700;padding:5px 10px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .15s}
+.art-flash.show{opacity:1}
+.art-flash.left{left:10px}
+.art-flash.right{right:10px}
+.transport-play{width:62px;height:62px;border-radius:50%;font-size:.95rem;padding:0;margin:0 auto;box-shadow:0 8px 22px rgba(var(--ambient-rgb,91,140,255),.35)}
 input[type=range]{width:100%;accent-color:var(--accent);height:44px;cursor:pointer}
 input[type=text],input[type=password],input[type=url],select,textarea{width:100%;padding:0 var(--space-3);min-height:48px;border-radius:var(--radius-md);border:1px solid var(--border);background:var(--card2);color:var(--text);font-size:var(--type-body);font-family:inherit;transition:border-color var(--motion-fast)}
 input[type=text]:focus-visible,select:focus-visible,textarea:focus-visible{border-color:var(--accent)}
 input[aria-invalid=true]{border-color:var(--danger)}
 textarea{min-height:74px;padding:var(--space-2) var(--space-3);font-family:monospace;font-size:var(--type-caption)}
-label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--space-3) 0 var(--space-1);color:#d1d5db}
+label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--space-3) 0 var(--space-1);color:var(--text)}
 .list-item{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);padding:var(--space-3);border-radius:var(--radius-md);border:1px solid var(--border);background:var(--card);margin-bottom:var(--space-2);cursor:pointer;transition:background var(--motion-fast),border-color var(--motion-fast)}
 .list-item:hover{background:var(--card2)}
 .list-item:active{background:var(--card2)}
-.list-item.active{border-color:var(--accent);background:#172136}
+.list-item.active{border-color:var(--accent);background:var(--md-primary-container)}
+.lib-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:var(--space-2)}
+.lib-tile{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:12px;border-radius:16px;border:1px solid var(--border);background:var(--card);cursor:pointer;transition:background var(--motion-fast),border-color var(--motion-fast)}
+.lib-tile:hover{background:var(--card2)}
+.crumb-bar{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;align-items:center;margin-bottom:8px;scrollbar-width:none}
+.crumb-bar::-webkit-scrollbar{display:none}
+.crumb-chip{border:1px solid var(--border);background:var(--card2);color:var(--text);border-radius:8px;padding:4px 10px;font-size:.76rem;font-weight:600;white-space:nowrap;cursor:pointer;flex-shrink:0}
+.crumb-chip.cur{background:var(--md-primary-container);border-color:var(--accent);color:var(--accent)}
 .badge{display:inline-block;padding:2px 7px;border-radius:var(--radius-full);font-size:var(--type-caption);font-weight:700;background:var(--card2);color:var(--muted);border:1px solid var(--border)}
-.badge.done{background:#12301e;color:#86efac;border-color:#1e4d2b}
-.badge.dev{background:#1a2540;color:#93c5fd;border-color:#2c4272}
-.nav{position:fixed;bottom:0;left:0;right:0;background:rgba(17,19,24,.96);backdrop-filter:blur(10px);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(5,1fr);z-index:50;padding-bottom:env(safe-area-inset-bottom)}
+.badge.done{background:var(--badge-done-bg);color:var(--badge-done-fg);border-color:var(--badge-done-bd)}
+.badge.dev{background:var(--badge-dev-bg);color:var(--badge-dev-fg);border-color:var(--badge-dev-bd)}
+.mini-pill{position:fixed;left:12px;right:12px;bottom:calc(64px + env(safe-area-inset-bottom));max-width:656px;margin:0 auto;z-index:48;border-radius:18px;border:1px solid rgba(var(--ambient-rgb,91,140,255),.45);background:linear-gradient(90deg,rgba(var(--ambient-rgb,91,140,255),.22),var(--card) 55%);backdrop-filter:blur(12px);box-shadow:0 10px 28px rgba(0,0,0,.35);overflow:hidden;cursor:pointer}
+.mini-pill-row{display:flex;align-items:center;gap:10px;padding:8px 10px}
+.mini-prog{height:2.5px;background:var(--border);width:100%}
+.mini-prog > i{display:block;height:100%;width:0;background:rgb(var(--ambient-rgb,91,140,255));transition:width .25s linear}
+.nav{position:fixed;bottom:0;left:0;right:0;background:var(--nav-bg);backdrop-filter:blur(10px);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(5,1fr);z-index:50;padding-bottom:env(safe-area-inset-bottom)}
 .nav button{background:none;border:none;color:var(--muted);padding:var(--space-2) 4px;font-size:var(--type-caption);font-weight:600;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;min-height:56px;position:relative}
 .nav button svg{width:24px;height:24px;fill:currentColor}
 .nav button:hover{color:var(--text)}
@@ -97,7 +151,7 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
 .tabbar{display:flex;gap:var(--space-1);margin-bottom:var(--space-2)}
 .tabbar .btn{flex:1}
 .tabbar .btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
-@media (max-width:360px){.grid5{grid-template-columns:repeat(3,1fr)}.wrap{padding-left:var(--space-3);padding-right:var(--space-3)}}
+@media (max-width:360px){.grid5{grid-template-columns:repeat(3,1fr)}.wrap{padding-left:var(--space-3);padding-right:var(--space-3)}.art-hero{width:152px;height:152px}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}.btn:active{transform:none}}
 
 /* ---------- Reader (desktop-first full-screen overlay) ---------- */
@@ -160,15 +214,15 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
 .rd-toggle{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);font-size:var(--type-label);font-weight:600}
 .rd-toggle input{width:auto;min-height:auto;accent-color:var(--rd-accent)}
 .field-error{display:block;color:#fca5a5;font-size:var(--type-caption);margin-top:4px}
-.badge.warn{background:#261d09;color:#fcd34d;border-color:#5c4312}
+.badge.warn{background:var(--pill-warn-bg);color:var(--pill-warn-fg);border-color:var(--pill-warn-bd)}
 .filter-bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:var(--space-3)}
 .filter-bar .btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
-.stats-card{background:linear-gradient(135deg,#192136,#161b26);border-color:#2c4272}
+.stats-card{background:var(--stats-bg);border-color:var(--stats-bd)}
 .stat-bars{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;align-items:end;height:94px;margin:var(--space-3) 0 var(--space-1)}
 .stat-bar-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%}
 .stat-bar-fill{width:100%;max-width:30px;border-radius:6px 6px 2px 2px;background:var(--accent);min-height:4px;transition:height var(--motion-base)}
-.hl-card{border:1px solid var(--border);background:var(--card2);border-radius:var(--radius-md);padding:var(--space-3);margin-bottom:var(--space-2)}
-.modal-backdrop{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.68);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:var(--space-4)}
+.hl-card{border:1px solid var(--border);border-left:4px solid var(--accent);background:var(--card2);border-radius:var(--radius-md);padding:var(--space-3);margin-bottom:var(--space-2)}
+.modal-backdrop{position:fixed;inset:0;z-index:80;background:var(--modal-scrim);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:var(--space-4)}
 .modal-dialog{width:min(560px,100%);max-height:84vh;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.5)}
 .modal-dialog header{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border)}
 .modal-dialog .modal-body{padding:var(--space-4);overflow-y:auto;flex:1}
@@ -208,18 +262,20 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
       </div>
     </div>
 
-    <div id="player_card" class="card hidden">
-      <div class="row" style="align-items:flex-start;margin-bottom:12px">
-        <div class="art" id="np_art">AB</div>
-        <div class="col" style="flex:1;min-width:0">
-          <div class="row">
-            <span id="np_title" style="font-weight:700;font-size:1.05rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Audiobook</span>
-            <span id="np_done_badge" class="badge done hidden">Done +</span>
-          </div>
-          <span id="np_track" class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Track 1</span>
-          <span id="np_chapter" class="small" style="color:#93c5fd"></span>
-          <span id="np_sync_meta" class="muted small"></span>
+    <div id="player_card" class="card hero-card hidden">
+      <div class="hero-player-wrap">
+        <div class="art art-hero" id="np_art" title="Double-tap left or right side to skip">
+          <div id="np_art_content" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center">AB</div>
+          <span class="art-flash left" id="np_flash_left">-30s</span>
+          <span class="art-flash right" id="np_flash_right">+30s</span>
         </div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:6px;width:100%">
+          <span id="np_title" style="font-weight:700;font-size:1.12rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Audiobook</span>
+          <span id="np_done_badge" class="badge done hidden">Done +</span>
+        </div>
+        <span id="np_track" class="muted" style="max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Track 1</span>
+        <span id="np_chapter" class="small" style="color:var(--accent);font-weight:600"></span>
+        <span id="np_sync_meta" class="muted small"></span>
       </div>
 
       <audio id="audio_el" preload="metadata" playsinline style="display:none"></audio>
@@ -233,12 +289,12 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
         </div>
       </div>
 
-      <div class="grid5" style="margin-top:14px">
-        <button class="btn icon" onclick="skipTrack(-1)" aria-label="Previous track" title="Previous track"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
-        <button class="btn" onclick="seekRelative(-getSkipSec())" id="btn_back" aria-label="Skip back">-30s</button>
-        <button class="btn primary" onclick="togglePlay()" id="btn_play" style="font-size:1.05rem">Play</button>
-        <button class="btn" onclick="seekRelative(getSkipSec())" id="btn_fwd" aria-label="Skip forward">+30s</button>
-        <button class="btn icon" onclick="skipTrack(1)" aria-label="Next track" title="Next track"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+      <div class="grid5" style="margin-top:14px;align-items:center">
+        <button class="btn icon" style="margin:0 auto" onclick="skipTrack(-1)" aria-label="Previous track" title="Previous track"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
+        <button class="btn sm" onclick="seekRelative(-getSkipSec())" id="btn_back" aria-label="Skip back">-30s</button>
+        <button class="btn primary transport-play" onclick="togglePlay()" id="btn_play" aria-label="Play or pause">Play</button>
+        <button class="btn sm" onclick="seekRelative(getSkipSec())" id="btn_fwd" aria-label="Skip forward">+30s</button>
+        <button class="btn icon" style="margin:0 auto" onclick="skipTrack(1)" aria-label="Next track" title="Next track"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
       </div>
 
       <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
@@ -256,7 +312,7 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
 
       <div class="grid3" style="margin-top:12px">
         <button class="btn sm" onclick="promptBookmark()">+ Bookmark</button>
-        <button class="btn sm" onclick="cycleSleepTimer()" id="btn_sleep">Sleep: Off</button>
+        <button class="btn sm" onclick="openSleepModal()" id="btn_sleep">Sleep: Off</button>
         <button class="btn sm" onclick="toggleMarkFinished()" id="btn_done">Mark Done</button>
       </div>
       <div class="grid2" style="margin-top:8px">
@@ -279,7 +335,7 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
 
   <!-- TAB: CONTINUE -->
   <section id="view_continue" class="hidden">
-    <div id="kindle_live_card" class="card hidden" style="border-color:var(--accent)">
+    <div id="kindle_live_card" class="card hero-card hidden" style="border-color:var(--accent)">
       <div class="row" style="margin-bottom:6px">
         <span class="badge dev">Playing on Kindle</span>
         <span id="kl_pos" class="small muted">0:00</span>
@@ -288,6 +344,8 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
       <div class="muted small" id="kl_track" style="margin-bottom:10px"></div>
       <button class="btn primary block" onclick="takeOverFromKindle()">Take Over on Phone</button>
     </div>
+
+    <div id="home_hero_card" class="card hero-card hidden"></div>
 
     <div id="stats_summary_card" class="card stats-card">
       <div class="row">
@@ -342,15 +400,21 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
         <div id="lib_crumb" style="font-weight:700;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Cloud Library</div>
         <button class="btn sm" onclick="libOpenQuick('audio')" id="btn_lib_audio">Audiobooks</button>
         <button class="btn sm" onclick="libOpenQuick('root')">Root</button>
+        <button class="btn icon sm" id="btn_lib_view" onclick="libToggleGrid()" aria-label="Toggle Grid or List view" title="Grid / List">⊞</button>
+        <button class="btn icon sm" onclick="libRefreshCurrent()" aria-label="Refresh folder" title="Refresh">↻</button>
       </div>
+      <div id="lib_crumb_bar" class="crumb-bar hidden"></div>
       <div class="row">
         <input type="text" id="lib_search" placeholder="Search audiobooks, books or folders…" onkeydown="if(event.key==='Enter')libRunSearch()">
         <button class="btn sm primary" onclick="libRunSearch()">Go</button>
       </div>
-      <div class="chips" id="lib_filters" style="margin-top:8px" role="group" aria-label="Filter library">
-        <button class="btn sm" data-filter="all" onclick="libSetFilter('all')" aria-pressed="true">All</button>
-        <button class="btn sm" data-filter="books" onclick="libSetFilter('books')" aria-pressed="false">Books</button>
-        <button class="btn sm" data-filter="audio" onclick="libSetFilter('audio')" aria-pressed="false">Audiobooks</button>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">
+        <div class="chips" id="lib_filters" role="group" aria-label="Filter library" style="margin:0">
+          <button class="btn sm" data-filter="all" onclick="libSetFilter('all')" aria-pressed="true">All</button>
+          <button class="btn sm" data-filter="books" onclick="libSetFilter('books')" aria-pressed="false">Books</button>
+          <button class="btn sm" data-filter="audio" onclick="libSetFilter('audio')" aria-pressed="false">Audiobooks</button>
+        </div>
+        <button class="btn sm" id="btn_lib_sort" onclick="libToggleSort()">Sort: Name</button>
       </div>
     </div>
     <div id="lib_play_folder_wrap" class="hidden" style="margin-bottom:10px">
@@ -361,6 +425,16 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
 
   <!-- TAB: SETTINGS / PAIR -->
   <section id="view_settings" class="hidden">
+    <div class="card">
+      <h3 style="margin:0 0 6px">Appearance</h3>
+      <div class="muted small" style="margin-bottom:10px">Choose Dark, true-black AMOLED, Light, or follow System theme</div>
+      <div class="grid4" id="pwa_theme_seg" role="group" aria-label="App theme">
+        <button class="btn sm" data-pwa-theme="system" onclick="setPwaTheme('system')">System</button>
+        <button class="btn sm" data-pwa-theme="dark" onclick="setPwaTheme('dark')">Dark</button>
+        <button class="btn sm" data-pwa-theme="amoled" onclick="setPwaTheme('amoled')">AMOLED</button>
+        <button class="btn sm" data-pwa-theme="light" onclick="setPwaTheme('light')">Light</button>
+      </div>
+    </div>
     <div class="card">
       <h3 style="margin:0 0 8px">Sync &amp; Playback Preferences</h3>
       <div class="muted small" id="sync_status_detail">Not synced yet.</div>
@@ -505,6 +579,31 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
   </div>
 </div>
 
+<div id="sleep_modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sleep_modal_title">
+  <div class="modal-dialog">
+    <header>
+      <strong id="sleep_modal_title">Sleep Timer</strong>
+      <button class="btn icon sm" onclick="closeSleepModal()" aria-label="Close sleep timer">✕</button>
+    </header>
+    <div class="modal-body">
+      <div class="row" style="margin-bottom:12px">
+        <span class="muted" id="sleep_modal_status">Sleep: Off</span>
+        <button class="btn sm primary" onclick="extendSleepMinutes(5)">+5 min</button>
+      </div>
+      <div class="chips" style="gap:8px">
+        <button class="btn sm" onclick="setSleepPreset(0)">Off</button>
+        <button class="btn sm" onclick="setSleepPreset(15)">15 min</button>
+        <button class="btn sm" onclick="setSleepPreset(30)">30 min</button>
+        <button class="btn sm" onclick="setSleepPreset(45)">45 min</button>
+        <button class="btn sm" onclick="setSleepPreset(60)">60 min</button>
+        <button class="btn sm" onclick="setSleepPreset(90)">90 min</button>
+        <button class="btn sm" onclick="setSleepPreset('track')">End of Track</button>
+        <button class="btn sm" id="btn_sleep_chapter" onclick="setSleepPreset('chapter')">End of Chapter</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- FULL-SCREEN READER -->
 <section id="view_reader" class="hidden" aria-label="Book reader" aria-hidden="true">
   <header class="reader-bar">
@@ -585,6 +684,20 @@ label{display:block;font-size:var(--type-caption);font-weight:600;margin:var(--s
   </aside>
 </section>
 
+<div id="mini_player_pill" class="mini-pill hidden" onclick="switchView('player')" role="region" aria-label="Mini player">
+  <div class="mini-pill-row">
+    <div class="art" id="mini_art" style="width:42px;height:42px;border-radius:10px;font-size:.95rem">AB</div>
+    <div class="col" style="flex:1;min-width:0;gap:1px">
+      <div id="mini_title" style="font-weight:700;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Audiobook</div>
+      <div id="mini_sub" class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">0:00</div>
+    </div>
+    <button class="btn icon sm" onclick="event.stopPropagation();seekRelative(-getSkipSec())" aria-label="Rewind">↺</button>
+    <button class="btn icon sm primary" id="mini_play_btn" onclick="event.stopPropagation();togglePlay()" aria-label="Play or pause">▶</button>
+    <button class="btn icon sm" onclick="event.stopPropagation();dismissMiniPlayer()" aria-label="Dismiss mini player">✕</button>
+  </div>
+  <div class="mini-prog"><i id="mini_prog_bar"></i></div>
+</div>
+
 <nav class="nav" aria-label="Primary">
   <button id="nav_player" class="active" aria-current="page" onclick="switchView('player')"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/></svg><span>Player</span></button>
   <button id="nav_continue" onclick="switchView('continue')"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18z"/></svg><span>Continue</span></button>
@@ -615,7 +728,7 @@ let app = {
   creds: null,
   lan: null, // { base, pin }
   state: { items: {}, bookmarks: {}, finished_audio: {}, reading_queue: {}, reading_books: {}, listening_stats: null, active: null },
-  prefs: { skip_seconds: 30, smart_rewind: true, daily_goal_minutes: 20 },
+  prefs: { skip_seconds: 30, smart_rewind: true, daily_goal_minutes: 20, theme: 'dark' },
   stats: { days: {}, longest_streak: 0 },
   offlineIds: new Set(),
   offlineBytes: 0,
@@ -623,6 +736,8 @@ let app = {
   localBlobs: {},
   localFiles: {},
   readFilter: 'all',
+  currentView: 'continue',
+  miniDismissed: false,
   highlightsModal: null,
   player: {
     key: null, kind: 'file', folder_id: null, title: '',
@@ -633,7 +748,8 @@ let app = {
   },
   covers: {},
   coverMisses: {},
-  lib: { stack: [], items: [], searchQuery: '', filter: 'all' },
+  ambientColors: {},
+  lib: { stack: [], items: [], searchQuery: '', filter: 'all', gridMode: false, sortMode: 'name' },
   reading: {}, // file id -> { name, ext, size, fraction, cfi, updated_at, engine, highlights_count }
   reader: {
     item: null, view: null, engine: null, fraction: 0, cfi: null,
@@ -785,6 +901,70 @@ function saveLocalCreds() {
   } catch (_) {}
   pushCredsToSW();
 }
+function applyPwaTheme(mode) {
+  const m = (mode === 'system' || mode === 'dark' || mode === 'amoled' || mode === 'light') ? mode : 'dark';
+  app.prefs.theme = m;
+  document.documentElement.setAttribute('data-theme', m);
+  document.querySelectorAll('#pwa_theme_seg [data-pwa-theme]').forEach((b) => {
+    const on = b.getAttribute('data-pwa-theme') === m;
+    b.classList.toggle('active', on);
+    b.classList.toggle('primary', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function setPwaTheme(mode) {
+  applyPwaTheme(mode);
+  savePrefs();
+}
+
+function fallbackAmbientRgb(title) {
+  const palettes = ['91,140,255', '34,197,94', '168,85,247', '234,88,12', '20,184,166', '236,72,153'];
+  const s = String(title || 'ab').toLowerCase();
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  return palettes[Math.abs(h) % palettes.length];
+}
+
+function resolveAmbientRgb(key, coverUrl, title, onReady) {
+  const fb = fallbackAmbientRgb(title);
+  if (key && app.ambientColors[key]) return app.ambientColors[key];
+  if (coverUrl && key && !app.ambientColors[key + ':loading']) {
+    app.ambientColors[key + ':loading'] = true;
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = 16; c.height = 16;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, 16, 16);
+          const data = ctx.getImageData(0, 0, 16, 16).data;
+          let r = 0, g = 0, b = 0, w = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            const pr = data[i], pg = data[i + 1], pb = data[i + 2];
+            const sat = 1 + (Math.max(pr, pg, pb) - Math.min(pr, pg, pb)) * 2;
+            r += pr * sat; g += pg * sat; b += pb * sat; w += sat;
+          }
+          if (w > 0) {
+            const rr = Math.min(235, Math.max(36, Math.round(r / w)));
+            const gg = Math.min(235, Math.max(36, Math.round(g / w)));
+            const bb = Math.min(235, Math.max(36, Math.round(b / w)));
+            app.ambientColors[key] = rr + ',' + gg + ',' + bb;
+            if (typeof onReady === 'function') onReady(app.ambientColors[key]);
+          }
+        } catch (_) {
+          app.ambientColors[key] = fb;
+        }
+      };
+      img.onerror = () => { app.ambientColors[key] = fb; };
+      img.src = coverUrl;
+    } catch (_) {}
+  }
+  return fb;
+}
+
 function savePrefs() {
   app.prefs.skip_seconds = Number(document.getElementById('pref_skip').value) || 30;
   const goalEl = document.getElementById('pref_daily_goal');
@@ -2022,6 +2202,67 @@ function currentChapterIdxAt(sec) {
   return idx;
 }
 
+function openSleepModal() {
+  const m = document.getElementById('sleep_modal');
+  const chBtn = document.getElementById('btn_sleep_chapter');
+  if (chBtn) chBtn.classList.toggle('hidden', !(app.player.chapters || []).length);
+  renderSleepButton();
+  if (m) m.classList.remove('hidden');
+}
+
+function closeSleepModal() {
+  const m = document.getElementById('sleep_modal');
+  if (m) m.classList.add('hidden');
+}
+
+function startSleepDeadline(endMs) {
+  clearInterval(sleepTicker);
+  app.player.sleepEndOfTrack = false;
+  app.player.sleepEndOfChapter = false;
+  app.player.sleepChapterAnchor = -1;
+  app.player.sleepAt = endMs;
+  sleepTicker = setInterval(() => {
+    if (app.player.sleepAt && Date.now() >= app.player.sleepAt) {
+      app.player.sleepAt = null;
+      clearInterval(sleepTicker);
+      audioEl.pause();
+      notify('Sleep timer paused playback.');
+    }
+    renderSleepButton();
+  }, 5000);
+}
+
+function setSleepPreset(val) {
+  clearInterval(sleepTicker);
+  app.player.sleepAt = null;
+  app.player.sleepEndOfTrack = false;
+  app.player.sleepEndOfChapter = false;
+  app.player.sleepChapterAnchor = -1;
+  if (val === 'chapter') {
+    app.player.sleepEndOfChapter = true;
+    app.player.sleepChapterAnchor = currentChapterIdxAt(audioEl.currentTime || 0);
+    notify('Sleep timer: stop at end of chapter');
+  } else if (val === 'track') {
+    app.player.sleepEndOfTrack = true;
+    notify('Sleep timer: stop at end of track');
+  } else if (Number(val) > 0) {
+    startSleepDeadline(Date.now() + Number(val) * 60000);
+    notify('Sleep timer: ' + val + ' minutes');
+  } else {
+    notify('Sleep timer off');
+  }
+  renderSleepButton();
+  closeSleepModal();
+}
+
+function extendSleepMinutes(addMins) {
+  const deltaMs = (Number(addMins) || 5) * 60000;
+  const base = (app.player.sleepAt && app.player.sleepAt > Date.now()) ? app.player.sleepAt : Date.now();
+  startSleepDeadline(base + deltaMs);
+  renderSleepButton();
+  notify('Sleep timer extended (+5 min)');
+}
+
 function cycleSleepTimer() {
   const hasChapters = (app.player.chapters || []).length > 0;
   const opts = hasChapters ? [0, 15, 30, 45, 60, 'track', 'chapter'] : [0, 15, 30, 45, 60, 'track'];
@@ -2032,44 +2273,21 @@ function cycleSleepTimer() {
   let idx = opts.findIndex((o) => o === cur);
   if (idx < 0 && typeof cur === 'number' && cur > 0) idx = opts.findIndex((o) => typeof o === 'number' && cur <= o);
   const next = opts[(idx + 1) % opts.length];
-  clearInterval(sleepTicker);
-  app.player.sleepAt = null;
-  app.player.sleepEndOfTrack = false;
-  app.player.sleepEndOfChapter = false;
-  app.player.sleepChapterAnchor = -1;
-  if (next === 'chapter') {
-    app.player.sleepEndOfChapter = true;
-    app.player.sleepChapterAnchor = currentChapterIdxAt(audioEl.currentTime || 0);
-    notify('Sleep timer: stop at end of chapter');
-  } else if (next === 'track') {
-    app.player.sleepEndOfTrack = true;
-    notify('Sleep timer: stop at end of track');
-  } else if (next > 0) {
-    app.player.sleepAt = Date.now() + next * 60000;
-    notify('Sleep timer: ' + next + ' minutes');
-    sleepTicker = setInterval(() => {
-      if (app.player.sleepAt && Date.now() >= app.player.sleepAt) {
-        app.player.sleepAt = null;
-        clearInterval(sleepTicker);
-        audioEl.pause();
-        notify('Sleep timer paused playback.');
-      }
-      renderSleepButton();
-    }, 5000);
-  } else {
-    notify('Sleep timer off');
-  }
-  renderSleepButton();
+  setSleepPreset(next);
 }
 
 function renderSleepButton() {
   const b = document.getElementById('btn_sleep');
-  if (app.player.sleepEndOfChapter) b.textContent = 'Sleep: Ch End';
-  else if (app.player.sleepEndOfTrack) b.textContent = 'Sleep: Track End';
+  const stEl = document.getElementById('sleep_modal_status');
+  let txt = 'Sleep: Off';
+  if (app.player.sleepEndOfChapter) txt = 'Sleep: Ch End';
+  else if (app.player.sleepEndOfTrack) txt = 'Sleep: Track End';
   else if (app.player.sleepAt) {
     const mins = Math.max(1, Math.ceil((app.player.sleepAt - Date.now()) / 60000));
-    b.textContent = 'Sleep: ' + mins + 'm';
-  } else b.textContent = 'Sleep: Off';
+    txt = 'Sleep: ' + mins + 'm';
+  }
+  if (b) b.textContent = txt;
+  if (stEl) stEl.textContent = txt;
 }
 
 function promptBookmark() {
@@ -2193,6 +2411,7 @@ audioEl.addEventListener('timeupdate', () => {
   }
 });
 audioEl.addEventListener('play', () => {
+  app.miniDismissed = false;
   app.player._statLastMs = Date.now();
   renderPlayerUI();
   updateMediaSession();
@@ -2286,24 +2505,111 @@ function updateConnectionPill() {
     : 'Not paired yet.';
 }
 
+function applyAmbientVar(id, rgb) {
+  const el = document.getElementById(id);
+  if (el && rgb) el.style.setProperty('--ambient-rgb', rgb);
+}
+
+function dismissMiniPlayer() {
+  if (!audioEl.paused) audioEl.pause();
+  app.miniDismissed = true;
+  renderMiniPlayer();
+}
+
+function renderMiniPlayer() {
+  const pill = document.getElementById('mini_player_pill');
+  if (!pill) return;
+  const p = app.player;
+  const has = p.tracks.length > 0 && p.tracks[p.index];
+  const visible = !!(has && app.currentView !== 'player' && !app.miniDismissed);
+  pill.classList.toggle('hidden', !visible);
+  if (!visible) return;
+
+  const tr = p.tracks[p.index];
+  const title = p.title || tr.name || 'Audiobook';
+  const coverUrl = p.key ? app.covers[p.key] : null;
+  const mArt = document.getElementById('mini_art');
+  if (mArt) {
+    if (coverUrl) mArt.innerHTML = '<img src="' + esc(coverUrl) + '" alt="Cover">';
+    else mArt.textContent = title.slice(0, 2).toUpperCase();
+  }
+  const rgb = resolveAmbientRgb(p.key, coverUrl, title, (c) => applyAmbientVar('mini_player_pill', c));
+  applyAmbientVar('mini_player_pill', rgb);
+
+  document.getElementById('mini_title').textContent = title;
+  const cur = audioEl.currentTime || 0;
+  const dur = audioEl.duration || 0;
+  document.getElementById('mini_sub').textContent = fmtClock(cur)
+    + (dur > 0 ? (' / ' + fmtClock(dur)) : '')
+    + (p.tracks.length > 1 ? (' · Track ' + (p.index + 1) + '/' + p.tracks.length) : '');
+  const playBtn = document.getElementById('mini_play_btn');
+  if (playBtn) playBtn.textContent = audioEl.paused ? '▶' : '⏸';
+  const progBar = document.getElementById('mini_prog_bar');
+  if (progBar) progBar.style.width = (dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)).toFixed(1) : '0') + '%';
+}
+
+(function bindHeroCoverDoubleTap() {
+  const art = document.getElementById('np_art');
+  if (!art) return;
+  let lastTapAt = 0;
+  let flashTimer = null;
+  function triggerSkip(clientX) {
+    const rect = art.getBoundingClientRect();
+    const isLeft = (clientX - rect.left) < rect.width / 2;
+    const step = getSkipSec();
+    seekRelative(isLeft ? -step : step);
+    const fl = document.getElementById('np_flash_left');
+    const fr = document.getElementById('np_flash_right');
+    if (fl && fr) {
+      fl.textContent = '-' + step + 's';
+      fr.textContent = '+' + step + 's';
+      fl.classList.toggle('show', isLeft);
+      fr.classList.toggle('show', !isLeft);
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => { fl.classList.remove('show'); fr.classList.remove('show'); }, 800);
+    }
+  }
+  art.addEventListener('dblclick', (e) => { triggerSkip(e.clientX); });
+  art.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    const t = e.changedTouches && e.changedTouches[0];
+    if (t && now - lastTapAt < 320) {
+      lastTapAt = 0;
+      e.preventDefault();
+      triggerSkip(t.clientX);
+    } else {
+      lastTapAt = now;
+    }
+  }, { passive: false });
+})();
+
 function renderPlayerUI() {
   const p = app.player;
   const has = p.tracks.length > 0 && p.tracks[p.index];
   document.getElementById('no_track_card').classList.toggle('hidden', !!has);
   document.getElementById('player_card').classList.toggle('hidden', !has);
   document.getElementById('sub_lists_card').classList.toggle('hidden', !has);
-  if (!has) return;
+  if (!has) { renderMiniPlayer(); return; }
 
   const tr = p.tracks[p.index];
-  document.getElementById('np_title').textContent = p.title || tr.name;
+  const bookTitle = p.title || tr.name || 'Audiobook';
+  document.getElementById('np_title').textContent = bookTitle;
   document.getElementById('np_track').textContent = 'Track ' + (p.index + 1) + '/' + p.tracks.length + ': ' + tr.name;
-  const artEl = document.getElementById('np_art');
+  const artContent = document.getElementById('np_art_content');
   const coverUrl = p.key ? app.covers[p.key] : null;
-  if (coverUrl) {
-    artEl.innerHTML = '<img src="' + esc(coverUrl) + '" alt="Cover">';
-  } else {
-    artEl.textContent = (p.title || 'AB').slice(0, 2).toUpperCase();
+  if (artContent) {
+    if (coverUrl) {
+      artContent.innerHTML = '<img src="' + esc(coverUrl) + '" alt="Cover">';
+    } else {
+      artContent.textContent = bookTitle.slice(0, 2).toUpperCase();
+    }
   }
+  const rgb = resolveAmbientRgb(p.key, coverUrl, bookTitle, (c) => {
+    applyAmbientVar('player_card', c);
+    applyAmbientVar('mini_player_pill', c);
+  });
+  applyAmbientVar('player_card', rgb);
+
   const isDone = !!app.state.finished_audio[p.key];
   document.getElementById('np_done_badge').classList.toggle('hidden', !isDone);
   document.getElementById('btn_done').textContent = isDone ? 'Unmark Done' : 'Mark Done';
@@ -2333,6 +2639,7 @@ function renderPlayerUI() {
   }
   document.getElementById('np_chapter').textContent = chText;
   document.getElementById('np_sync_meta').textContent = p.lastSyncAt ? ('Synced ' + new Date(p.lastSyncAt).toLocaleTimeString()) : '';
+  renderMiniPlayer();
 }
 
 function showSubTab(name) {
@@ -2444,11 +2751,14 @@ function renderRecent() {
   renderStatsSummary();
   const act = app.state.active;
   const klCard = document.getElementById('kindle_live_card');
+  const heroCard = document.getElementById('home_hero_card');
   if (act && act.tracks && act.tracks.length) {
     klCard.classList.remove('hidden');
     document.getElementById('kl_title').textContent = act.title || act.track_name || 'Kindle Audiobook';
     document.getElementById('kl_track').textContent = 'Track ' + (act.track_index || 1) + '/' + (act.track_count || act.tracks.length) + ': ' + (act.track_name || '');
     document.getElementById('kl_pos').textContent = fmtClock(act.pos_seconds || 0);
+    const kRgb = resolveAmbientRgb(act.key, app.covers[act.key], act.title || act.track_name, (c) => applyAmbientVar('kindle_live_card', c));
+    applyAmbientVar('kindle_live_card', kRgb);
   } else {
     klCard.classList.add('hidden');
   }
@@ -2458,7 +2768,44 @@ function renderRecent() {
     .map(([k, r]) => Object.assign({}, r, { key: k }))
     .sort((a, b) => (Number(b.updated_at || b.updated || 0)) - (Number(a.updated_at || a.updated || 0)));
 
-  document.getElementById('recent_list').innerHTML = arr.map((r) => {
+  const showHero = !(act && act.tracks && act.tracks.length) && arr.length > 0;
+  if (heroCard) {
+    if (showHero) {
+      const top = arr[0];
+      const titleStr = top.title || top.track_name || 'Audiobook';
+      const dur = Number(top.duration_seconds) || 0;
+      const pos = Number(top.pos_seconds) || 0;
+      const frac = dur > 0 ? Math.min(1, Math.max(0, pos / dur)) : 0;
+      const left = dur > pos ? fmtClock(dur - pos) + ' left' : '';
+      const ago = timeAgo(top.updated_at || top.updated);
+      const coverUrl = app.covers[top.key];
+      if (!coverUrl && !app.coverMisses[top.key]) {
+        resolveCoverForKey(top.key, titleStr, null).then((u) => { if (u) renderRecent(); });
+      }
+      const rgb = resolveAmbientRgb(top.key, coverUrl, titleStr, (c) => applyAmbientVar('home_hero_card', c));
+      applyAmbientVar('home_hero_card', rgb);
+      const artHtml = '<div class="art" style="width:74px;height:74px;border-radius:14px">'
+        + (coverUrl ? ('<img src="' + esc(coverUrl) + '" alt="Cover">') : esc(titleStr.slice(0, 2).toUpperCase()))
+        + '</div>';
+      const bar = dur > 0
+        ? '<div style="height:5px;border-radius:99px;background:var(--card2);margin:10px 0 4px;overflow:hidden"><i style="display:block;height:100%;width:' + (frac * 100).toFixed(1) + '%;background:rgb(' + rgb + ')"></i></div>'
+        : '';
+      heroCard.innerHTML =
+        '<div class="row" style="margin-bottom:8px"><span class="badge dev">Jump Back In</span><span class="small muted">' + esc(ago || '') + '</span></div>'
+        + '<div style="display:flex;align-items:center;gap:12px">' + artHtml
+        + '<div style="min-width:0;flex:1"><div style="font-weight:700;font-size:1.04rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(titleStr) + '</div>'
+        + '<div class="small muted">' + esc(['Track ' + (top.track_index || 1) + '/' + (top.track_count || 1), fmtClock(pos), dur > 0 ? '/ ' + fmtClock(dur) : '', left].filter(Boolean).join(' · ')) + '</div>'
+        + '</div></div>' + bar
+        + '<button class="btn primary block" style="margin-top:10px" data-key="' + esc(top.key) + '">Resume Listening</button>';
+      heroCard.classList.remove('hidden');
+    } else {
+      heroCard.classList.add('hidden');
+      heroCard.innerHTML = '';
+    }
+  }
+
+  const shelfArr = showHero ? arr.slice(1) : arr;
+  document.getElementById('recent_list').innerHTML = (shelfArr.length ? shelfArr.map((r) => {
     const done = !!app.state.finished_audio[r.key];
     const dev = r.device ? ('<span class="badge dev">' + esc(r.device) + '</span>') : '';
     const dur = Number(r.duration_seconds) || 0;
@@ -2487,24 +2834,27 @@ function renderRecent() {
       + '<div style="display:flex;gap:4px;align-items:center">' + dev
       + (done ? '<span class="badge done">Done +</span>' : (pct ? '<span class="badge dev">' + pct + '</span>' : ''))
       + '</div></div>';
-  }).join('') || ('<div class="empty">'
+  }).join('') : (showHero ? '' : ('<div class="empty">'
       + '<svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18z"/></svg>'
       + '<div class="empty-title">Nothing to continue yet</div>'
-      + '<div class="small">Start an audiobook from the Library, or play something on your Kindle and tap Sync.</div></div>');
+      + '<div class="small">Start an audiobook from the Library, or play something on your Kindle and tap Sync.</div></div>')));
 }
 
-// Delegated, keyboard-accessible handlers for the Continue list (avoids inline onclick with raw keys).
+// Delegated, keyboard-accessible handlers for the Continue list & Hero card (avoids inline onclick with raw keys).
 (function bindRecentList() {
-  const list = document.getElementById('recent_list');
-  const open = (e) => {
-    const el = e.target.closest('[data-key]');
-    if (!el) return;
-    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
-    if (e.type === 'keydown') e.preventDefault();
-    resumeRecent(el.getAttribute('data-key'));
-  };
-  list.addEventListener('click', open);
-  list.addEventListener('keydown', open);
+  for (const hostId of ['recent_list', 'home_hero_card']) {
+    const list = document.getElementById(hostId);
+    if (!list) continue;
+    const open = (e) => {
+      const el = e.target.closest('[data-key]');
+      if (!el) return;
+      if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.type === 'keydown') e.preventDefault();
+      resumeRecent(el.getAttribute('data-key'));
+    };
+    list.addEventListener('click', open);
+    list.addEventListener('keydown', open);
+  }
 })();
 
 async function takeOverFromKindle() {
@@ -2576,22 +2926,99 @@ function retryLibLoad() {
   if (r) libLoad(r.folderId, r.folderName, false, r.searchQ);
 }
 
+(function bindLibCrumbs() {
+  const bar = document.getElementById('lib_crumb_bar');
+  if (!bar) return;
+  bar.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-crumb-idx]');
+    if (chip) libJumpTo(Number(chip.getAttribute('data-crumb-idx')));
+  });
+})();
+
+function libJumpTo(idx) {
+  if (idx < 0 || idx >= app.lib.stack.length) return;
+  if (idx === app.lib.stack.length - 1 && !app.lib.searchQuery) return;
+  app.lib.stack = app.lib.stack.slice(0, idx + 1);
+  const target = app.lib.stack[idx];
+  libLoad(target.id, target.name, false, '');
+}
+
+function libToggleGrid() {
+  app.lib.gridMode = !app.lib.gridMode;
+  renderLibrary();
+}
+
+function libToggleSort() {
+  app.lib.sortMode = app.lib.sortMode === 'largest' ? 'name' : 'largest';
+  renderLibrary();
+}
+
+function libRefreshCurrent() {
+  const top = app.lib.stack[app.lib.stack.length - 1];
+  if (app.lib.searchQuery) {
+    libLoad('', '', false, app.lib.searchQuery);
+  } else if (top) {
+    libLoad(top.id, top.name, false, '');
+  } else {
+    libOpenQuick('root');
+  }
+}
+
 function renderLibrary() {
   const top = app.lib.stack[app.lib.stack.length - 1];
   document.getElementById('lib_crumb').textContent = app.lib.searchQuery ? ('Search: ' + app.lib.searchQuery) : (top ? top.name : providerDisplayName());
   document.getElementById('lib_back_btn').disabled = !app.lib.searchQuery && app.lib.stack.length <= 1;
+
+  const viewBtn = document.getElementById('btn_lib_view');
+  if (viewBtn) viewBtn.textContent = app.lib.gridMode ? '☰' : '⊞';
+  const sortBtn = document.getElementById('btn_lib_sort');
+  if (sortBtn) sortBtn.textContent = app.lib.sortMode === 'largest' ? 'Sort: Largest' : 'Sort: Name';
+
+  const crumbBar = document.getElementById('lib_crumb_bar');
+  if (crumbBar) {
+    if (!app.lib.searchQuery && app.lib.stack.length > 0) {
+      crumbBar.classList.remove('hidden');
+      crumbBar.innerHTML = app.lib.stack.map((s, i) => {
+        const isCur = i === app.lib.stack.length - 1;
+        return '<button class="crumb-chip' + (isCur ? ' cur' : '') + '" data-crumb-idx="' + i + '">' + esc(s.name || 'Root') + '</button>'
+          + (isCur ? '' : '<span class="muted small">›</span>');
+      }).join('');
+    } else {
+      crumbBar.classList.add('hidden');
+      crumbBar.innerHTML = '';
+    }
+  }
 
   const audioTracks = app.lib.items.filter((i) => i.is_audio);
   document.getElementById('lib_play_folder_wrap').classList.toggle('hidden', audioTracks.length === 0 || !!app.lib.searchQuery);
   document.getElementById('btn_play_folder').textContent = 'Play Folder as Audiobook (' + audioTracks.length + ' tracks)';
 
   const shown = visibleLibItems();
-  document.getElementById('lib_items').innerHTML = shown.map((it, idx) => {
+  const host = document.getElementById('lib_items');
+  host.classList.toggle('lib-grid', !!app.lib.gridMode && shown.length > 0);
+  host.innerHTML = shown.length ? shown.map((it, idx) => {
     const done = !!app.state.finished_audio[it.id];
     const book = isBookItem(it);
     const rec = book ? app.reading[it.id] : null;
     const mark = book && rec ? Math.round(clamp01(rec.fraction) * 100) + '% read' : '';
     const sub = it.is_folder ? 'Folder' : ((it.ext || '').toUpperCase() + (it.size ? ' · ' + fmtBytes(it.size) : '') + (mark ? ' · ' + mark : ''));
+
+    if (app.lib.gridMode) {
+      const coverUrl = app.covers[it.id];
+      if (!coverUrl && !app.coverMisses[it.id] && (it.is_audio || it.is_folder)) {
+        resolveCoverForKey(it.id, it.name, it).then((u) => { if (u && app.lib.gridMode) renderLibrary(); });
+      }
+      const artHtml = '<div class="art" style="width:92px;height:92px;border-radius:14px;font-size:1.5rem">'
+        + (coverUrl ? ('<img src="' + esc(coverUrl) + '" alt="Cover">') : esc((it.name || 'F').slice(0, 2).toUpperCase()))
+        + '</div>';
+      return '<div class="lib-tile" role="button" tabindex="0" data-lib-idx="' + idx + '">'
+        + artHtml
+        + '<div style="font-weight:600;font-size:.86rem;line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">' + esc(it.name) + '</div>'
+        + '<div class="small muted">' + esc(sub) + '</div>'
+        + (done ? '<span class="badge done">Done +</span>' : '')
+        + '</div>';
+    }
+
     const icon = it.is_folder
       ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true" style="flex-shrink:0;opacity:.7"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>'
       : book
@@ -2603,7 +3030,7 @@ function renderLibrary() {
       + '<div class="small muted">' + esc(sub) + '</div></div>'
       + (book && !rec ? '<span class="badge dev">Read</span>' : '')
       + (done ? '<span class="badge done">Done +</span>' : '') + '</div>';
-  }).join('') || ('<div class="empty">'
+  }).join('') : ('<div class="empty">'
       + '<svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>'
       + '<div class="empty-title">' + (app.lib.filter === 'books' ? 'No books here' : app.lib.filter === 'audio' ? 'No audiobooks here' : 'Nothing here') + '</div>'
       + '<div class="small">' + (app.lib.filter === 'books' ? 'This folder has no EPUB, PDF, MOBI, FB2, CBZ, TXT or HTML files. Try another folder or search.' : 'This folder has no supported files. Try another folder or search.') + '</div></div>');
@@ -3005,9 +3432,16 @@ function libSetFilter(f) {
 
 function visibleLibItems() {
   const f = app.lib.filter || 'all';
-  return app.lib.items.filter((i) => i.is_folder
+  const arr = app.lib.items.filter((i) => i.is_folder
     || (f !== 'books' && i.is_audio)
     || (f !== 'audio' && isBookItem(i)));
+  if (app.lib.sortMode === 'largest') {
+    return arr.slice().sort((a, b) => {
+      if (!!a.is_folder !== !!b.is_folder) return a.is_folder ? -1 : 1;
+      return (Number(b.size) || 0) - (Number(a.size) || 0);
+    });
+  }
+  return arr;
 }
 
 function showReaderLoading(title, sub) {
@@ -3561,18 +3995,40 @@ function renderHighlightsModalBody() {
   const items = (app.highlightsModal.items || []).filter((h) =>
     !q || h.text.toLowerCase().includes(q) || h.note.toLowerCase().includes(q) || h.chapter.toLowerCase().includes(q)
   );
+  app.highlightsModal.filtered = items;
   if (!items.length) {
     host.innerHTML = '<div class="muted small">' + (q ? 'No highlights match that search.' : 'No highlights or notes synced for this book yet. Highlights saved on KOReader sync automatically.') + '</div>';
     return;
   }
-  host.innerHTML = items.map((h) =>
+  host.innerHTML = items.map((h, i) =>
     '<div class="hl-card">'
-    + (h.chapter || h.datetime ? '<div class="small muted" style="margin-bottom:4px">' + esc([h.chapter, h.datetime].filter(Boolean).join(' · ')) + '</div>' : '')
-    + (h.text ? '<blockquote style="margin:0 0 6px;padding-left:10px;border-left:3px solid var(--accent)">' + esc(h.text) + '</blockquote>' : '')
-    + (h.note ? '<div class="small"><b>Note:</b> ' + esc(h.note) + '</div>' : '')
+    + '<div class="row" style="margin-bottom:6px">'
+    + '<span class="small muted">' + esc([h.chapter, h.datetime].filter(Boolean).join(' · ') || 'Highlight') + '</span>'
+    + '<button class="btn sm" style="min-height:34px;padding:0 10px" data-hl-copy="' + i + '">Copy Quote</button>'
+    + '</div>'
+    + (h.text ? '<blockquote style="margin:0 0 6px;padding-left:10px;border-left:3px solid var(--accent)">“' + esc(h.text) + '”</blockquote>' : '')
+    + (h.note ? '<div class="small" style="margin-top:4px"><b>Note:</b> ' + esc(h.note) + '</div>' : '')
     + '</div>'
   ).join('');
 }
+
+(function bindHighlightsCopy() {
+  const host = document.getElementById('hl_modal_list');
+  if (!host) return;
+  host.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-hl-copy]');
+    if (!btn || !app.highlightsModal) return;
+    const h = (app.highlightsModal.filtered || [])[Number(btn.getAttribute('data-hl-copy'))];
+    if (!h) return;
+    const title = (app.highlightsModal.rec && app.highlightsModal.rec.name) || 'Book';
+    const quoteText = (h.text ? ('“' + h.text + '”\n') : '') + (h.note ? ('Note: ' + h.note + '\n') : '') + '— ' + title;
+    if (navigator.share) {
+      navigator.share({ title: title, text: quoteText }).catch(() => {});
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(quoteText).then(() => notify('Quote copied!')).catch(() => {});
+    }
+  });
+})();
 
 function exportCurrentBookHighlights() {
   const hm = app.highlightsModal;
@@ -3665,6 +4121,7 @@ function onWebDavPresetChange() {
 // ---------------- Navigation & Pairing ----------------
 
 function switchView(name) {
+  app.currentView = name;
   for (const v of ['player', 'continue', 'read', 'library', 'settings']) {
     const view = document.getElementById('view_' + v);
     const nav = document.getElementById('nav_' + v);
@@ -3680,6 +4137,7 @@ function switchView(name) {
   }
   if (name === 'continue') renderRecent();
   if (name === 'read') renderReadView();
+  renderMiniPlayer();
 }
 
 function onProviderUiChange() {
@@ -3945,6 +4403,7 @@ function resetPairing() {
     const p = JSON.parse(localStorage.getItem(STORE_PREFS) || 'null');
     if (p) app.prefs = Object.assign(app.prefs, p);
   } catch (_) {}
+  applyPwaTheme(app.prefs.theme || 'dark');
   document.getElementById('pref_skip').value = String(app.prefs.skip_seconds || 30);
   const goalSel = document.getElementById('pref_daily_goal');
   if (goalSel) goalSel.value = String(app.prefs.daily_goal_minutes || 20);
@@ -3972,6 +4431,8 @@ function resetPairing() {
   if (statsModal) statsModal.addEventListener('click', (e) => { if (e.target === statsModal) closeStatsModal(); });
   const hlModal = document.getElementById('highlights_modal');
   if (hlModal) hlModal.addEventListener('click', (e) => { if (e.target === hlModal) closeHighlightsModal(); });
+  const sleepModal = document.getElementById('sleep_modal');
+  if (sleepModal) sleepModal.addEventListener('click', (e) => { if (e.target === sleepModal) closeSleepModal(); });
   try {
     const c = JSON.parse(localStorage.getItem(STORE_CREDS) || 'null');
     if (c) app.creds = c;

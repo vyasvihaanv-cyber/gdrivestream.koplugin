@@ -43,6 +43,7 @@ import com.gdrivestream.audio.model.EbookProgressRecord
 import com.gdrivestream.audio.model.LanConfig
 import com.gdrivestream.audio.model.OfflineBookRecord
 import com.gdrivestream.audio.model.ReadingQueueItem
+import com.gdrivestream.audio.model.ThemeMode
 import com.gdrivestream.audio.model.UserPrefs
 import com.gdrivestream.audio.player.PlaybackService
 import com.gdrivestream.audio.player.SleepTimerState
@@ -65,7 +66,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 
-enum class MainTab { CONTINUE, LIBRARY, PLAYER }
+enum class MainTab { CONTINUE, LIBRARY, BOOKS }
 enum class PlayerSubTab { TRACKS, CHAPTERS, BOOKMARKS }
 
 data class FolderStackEntry(val id: String, val name: String)
@@ -74,6 +75,7 @@ data class BannerMessage(val text: String, val isError: Boolean = false)
 
 data class MainUiState(
     val activeTab: MainTab = MainTab.CONTINUE,
+    val isPlayerOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
     val subTab: PlayerSubTab = PlayerSubTab.TRACKS,
     val banner: BannerMessage? = null,
@@ -390,19 +392,27 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun openSettings() {
-        _uiState.update { it.copy(isSettingsOpen = true) }
+        _uiState.update { it.copy(isSettingsOpen = true, isPlayerOpen = false) }
     }
 
     fun closeSettings() {
         _uiState.update { it.copy(isSettingsOpen = false) }
     }
 
+    fun openPlayer() {
+        _uiState.update { it.copy(isPlayerOpen = true, isSettingsOpen = false) }
+    }
+
+    fun closePlayer() {
+        _uiState.update { it.copy(isPlayerOpen = false) }
+    }
+
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(activeTab = tab, isSettingsOpen = false) }
+        _uiState.update { it.copy(activeTab = tab, isSettingsOpen = false, isPlayerOpen = false) }
         if (tab == MainTab.LIBRARY && _uiState.value.libStack.isEmpty() && (app.currentCreds != null || app.currentLan != null)) {
             openQuickFolder(if (!app.currentCreds?.audioFolderId.isNullOrBlank()) "audio" else "root")
         }
-        if (tab == MainTab.CONTINUE) {
+        if (tab == MainTab.CONTINUE || tab == MainTab.BOOKS) {
             rebuildStateLists()
         }
     }
@@ -1186,6 +1196,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
                 lan = null,
                 selectedLoginProvider = CloudProvider.GDRIVE,
                 folderUrlInput = CloudProvider.GDRIVE.defaultRootId,
+                isPlayerOpen = false,
                 isSettingsOpen = false,
                 activeTab = MainTab.CONTINUE,
                 activeKey = null,
@@ -1264,6 +1275,18 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
 
     fun setAutoFetchCovers(enabled: Boolean) {
         val updated = app.currentUserPrefs.copy(autoFetchCovers = enabled)
+        app.setUserPrefs(updated)
+        _uiState.update { it.copy(prefs = updated) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        val updated = app.currentUserPrefs.copy(themeMode = mode.id)
+        app.setUserPrefs(updated)
+        _uiState.update { it.copy(prefs = updated) }
+    }
+
+    fun setShakeToExtendSleep(enabled: Boolean) {
+        val updated = app.currentUserPrefs.copy(shakeToExtendSleep = enabled)
         app.setUserPrefs(updated)
         _uiState.update { it.copy(prefs = updated) }
     }
@@ -1719,6 +1742,17 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    fun jumpToStackIndex(targetIndex: Int) {
+        val st = _uiState.value
+        val cur = st.libStack
+        if (targetIndex < 0 || targetIndex >= cur.size) return
+        if (targetIndex == cur.lastIndex && st.libSearchQuery.isBlank()) return
+        val nextStack = cur.take(targetIndex + 1)
+        _uiState.update { it.copy(libStack = nextStack) }
+        val target = nextStack.last()
+        loadFolder(target.id, target.name, pushStack = false, searchQuery = "")
+    }
+
     fun goUpLibrary() {
         val st = _uiState.value
         if (st.libSearchQuery.isNotBlank()) {
@@ -1977,7 +2011,7 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
             app.currentTrackChapters = emptyList()
             _uiState.update {
                 it.copy(
-                    activeTab = MainTab.PLAYER,
+                    isPlayerOpen = true,
                     activeKey = key,
                     activeKind = kind,
                     activeFolderId = folderId,
@@ -2136,6 +2170,46 @@ class PlayerControllerViewModel(application: Application) : AndroidViewModel(app
         _uiState.update { it.copy(speed = clamped) }
         mediaController?.playbackParameters = PlaybackParameters(clamped.toFloat())
         snapshotCurrentPlayback()
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        if (minutes <= 0) {
+            clearSleepTimer()
+            return
+        }
+        app.sleepTimer.setMinutes(minutes)
+        PlayerWidgetProvider.updateAll(app)
+        showBanner("Sleep timer: ${minutes}m")
+    }
+
+    fun extendSleepTimerMinutes(addMinutes: Int = 5) {
+        app.sleepTimer.extendMinutes(addMinutes)
+        PlayerWidgetProvider.updateAll(app)
+        showBanner("Sleep timer: ${app.sleepTimer.state.value.label}")
+    }
+
+    fun setSleepEndOfTrack() {
+        app.sleepTimer.setEndOfTrack()
+        PlayerWidgetProvider.updateAll(app)
+        showBanner("Sleep timer: End of Track")
+    }
+
+    fun setSleepEndOfChapter() {
+        val idx = chapterIndexForMs(mediaController?.currentPosition ?: _uiState.value.positionMs)
+        if (idx == null) {
+            showBanner("No chapters in this track.", isError = true)
+            return
+        }
+        app.sleepTimer.setEndOfChapter()
+        sendChapterSleepEnd(idx)
+        PlayerWidgetProvider.updateAll(app)
+        showBanner("Sleep timer: End of Chapter")
+    }
+
+    fun clearSleepTimer() {
+        app.sleepTimer.cancel()
+        PlayerWidgetProvider.updateAll(app)
+        showBanner("Sleep timer Off")
     }
 
     fun cycleSleepTimer() {

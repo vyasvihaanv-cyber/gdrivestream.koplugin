@@ -52,27 +52,61 @@ class SleepTimerManager {
         when {
             next == -1 -> _state.value = SleepTimerState(minutesRemaining = 0, endOfTrack = true)
             next == -2 -> _state.value = SleepTimerState(minutesRemaining = 0, endOfChapter = true)
-            next > 0 -> {
-                val endMs = System.currentTimeMillis() + next * 60_000L
-                deadlineMillis = endMs
-                _state.value = SleepTimerState(minutesRemaining = next, endOfTrack = false)
-                tickerJob = scope.launch {
-                    while (true) {
-                        delay(5_000L)
-                        val d = deadlineMillis ?: break
-                        val remMs = d - System.currentTimeMillis()
-                        if (remMs <= 0L) {
-                            cancel()
-                            onExpired?.invoke()
-                            break
-                        }
-                        val mins = ((remMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
-                        _state.value = SleepTimerState(minutesRemaining = mins, endOfTrack = false)
-                    }
-                }
-            }
+            next > 0 -> startDeadline(System.currentTimeMillis() + next * 60_000L, next)
         }
         return _state.value
+    }
+
+    private fun startDeadline(endMs: Long, initialMinutes: Int) {
+        deadlineMillis = endMs
+        _state.value = SleepTimerState(minutesRemaining = initialMinutes, endOfTrack = false, endOfChapter = false)
+        tickerJob = scope.launch {
+            while (true) {
+                delay(5_000L)
+                val d = deadlineMillis ?: break
+                val remMs = d - System.currentTimeMillis()
+                if (remMs <= 0L) {
+                    cancel()
+                    onExpired?.invoke()
+                    break
+                }
+                val mins = ((remMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                _state.value = SleepTimerState(minutesRemaining = mins, endOfTrack = false, endOfChapter = false)
+            }
+        }
+    }
+
+    fun setMinutes(minutes: Int) {
+        cancel()
+        val m = minutes.coerceIn(0, 240)
+        if (m > 0) {
+            startDeadline(System.currentTimeMillis() + m * 60_000L, m)
+        }
+    }
+
+    fun extendMinutes(addMinutes: Int = 5) {
+        val delta = addMinutes.coerceIn(1, 60)
+        val curDeadline = deadlineMillis
+        if (curDeadline != null && _state.value.minutesRemaining > 0) {
+            val newEnd = (curDeadline + delta * 60_000L)
+                .coerceAtMost(System.currentTimeMillis() + 240 * 60_000L)
+            val mins = (((newEnd - System.currentTimeMillis()) + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+            tickerJob?.cancel()
+            tickerJob = null
+            startDeadline(newEnd, mins)
+        } else {
+            setMinutes(delta)
+        }
+    }
+
+    fun setEndOfTrack() {
+        cancel()
+        _state.value = SleepTimerState(minutesRemaining = 0, endOfTrack = true)
+    }
+
+    fun setEndOfChapter() {
+        cancel()
+        _state.value = SleepTimerState(minutesRemaining = 0, endOfChapter = true)
     }
 
     fun clearEndOfTrack(): Boolean {

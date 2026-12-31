@@ -55,6 +55,10 @@ class MainActivitySmokeTest {
     fun welcomeScreenRendersWithoutCrash() {
         compose.onNodeWithText("Listen Anywhere").assertIsDisplayed()
         compose.onNodeWithContentDescription("Menu").assertIsDisplayed()
+        compose.onNodeWithText("Dropbox").assertIsDisplayed()
+        compose.onNodeWithText("OneDrive").assertIsDisplayed()
+        compose.onNodeWithText("WebDAV").assertIsDisplayed()
+        compose.onNodeWithText("Scan Kindle QR Code").assertIsDisplayed()
     }
 
     @Test
@@ -66,6 +70,13 @@ class MainActivitySmokeTest {
         compose.onNodeWithText("Settings").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+
+        compose.onNodeWithText("AMOLED").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Light").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Dark").performScrollTo().performClick()
+        compose.waitForIdle()
 
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()

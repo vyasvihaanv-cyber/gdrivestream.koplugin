@@ -173,6 +173,18 @@ data class LanConfig(
     }
 }
 
+enum class ThemeMode(val id: String, val label: String) {
+    SYSTEM("system", "System"),
+    DARK("dark", "Dark"),
+    AMOLED("amoled", "AMOLED"),
+    LIGHT("light", "Light");
+
+    companion object {
+        fun fromId(id: String?): ThemeMode =
+            entries.firstOrNull { it.id == id } ?: DARK
+    }
+}
+
 data class UserPrefs(
     val skipSeconds: Int = 30,
     val smartRewind: Boolean = true,
@@ -182,6 +194,8 @@ data class UserPrefs(
     val offlineWifiOnly: Boolean = true,
     val autoDeleteOfflineOnFinish: Boolean = false,
     val autoFetchCovers: Boolean = true,
+    val themeMode: String = ThemeMode.DARK.id,
+    val shakeToExtendSleep: Boolean = false,
 )
 
 data class DriveItem(

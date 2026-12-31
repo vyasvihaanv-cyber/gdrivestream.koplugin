@@ -144,6 +144,7 @@ fun WelcomeConnectScreen(
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(14.dp),
+                border = if (GdsColors.isLight) BorderStroke(1.dp, GdsColors.BorderBright) else null,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GdsColors.LightButtonBg,
                     contentColor = GdsColors.LightButtonContent,
@@ -165,7 +166,7 @@ fun WelcomeConnectScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Surface(
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    modifier = Modifier.weight(1f).height(50.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = GdsColors.CardAlt,
                     border = BorderStroke(1.dp, GdsColors.BorderBright),
@@ -178,19 +179,24 @@ fun WelcomeConnectScreen(
                         }
                     },
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                    ) {
+                        DropboxBrandIcon(modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = "Dropbox",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = GdsColors.TextPrimary,
-                            textAlign = TextAlign.Center,
                             maxLines = 1,
                         )
                     }
                 }
                 Surface(
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    modifier = Modifier.weight(1f).height(50.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = GdsColors.CardAlt,
                     border = BorderStroke(1.dp, GdsColors.BorderBright),
@@ -203,19 +209,24 @@ fun WelcomeConnectScreen(
                         }
                     },
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                    ) {
+                        OneDriveBrandIcon(modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = "OneDrive",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = GdsColors.TextPrimary,
-                            textAlign = TextAlign.Center,
                             maxLines = 1,
                         )
                     }
                 }
                 Surface(
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    modifier = Modifier.weight(1f).height(50.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = GdsColors.CardAlt,
                     border = BorderStroke(1.dp, GdsColors.BorderBright),
@@ -224,13 +235,18 @@ fun WelcomeConnectScreen(
                         vm.openSettings()
                     },
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                    ) {
+                        WebDavBrandIcon(modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = "WebDAV",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = GdsColors.TextPrimary,
-                            textAlign = TextAlign.Center,
                             maxLines = 1,
                         )
                     }
@@ -241,11 +257,11 @@ fun WelcomeConnectScreen(
 
             OutlinedButton(
                 onClick = onScanQr,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, GdsColors.BorderBright),
+                border = BorderStroke(1.dp, GdsColors.Accent),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = GdsColors.CardAlt,
+                    containerColor = GdsColors.AccentSoft,
                     contentColor = GdsColors.TextPrimary,
                 ),
             ) {
@@ -258,7 +274,7 @@ fun WelcomeConnectScreen(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "Scan Kindle QR Code",
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                 )
             }

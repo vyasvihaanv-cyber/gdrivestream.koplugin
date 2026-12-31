@@ -20,10 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gdrivestream.audio.data.CloudProviders
 import com.gdrivestream.audio.model.CloudProvider
+import com.gdrivestream.audio.model.ThemeMode
 
 @Composable
 fun SettingsScreen(
@@ -571,9 +576,59 @@ fun SettingsScreen(
             }
         }
 
+        // Appearance Theme Card
+        GdsCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Default.Palette, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(18.dp))
+                Text("Appearance", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = GdsColors.TextPrimary)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Choose Dark, true-black AMOLED, Light, or follow System theme",
+                fontSize = 12.sp,
+                color = GdsColors.TextMuted,
+            )
+            Spacer(Modifier.height(10.dp))
+            val curTheme = ThemeMode.fromId(ui.prefs.themeMode)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ThemeMode.entries.forEach { mode ->
+                    val selected = curTheme == mode
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) GdsColors.Accent else GdsColors.CardAlt,
+                        border = BorderStroke(1.dp, if (selected) GdsColors.Accent else GdsColors.Border),
+                        onClick = { vm.setThemeMode(mode) },
+                    ) {
+                        Text(
+                            text = mode.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (selected) Color.White else GdsColors.TextPrimary,
+                            modifier = Modifier.padding(vertical = 12.dp).fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
         // Playback & Sync Preferences Card
         GdsCard {
-            Text("Playback & Sync Preferences", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(18.dp))
+                Text("Playback & Sync Preferences", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = GdsColors.TextPrimary)
+            }
             Spacer(Modifier.height(4.dp))
             Text(ui.syncStatusText, fontSize = 12.sp, color = GdsColors.TextMuted)
             Spacer(Modifier.height(10.dp))
@@ -676,12 +731,27 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Auto-fetch missing book covers", fontSize = 13.sp)
+                    Text("Auto-fetch missing book covers", fontSize = 13.sp, color = GdsColors.TextPrimary)
                     Text("Uses free iTunes & Open Library lookups when no cover is embedded", fontSize = 11.sp, color = GdsColors.TextMuted)
                 }
                 Switch(
                     checked = ui.prefs.autoFetchCovers,
                     onCheckedChange = { vm.setAutoFetchCovers(it) },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Shake to extend sleep timer (+5 min)", fontSize = 13.sp, color = GdsColors.TextPrimary)
+                    Text("Shake phone gently while a sleep timer is running", fontSize = 11.sp, color = GdsColors.TextMuted)
+                }
+                Switch(
+                    checked = ui.prefs.shakeToExtendSleep,
+                    onCheckedChange = { vm.setShakeToExtendSleep(it) },
                 )
             }
         }
@@ -693,7 +763,13 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Offline Downloads & Covers", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.DownloadForOffline, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(18.dp))
+                        Text("Offline Downloads & Covers", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = GdsColors.TextPrimary)
+                    }
                     val count = ui.offlineState.books.size
                     val bytesStr = com.gdrivestream.audio.data.NaturalSort.formatBytes(ui.offlineState.totalStorageBytes)
                     Text(
@@ -973,7 +1049,13 @@ fun SettingsScreen(
         var copiedDiag by remember { mutableStateOf(false) }
         val diagClipboard = LocalClipboardManager.current
         GdsCard {
-            Text("On-Device Self-Diagnostics (Tier 1)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Default.BugReport, contentDescription = null, tint = GdsColors.Accent, modifier = Modifier.size(18.dp))
+                Text("On-Device Self-Diagnostics (Tier 1)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = GdsColors.TextPrimary)
+            }
             Text(
                 text = "Runs software readiness checks (cloud auth, Kindle LAN link, offline storage, notification permission, audio effects & cover lookup). Reports never include tokens or keys.",
                 fontSize = 11.sp,
