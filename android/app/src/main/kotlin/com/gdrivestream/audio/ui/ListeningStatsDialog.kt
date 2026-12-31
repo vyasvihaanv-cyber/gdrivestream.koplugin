@@ -1,8 +1,6 @@
 package com.gdrivestream.audio.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material3.AlertDialog
@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,10 @@ import androidx.compose.ui.unit.sp
 import com.gdrivestream.audio.data.ListeningStatsManager
 import com.gdrivestream.audio.data.ListeningStatsSummary
 
+/**
+ * Modal dialog displaying daily streak, 7-day listening activity bars,
+ * total listening hours, and daily target picker without boxed tile borders.
+ */
 @Composable
 fun ListeningStatsDialog(
     stats: ListeningStatsSummary,
@@ -51,16 +56,20 @@ fun ListeningStatsDialog(
             ) {
                 Icon(
                     imageVector = Icons.Default.LocalFireDepartment,
-                    contentDescription = "Listening streak",
-                    tint = if (stats.currentStreakDays > 0) GdsColors.StreakAmber else GdsColors.TextMuted,
+                    contentDescription = null,
+                    tint = GdsColors.StreakAmber,
                     modifier = Modifier.size(22.dp),
                 )
-                Text("Listening Stats & Streaks", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("Listening Stats", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                // Key Metrics Grid (2x2)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -69,29 +78,30 @@ fun ListeningStatsDialog(
                         modifier = Modifier.weight(1f),
                         label = "Current Streak",
                         value = "${stats.currentStreakDays}d",
-                        accent = if (stats.currentStreakDays > 0) GdsColors.StreakGold else GdsColors.TextPrimary,
+                        accent = GdsColors.StreakAmber,
                     )
                     StatTile(
                         modifier = Modifier.weight(1f),
                         label = "Best Streak",
                         value = "${stats.longestStreakDays}d",
-                        accent = GdsColors.BlueBadgeText,
+                        accent = GdsColors.Accent,
                     )
                 }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     StatTile(
                         modifier = Modifier.weight(1f),
-                        label = "All-Time",
-                        value = ListeningStatsManager.formatHoursAndMinutes(stats.totalSeconds),
-                        accent = GdsColors.GreenText,
+                        label = "Today",
+                        value = "${stats.todayMinutes}m",
+                        accent = if (stats.goalMetToday) GdsColors.Green else GdsColors.TextPrimary,
                     )
                     StatTile(
                         modifier = Modifier.weight(1f),
-                        label = "Finished / Marks",
-                        value = "${stats.booksFinished} / ${stats.bookmarksCount}",
+                        label = "All Time",
+                        value = ListeningStatsManager.formatHoursAndMinutes(stats.totalSeconds),
                         accent = GdsColors.TextPrimary,
                     )
                 }
@@ -102,7 +112,6 @@ fun ListeningStatsDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(GdsColors.SurfaceElevated)
-                        .border(1.dp, GdsColors.Border, RoundedCornerShape(12.dp))
                         .padding(12.dp),
                 ) {
                     Row(
@@ -110,18 +119,19 @@ fun ListeningStatsDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Today's Goal", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = GdsColors.TextPrimary)
-                        StatusBadge(
-                            text = if (stats.goalMetToday) "Goal Met ★" else "${stats.todayMinutes} / ${stats.dailyGoalMinutes} min",
-                            textColor = if (stats.goalMetToday) GdsColors.GreenText else GdsColors.BlueBadgeText,
-                            bgColor = if (stats.goalMetToday) GdsColors.GreenBg else GdsColors.BlueBadgeBg,
-                            borderColor = if (stats.goalMetToday) GdsColors.GreenBorder else GdsColors.BlueBadgeBorder,
+                        Text("Today's Goal", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = GdsColors.TextPrimary)
+                        Text(
+                            text = if (stats.goalMetToday) "Goal reached" else "${stats.todayMinutes} / ${stats.dailyGoalMinutes} min",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (stats.goalMetToday) GdsColors.GreenText else GdsColors.Accent,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = { stats.goalProgress },
-                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(999.dp)),
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
                         color = if (stats.goalMetToday) GdsColors.Green else GdsColors.Accent,
                         trackColor = GdsColors.CardAlt,
                     )
@@ -133,10 +143,9 @@ fun ListeningStatsDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(GdsColors.SurfaceElevated)
-                        .border(1.dp, GdsColors.Border, RoundedCornerShape(12.dp))
                         .padding(12.dp),
                 ) {
-                    Text("Last 7 Days", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = GdsColors.TextPrimary)
+                    Text("Last 7 Days", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = GdsColors.TextPrimary)
                     Spacer(Modifier.height(10.dp))
                     val maxMin = maxOf(stats.dailyGoalMinutes, stats.last7Days.maxOfOrNull { it.minutes } ?: 1, 1)
                     Row(
@@ -161,6 +170,7 @@ fun ListeningStatsDialog(
                                     fontSize = 9.sp,
                                     color = GdsColors.TextMuted,
                                     maxLines = 1,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
                                 )
                                 Spacer(Modifier.height(3.dp))
                                 Box(
@@ -181,7 +191,7 @@ fun ListeningStatsDialog(
                                 Text(
                                     text = day.dayLabel,
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     color = GdsColors.TextMuted,
                                     textAlign = TextAlign.Center,
                                 )
@@ -192,7 +202,7 @@ fun ListeningStatsDialog(
 
                 // Daily Goal Picker
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Daily Target", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GdsColors.TextMuted)
+                    Text("Daily Target", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = GdsColors.TextMuted)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -201,18 +211,18 @@ fun ListeningStatsDialog(
                             val selected = stats.dailyGoalMinutes == goal
                             Surface(
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = if (selected) GdsColors.Accent else GdsColors.CardAlt,
-                                border = BorderStroke(1.dp, if (selected) GdsColors.Accent else GdsColors.Border),
                                 onClick = { onSelectGoalMinutes(goal) },
                             ) {
                                 Text(
                                     text = "${goal}m",
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (selected) Color.White else GdsColors.TextPrimary,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 7.dp).fillMaxWidth(),
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
                                 )
                             }
                         }
@@ -222,7 +232,7 @@ fun ListeningStatsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = GdsColors.Accent, fontWeight = FontWeight.Bold)
+                Text("Close", color = GdsColors.Accent, fontWeight = FontWeight.SemiBold)
             }
         },
     )
@@ -239,10 +249,15 @@ private fun StatTile(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(GdsColors.SurfaceElevated)
-            .border(1.dp, GdsColors.Border, RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(text = value, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+        Text(
+            text = value,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
         Spacer(Modifier.height(2.dp))
         Text(text = label, fontSize = 11.sp, color = GdsColors.TextMuted)
     }

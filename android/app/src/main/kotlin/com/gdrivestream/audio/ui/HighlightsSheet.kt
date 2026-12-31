@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,14 +39,15 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,7 +77,8 @@ import java.io.FileOutputStream
 
 /**
  * Full-screen highlights and notes reader dialog for a synced KOReader ebook,
- * featuring chapter grouping, search, Markdown export, and PNG Quote Card sharing.
+ * featuring 2:3 book header, pill search, tonal quote cards, Markdown export,
+ * and PNG Quote Card sharing.
  */
 @Composable
 fun HighlightsSheet(
@@ -125,11 +127,7 @@ fun HighlightsSheet(
             color = GdsColors.Bg,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header bar
-                Surface(
-                    color = GdsColors.SurfaceElevated,
-                    border = BorderStroke(1.dp, GdsColors.Border),
-                ) {
+                Surface(color = GdsColors.SurfaceElevated) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -151,12 +149,13 @@ fun HighlightsSheet(
                             }
                             BookCoverArt(
                                 title = cleanTitle,
-                                size = 44.dp,
-                                cornerRadius = 8.dp,
-                                fontSize = 14.sp,
+                                width = 36.dp,
+                                height = 52.dp,
+                                cornerRadius = 6.dp,
+                                fontSize = 13.sp,
                                 coverKey = coverKey,
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = cleanTitle,
@@ -180,6 +179,7 @@ fun HighlightsSheet(
                                     fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
                                 )
                             }
                             IconButton(
@@ -220,33 +220,40 @@ fun HighlightsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 8.dp)
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
                                 color = ambientColor,
                                 trackColor = GdsColors.CardAlt,
                             )
                         }
                     }
                 }
+                if (GdsColors.isAmoled) {
+                    HorizontalDivider(thickness = 0.5.dp, color = GdsColors.Border)
+                }
 
-                // Search bar
-                OutlinedTextField(
+                // Pill search bar without bordered box
+                TextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search quotes, chapters, notes…", fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    placeholder = { Text("Search quotes, chapters, notes…", fontSize = 13.sp, color = GdsColors.TextMuted) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = GdsColors.TextMuted) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Clear, contentDescription = "Clear search", modifier = Modifier.size(18.dp), tint = GdsColors.TextMuted)
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = GdsColors.Accent,
-                        unfocusedBorderColor = GdsColors.Border,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = GdsColors.CardAlt,
+                        unfocusedContainerColor = GdsColors.CardAlt,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedTextColor = GdsColors.TextPrimary,
+                        unfocusedTextColor = GdsColors.TextPrimary,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -263,7 +270,7 @@ fun HighlightsSheet(
                     ) {
                         Text(
                             text = if (book.highlights.isEmpty()) {
-                                "No highlights or notes synced for this book yet.\nHighlight passages in KOReader and tap Pull Sync."
+                                "No highlights synced for this book yet.\nHighlight passages in KOReader and tap Sync."
                             } else {
                                 "No highlights match \"$searchQuery\"."
                             },
@@ -292,7 +299,7 @@ fun HighlightsSheet(
                                         text = chapterName,
                                         color = GdsColors.Accent,
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
@@ -301,7 +308,8 @@ fun HighlightsSheet(
                                         text = "${chapterHighlights.size}",
                                         color = GdsColors.TextMuted,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Medium,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
                                     )
                                 }
                             }
@@ -339,19 +347,19 @@ private fun QuoteCalloutCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = GdsColors.Card,
-        border = BorderStroke(1.dp, GdsColors.Border),
+        border = if (GdsColors.isAmoled) BorderStroke(0.75.dp, GdsColors.Border) else null,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
-                .padding(12.dp),
+                .padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(3.5.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(4.dp))
                     .background(accentColor),
@@ -369,32 +377,30 @@ private fun QuoteCalloutCard(
                         append(if (hl.page > 0) "Page ${hl.page}" else hl.kind.replaceFirstChar { it.uppercase() })
                         if (hl.chapter.isNotBlank()) append(" · ${hl.chapter}")
                     }
-                    StatusBadge(
+                    Text(
                         text = loc,
-                        textColor = GdsColors.BlueBadgeText,
-                        bgColor = GdsColors.BlueBadgeBg,
-                        borderColor = GdsColors.BlueBadgeBorder,
+                        color = GdsColors.TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.weight(1f),
                     )
                     if (hl.text.isNotBlank() || hl.note.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = onShareQuoteCard,
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
-                            shape = RoundedCornerShape(9.dp),
-                            border = BorderStroke(1.dp, GdsColors.BorderBright),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
+                        TextButton(onClick = onShareQuoteCard) {
                             Icon(
                                 imageVector = Icons.Default.Image,
                                 contentDescription = "Share Quote Card image for $bookTitle",
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(15.dp),
                                 tint = GdsColors.Accent,
                             )
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "Quote Card",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = GdsColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = GdsColors.Accent,
                             )
                         }
                     }
@@ -409,9 +415,8 @@ private fun QuoteCalloutCard(
                 }
                 if (hl.note.isNotBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = GdsColors.AccentSoft,
-                        border = BorderStroke(1.dp, GdsColors.Border),
+                        shape = RoundedCornerShape(9.dp),
+                        color = GdsColors.CardAlt,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
@@ -454,7 +459,6 @@ private fun shareQuoteCardPng(
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
-        // Card container
         val cardRect = RectF(72f, 96f, width - 72f, height - 96f)
         val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xE6141A26.toInt()
@@ -468,11 +472,9 @@ private fun shareQuoteCardPng(
         }
         canvas.drawRoundRect(cardRect, 42f, 42f, borderPaint)
 
-        // Accent vertical bar inside card
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentArgb }
         canvas.drawRoundRect(RectF(128f, 220f, 142f, height - 290f), 7f, 7f, barPaint)
 
-        // Opening quote mark
         val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = blendArgb(0xFFFFFFFF.toInt(), accentArgb, 0.65f)
             textSize = 132f
@@ -480,7 +482,6 @@ private fun shareQuoteCardPng(
         }
         canvas.drawText("“", 124f, 200f, glyphPaint)
 
-        // Main quote text
         val quoteBody = hl.text.trim().ifBlank { hl.note.trim() }
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFF3F5F9.toInt()
@@ -503,7 +504,6 @@ private fun shareQuoteCardPng(
         quoteLayout.draw(canvas)
         canvas.restore()
 
-        // Optional note below quote
         if (hl.text.isNotBlank() && hl.note.isNotBlank()) {
             val noteText = "Note: ${hl.note.trim()}"
             val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -522,7 +522,6 @@ private fun shareQuoteCardPng(
             canvas.restore()
         }
 
-        // Footer divider & book attribution
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFF3F5F9.toInt()
             textSize = 34f

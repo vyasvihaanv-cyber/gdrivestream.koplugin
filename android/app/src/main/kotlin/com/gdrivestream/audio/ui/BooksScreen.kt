@@ -1,8 +1,9 @@
 package com.gdrivestream.audio.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,7 +30,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,8 +57,8 @@ enum class BooksFilter(val label: String) {
 }
 
 /**
- * Top-level Books & Notes workspace tab showcasing synced Kindle ebooks,
- * Reading Queue bookmarks, and rich highlight/quote viewers.
+ * Top-level Books & Notes tab showcasing synced Kindle ebooks with 2:3 book covers,
+ * Reading Queue items, and concise single-line progress & note summaries.
  */
 @Composable
 fun BooksScreen(
@@ -82,67 +83,44 @@ fun BooksScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Overview header card
+        // Editorial summary strip (no double-boxed icon frame)
         item {
-            GdsCard(
-                containerColor = GdsColors.SurfaceElevated,
-                borderColor = GdsColors.BorderBright,
-                contentPadding = 14.dp,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Kindle Books & Notes",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = GdsColors.TextPrimary,
+                    )
+                    Text(
+                        text = "${sortedBooks.size} synced · $totalHighlights highlight(s) · ${sortedQueue.size} queued",
+                        fontSize = 12.sp,
+                        color = GdsColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+                Surface(
+                    onClick = { if (!ui.isSyncing) vm.syncAll(interactive = true) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = GdsColors.CardAlt,
+                    modifier = Modifier.defaultMinSize(minHeight = 40.dp),
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = GdsColors.AccentSoft,
-                            border = BorderStroke(1.dp, GdsColors.BorderBright),
-                            modifier = Modifier.size(44.dp),
-                        ) {
-                            androidx.compose.foundation.layout.Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                    contentDescription = null,
-                                    tint = GdsColors.Accent,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
-                        Column {
-                            Text(
-                                text = "Kindle Books & Notes",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = GdsColors.TextPrimary,
-                            )
-                            Text(
-                                text = "${sortedBooks.size} synced · $totalHighlights highlight(s) · ${sortedQueue.size} queued",
-                                fontSize = 12.sp,
-                                color = GdsColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { vm.syncAll(interactive = true) },
-                        enabled = !ui.isSyncing,
-                        modifier = Modifier.defaultMinSize(minHeight = 42.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, GdsColors.BorderBright),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         if (ui.isSyncing) {
                             CircularProgressIndicator(
@@ -158,49 +136,55 @@ fun BooksScreen(
                                 modifier = Modifier.size(15.dp),
                             )
                         }
-                        Spacer(Modifier.width(5.dp))
                         Text("Sync", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GdsColors.TextPrimary)
                     }
                 }
             }
         }
 
-        // Filter row
+        // Borderless segmented filter tray
         item {
-            Row(
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = GdsColors.CardAlt,
+                border = if (GdsColors.isAmoled) BorderStroke(0.75.dp, GdsColors.Border) else null,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                BooksFilter.entries.forEach { tab ->
-                    val count = when (tab) {
-                        BooksFilter.ALL -> sortedBooks.size
-                        BooksFilter.QUEUE -> sortedQueue.size
-                        BooksFilter.NOTES -> booksWithNotes.size
-                    }
-                    val selected = filter == tab
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) GdsColors.Accent else GdsColors.CardAlt,
-                        border = BorderStroke(1.dp, if (selected) GdsColors.Accent else GdsColors.Border),
-                        onClick = { filter = tab },
-                    ) {
-                        androidx.compose.foundation.layout.Box(
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    BooksFilter.entries.forEach { tab ->
+                        val count = when (tab) {
+                            BooksFilter.ALL -> sortedBooks.size
+                            BooksFilter.QUEUE -> sortedQueue.size
+                            BooksFilter.NOTES -> booksWithNotes.size
+                        }
+                        val selected = filter == tab
+                        Surface(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 40.dp),
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (selected) GdsColors.Accent else Color.Transparent,
+                            onClick = { filter = tab },
                         ) {
-                            Text(
-                                text = "${tab.label} ($count)",
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (selected) Color.White else GdsColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${tab.label} ($count)",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) Color.White else GdsColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
                         }
                     }
                 }
@@ -213,7 +197,7 @@ fun BooksScreen(
                     item {
                         BooksEmptyCard(
                             title = "Read Queue is empty",
-                            subtitle = "Bookmark ebooks from your cloud library or All Books tab to pin them to your Kindle Read Queue.",
+                            subtitle = "Bookmark ebooks from your library or All Books list to send them to your Kindle queue.",
                             onBrowseLibrary = { vm.selectTab(MainTab.LIBRARY) },
                         )
                     }
@@ -246,9 +230,9 @@ fun BooksScreen(
                         BooksEmptyCard(
                             title = if (filter == BooksFilter.NOTES) "No highlights or notes yet" else "No synced Kindle books yet",
                             subtitle = if (filter == BooksFilter.NOTES) {
-                                "Highlight passages or add notes in KOReader on your Kindle, then tap Sync to review and share quote cards."
+                                "Highlight passages in KOReader on your Kindle and tap Sync to view notes and quote cards."
                             } else {
-                                "Open ebooks in KOReader via GDriveStream on your Kindle and tap Sync to track reading progress & highlights here."
+                                "Open ebooks via GDriveStream on your Kindle and tap Sync to track progress and notes here."
                             },
                             onBrowseLibrary = { vm.selectTab(MainTab.LIBRARY) },
                         )
@@ -306,21 +290,31 @@ private fun SyncedEbookCard(
     val pct = book.percentFinished.toInt().coerceIn(0, 100)
     val isFinished = book.status == "complete" || pct >= 98
     val hlCount = maxOf(book.annotationCount, book.highlights.size)
+    val interact = remember { MutableInteractionSource() }
 
-    GdsCard(
-        contentPadding = 12.dp,
-        modifier = Modifier.clickable(onClick = onOpenNotes),
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = GdsColors.Card,
+        border = if (GdsColors.isAmoled) BorderStroke(0.75.dp, GdsColors.Border) else null,
+        onClick = onOpenNotes,
+        interactionSource = interact,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressDetent(interact, pressedScale = 0.985f),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             BookCoverArt(
                 title = cleanTitle,
-                size = 56.dp,
-                cornerRadius = 10.dp,
-                fontSize = 16.sp,
+                width = 48.dp,
+                height = 70.dp,
+                cornerRadius = 7.dp,
+                fontSize = 15.sp,
                 coverKey = "ebook_${book.fileId}",
             )
             Column(
@@ -329,53 +323,31 @@ private fun SyncedEbookCard(
             ) {
                 Text(
                     text = cleanTitle,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
                     color = GdsColors.TextPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (book.ext.isNotBlank()) {
-                        StatusBadge(
-                            text = book.ext.uppercase(),
-                            textColor = GdsColors.BlueBadgeText,
-                            bgColor = GdsColors.BlueBadgeBg,
-                            borderColor = GdsColors.BlueBadgeBorder,
-                        )
-                    }
-                    if (isFinished) {
-                        DoneBadge()
-                    } else {
-                        Text(
-                            text = buildString {
-                                append("$pct%")
-                                if (book.lastPage > 0) append(" · p.${book.lastPage}")
-                            },
-                            fontSize = 11.sp,
-                            color = GdsColors.TextMuted,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    if (hlCount > 0) {
-                        StatusBadge(
-                            text = "$hlCount notes",
-                            textColor = GdsColors.GreenText,
-                            bgColor = GdsColors.GreenBg,
-                            borderColor = GdsColors.GreenBorder,
-                        )
-                    }
+                val meta = buildString {
+                    if (book.ext.isNotBlank()) append(book.ext.uppercase()).append(" · ")
+                    append(if (isFinished) "Finished" else "$pct%")
+                    if (book.lastPage > 0) append(" · p.${book.lastPage}")
+                    if (hlCount > 0) append(" · $hlCount notes")
                 }
+                Text(
+                    text = meta,
+                    fontSize = 12.sp,
+                    color = if (isFinished) GdsColors.GreenText else GdsColors.TextMuted,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
                 if (pct > 0 && !isFinished) {
                     LinearProgressIndicator(
                         progress = { (pct / 100f).coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(4.dp)),
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(3.dp)),
                         color = GdsColors.Accent,
                         trackColor = GdsColors.CardAlt,
                     )
@@ -426,59 +398,57 @@ private fun QueueBookCard(
     val cleanTitle = remember(item.title) {
         item.title.ifBlank { item.id }.replace(Regex("\\.[A-Za-z0-9]{2,5}$"), "")
     }
-    GdsCard(
-        contentPadding = 12.dp,
-        modifier = if (linkedBook != null) Modifier.clickable(onClick = onOpenNotes) else Modifier,
+    val interact = remember { MutableInteractionSource() }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = GdsColors.Card,
+        border = if (GdsColors.isAmoled) BorderStroke(0.75.dp, GdsColors.Border) else null,
+        onClick = { if (linkedBook != null) onOpenNotes() },
+        enabled = linkedBook != null,
+        interactionSource = interact,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressDetent(interact, pressedScale = 0.985f),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             BookCoverArt(
                 title = cleanTitle,
-                size = 50.dp,
-                cornerRadius = 8.dp,
-                fontSize = 15.sp,
+                width = 44.dp,
+                height = 64.dp,
+                cornerRadius = 6.dp,
+                fontSize = 14.sp,
                 coverKey = item.id,
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = cleanTitle,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
                     color = GdsColors.TextPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    QueueBadge()
-                    if (item.ext.isNotBlank()) {
-                        StatusBadge(
-                            text = item.ext.uppercase(),
-                            textColor = GdsColors.BlueBadgeText,
-                            bgColor = GdsColors.BlueBadgeBg,
-                            borderColor = GdsColors.BlueBadgeBorder,
-                        )
-                    }
-                    if (linkedBook != null) {
-                        val hlCount = maxOf(linkedBook.annotationCount, linkedBook.highlights.size)
-                        if (hlCount > 0) {
-                            Text(
-                                text = "$hlCount note(s)",
-                                fontSize = 11.sp,
-                                color = GdsColors.Accent,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
+                val meta = buildString {
+                    append("Read Queue")
+                    if (item.ext.isNotBlank()) append(" · ${item.ext.uppercase()}")
+                    val hlCount = linkedBook?.let { maxOf(it.annotationCount, it.highlights.size) } ?: 0
+                    if (hlCount > 0) append(" · $hlCount notes")
                 }
+                Text(
+                    text = meta,
+                    fontSize = 12.sp,
+                    color = GdsColors.TextMuted,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
             }
             IconButton(
                 onClick = onToggleQueue,
@@ -501,7 +471,7 @@ private fun BooksEmptyCard(
     onBrowseLibrary: () -> Unit,
 ) {
     GdsCard(contentPadding = 16.dp) {
-        Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = GdsColors.TextPrimary)
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = GdsColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(subtitle, fontSize = 12.sp, color = GdsColors.TextMuted, lineHeight = 18.sp)
         Spacer(Modifier.height(12.dp))
@@ -512,7 +482,7 @@ private fun BooksEmptyCard(
         ) {
             Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Browse Cloud Library", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Browse Cloud Library", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
     }
 }

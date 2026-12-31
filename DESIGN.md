@@ -167,43 +167,30 @@ Legend: ✅ done · ◐ partial · ☐ todo
 
 ### Applied so far
 
-  - **PWA (`1.19.0`)**: tokenised `:root` (M3 colour roles, 4-px spacing, type scale,
-  radius, motion) plus **System / Dark / AMOLED / Light** adaptive theme
-  tokens and cover-art ambient accent extraction; larger 184 px hero cover
-  with double-tap sides to skip; Floating Pill Mini-Player above bottom nav;
-  modal Sleep Timer sheet (`+5 min` extend); Home "Jump Back In" hero card;
-  Library 2-column Cover Grid toggle, Sort toggle & clickable breadcrumb chips;
-  larger touch targets; `:focus-visible` rings; hover/pressed/disabled states;
-  spinner + loading state for folder loads; actionable empty and error states
-  with Retry; `role="status" aria-live="polite"` toast; icon nav with
-  `aria-current`; accessible delegated keyboard/click list rows across Tracks,
-  Chapters, Bookmarks, Library, Continue, and Read shelves; inline form
-  validation (`.field-error`, `aria-invalid`, `aria-describedby`); Service
-  Worker offline audiobook cache (`CACHE_OFFLINE` with HTTP `206` byte-range
-  slicing); Read shelf filters, synced Reading Queue, styled Highlights quote
-  cards with Markdown export & Copy Quote, 7-day Listening Stats modal, WebDAV
-  presets, and Local / Apple Files opener; app icons + manifest
-  `id`/`scope`/icons; reduced-motion support.
-  Desktop **reader** (`view_reader`): full-screen overlay with Foliate-backed
-  EPUB/PDF/MOBI/AZW3/FB2/CBZ, custom TXT/Markdown/sanitised-HTML engines, TOC
-  drawer, paginated/scrolled flow, dark/light/sepia themes, text-size and
-  line-spacing controls, keyboard navigation, download progress, retryable
-  errors, and reading-position sync through `gdrivestream_progress_*`.
-- **Android (`1.19.0`)**: Adaptive `LocalGdsPalette` (`System`, `Dark`,
-  `AMOLED`, `Light`) with `GdsColors` tokens and dynamic edge-to-edge system
-  bars; Minimal Top Bar with `CompactConnectionDot`; 3-tab bottom bar (`Home`,
-  `Library`, `Books`) + swipeable **Floating Pill Mini-Player** (cover ambient
-  tint, swipe track skip, swipe down dismiss); full-screen **Now Playing** sheet
-  (`232 dp` ambient hero cover, double-tap sides to skip, centered transport,
-  `ModalBottomSheet` drawers for Tracks/Chapters/Notes, Sleep Timer sheet with
-  `+5 min` extend & optional accelerometer Shake-to-Extend); Home **Jump Back In**
-  hero card; Library `PullToRefreshBox`, List/2-col Cover Grid toggle, tappable
-  breadcrumbs & filter/sort chips; dedicated **Books & Notes** tab with full-screen
-  `HighlightsSheet` and high-res PNG **Share Quote Card** generator (`FileProvider`);
-  Canvas brand logos on Dropbox/OneDrive/WebDAV welcome tiles; 48 dp touch
-  targets; responsive down to 320 dp; WebDAV 1-tap presets; and Tier 1
-  **On-Device Self-Diagnostics**.
-- **KOReader**: shared `gds_theme.lua` spacing/tap-floor/3-tier grayscale
+- **PWA (`1.20.0`)**: tokenised `:root` (M3 colour roles, 4-px spacing, type scale,
+  radius, Mochy spring/breath easing curves) plus borderless tonal hierarchy
+  (`--amoled-border` hairlines active only on true-black AMOLED theme),
+  drifting radial ambient backdrop & breathing `196 px` cover stage (`0.89 -> 1.0`
+  on play), squircle Play/Pause button morph, animated `.eq-bars` equalizer,
+  tabular numeric clocks (`tabular-nums`), plain slash-separated breadcrumbs,
+  portrait `2:3` ebook covers (`art-book`), pill search bars, **System / Dark /
+  AMOLED / Light** themes, Floating Pill Mini-Player, modal Sleep Timer sheet
+  (`+5 min`), Library 2-col Cover Grid & Sort, Service Worker offline audiobook
+  cache (`CACHE_OFFLINE`), styled Highlights viewer, 7-day Stats modal, WebDAV
+  presets, Local / Apple Files opener, and reduced-motion support. Desktop
+  **reader** (`view_reader`) retains Foliate-backed EPUB/PDF/MOBI/AZW3/FB2/CBZ
+  + TXT/Markdown/HTML engines and cross-device progress sync.
+- **Android (`1.20.0`)**: Mochy-inspired continuous motion system (`Motion.kt`:
+  soft-damped springs `GdsMotion`, GPU-only `pressDetent`, bending `SheetGrabber`,
+  slow-drifting radial `AmbientBackdropWash`, `MiniEqualizerBars`) with
+  continuous 1:1 vertical drag dismissal on the Now Playing sheet, breathing cover
+  art & squircle Play/Pause morph, directional track artwork transitions, and
+  borderless tonal card surfaces (`GdsColors.isAmoled`-gated hairlines), tabular
+  timestamps (`tnum`), `2:3` portrait ebook covers, grouped Pixel-style Settings
+  sections, plain slash breadcrumbs, animated `MiniPlayerBar` swipe springs, and
+  Tier 1 **On-Device Self-Diagnostics** (all accessibility labels & 48 dp targets
+  preserved).
+- **KOReader (`1.20.0`)**: shared `gds_theme.lua` spacing/tap-floor/3-tier grayscale
   typography ramp applied across `gds_now_playing.lua`, `gds_sleep_screen.lua`,
   `gds_volume_slider.lua`, and `gds_browser.lua`; `gds_icons.lua` Material SVG
   system with text fallback; `gds_diagnostics.lua` Tier 1 readiness collector

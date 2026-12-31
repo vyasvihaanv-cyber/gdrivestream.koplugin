@@ -70,6 +70,7 @@ data class GdsPalette(
     val queueBadgeBg: Color,
     val queueBadgeBorder: Color,
     val isLight: Boolean,
+    val isAmoled: Boolean,
 )
 
 val DarkGdsPalette = GdsPalette(
@@ -118,6 +119,7 @@ val DarkGdsPalette = GdsPalette(
     queueBadgeBg = Color(0xFF3B2A09),
     queueBadgeBorder = Color(0xFFB45309),
     isLight = false,
+    isAmoled = false,
 )
 
 val AmoledGdsPalette = DarkGdsPalette.copy(
@@ -134,6 +136,7 @@ val AmoledGdsPalette = DarkGdsPalette.copy(
     miniPlayerBg = Color(0xFF080B10),
     heroGradientTop = Color(0xFF0D1320),
     welcomeIconStart = Color(0xFF121E38),
+    isAmoled = true,
 )
 
 val LightGdsPalette = GdsPalette(
@@ -182,6 +185,7 @@ val LightGdsPalette = GdsPalette(
     queueBadgeBg = Color(0xFFFEF3C7),
     queueBadgeBorder = Color(0xFFF59E0B),
     isLight = true,
+    isAmoled = false,
 )
 
 val LocalGdsPalette = staticCompositionLocalOf { DarkGdsPalette }
@@ -238,6 +242,7 @@ object GdsColors {
     val QueueBadgeBg: Color @Composable @ReadOnlyComposable get() = LocalGdsPalette.current.queueBadgeBg
     val QueueBadgeBorder: Color @Composable @ReadOnlyComposable get() = LocalGdsPalette.current.queueBadgeBorder
     val isLight: Boolean @Composable @ReadOnlyComposable get() = LocalGdsPalette.current.isLight
+    val isAmoled: Boolean @Composable @ReadOnlyComposable get() = LocalGdsPalette.current.isAmoled
     val GoogleRed = Color(0xFFEA4335)
     val GoogleYellow = Color(0xFFFBBC05)
     val GoogleGreen = Color(0xFF34A853)

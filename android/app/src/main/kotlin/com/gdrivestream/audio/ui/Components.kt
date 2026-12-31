@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,8 +13,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,16 +57,20 @@ import kotlin.math.abs
 @Composable
 fun GdsCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = GdsColors.Border,
+    borderColor: Color? = null,
     containerColor: Color = GdsColors.Card,
     contentPadding: Dp = 14.dp,
+    shadowElevation: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val resolvedBorder = borderColor?.let { BorderStroke(1.dp, it) }
+        ?: if (GdsColors.isAmoled) BorderStroke(0.75.dp, GdsColors.Border) else null
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = resolvedBorder,
+        shadowElevation = shadowElevation,
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
@@ -92,6 +99,8 @@ fun BookCoverArt(
     title: String,
     modifier: Modifier = Modifier,
     size: Dp = 52.dp,
+    width: Dp = size,
+    height: Dp = size,
     cornerRadius: Dp = 12.dp,
     fontSize: TextUnit = 17.sp,
     isActive: Boolean = false,
@@ -138,10 +147,15 @@ fun BookCoverArt(
 
     Box(
         modifier = modifier
-            .size(size)
+            .width(width)
+            .height(height)
             .clip(RoundedCornerShape(cornerRadius))
             .background(Brush.linearGradient(palette))
-            .border(if (isActive) 1.5.dp else 1.dp, border, RoundedCornerShape(cornerRadius)),
+            .then(
+                if (isActive) Modifier.border(1.5.dp, GdsColors.Accent, RoundedCornerShape(cornerRadius))
+                else if (GdsColors.isAmoled) Modifier.border(0.75.dp, GdsColors.Border, RoundedCornerShape(cornerRadius))
+                else Modifier
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (coverBitmap != null) {
@@ -359,12 +373,13 @@ fun StatusBadge(
     text: String,
     textColor: Color = GdsColors.TextMuted,
     bgColor: Color = GdsColors.CardAlt,
-    borderColor: Color = GdsColors.Border,
+    borderColor: Color? = null,
 ) {
+    val effectiveBorder = borderColor ?: if (GdsColors.isAmoled) GdsColors.Border else null
     Box(
         modifier = Modifier
             .background(bgColor, RoundedCornerShape(7.dp))
-            .border(1.dp, borderColor, RoundedCornerShape(7.dp))
+            .then(if (effectiveBorder != null) Modifier.border(0.75.dp, effectiveBorder, RoundedCornerShape(7.dp)) else Modifier)
             .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
         Text(
@@ -547,11 +562,14 @@ fun CompactConnectionDot(
         hasCloud -> provShort
         else -> "Local"
     }
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
+        modifier = Modifier.pressDetent(interactionSource, pressedScale = 0.94f),
         shape = RoundedCornerShape(999.dp),
         color = GdsColors.CardAlt,
-        border = BorderStroke(1.dp, GdsColors.Border),
+        border = if (GdsColors.isAmoled) BorderStroke(0.75.dp, GdsColors.Border) else null,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -560,14 +578,14 @@ fun CompactConnectionDot(
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(7.dp)
                     .background(dotColor, CircleShape),
             )
             Text(
                 text = shortLabel,
                 color = GdsColors.TextPrimary,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )
         }
